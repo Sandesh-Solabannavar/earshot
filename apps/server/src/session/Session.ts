@@ -23,6 +23,7 @@ import * as SubscriptionRef from 'effect/SubscriptionRef';
 import { STOP_LIMIT } from '../process/lineProcess.ts';
 import type { OutOfUsage, ProviderError } from '../provider/Provider.ts';
 import * as Providers from '../provider/Providers.ts';
+import { namesIn } from '../speech/names.ts';
 import * as History from '../storage/History.ts';
 import { JsonFiles } from '../storage/jsonFile.ts';
 import * as Settings from '../storage/Settings.ts';
@@ -57,7 +58,10 @@ function timeText(time: number, now: number) {
     });
 }
 
-export type SessionConfig = Pick<AppSettings, 'audioMode' | 'language' | 'transcriptionProvider'>;
+export interface SessionConfig extends Pick<AppSettings, 'audioMode' | 'language' | 'transcriptionProvider'> {
+    /** Names from the notes that the transcription service should know. */
+    readonly names: ReadonlyArray<string>;
+}
 
 export class Session extends Context.Service<
     Session,
@@ -201,7 +205,7 @@ const make = Effect.gen(function* () {
     });
 
     const open = Effect.fn('Session.open')(function* (session: Current) {
-        const { defaultModel, fallbackModel, profile, customPrompt, audioMode, language, transcriptionProvider } = yield* settings.get;
+        const { defaultModel, fallbackModel, profile, customPrompt, hearNames, audioMode, language, transcriptionProvider } = yield* settings.get;
         yield* Settings.checkPromptSize(customPrompt);
         const { choice, reason } = yield* choose(defaultModel, fallbackModel);
         const { provider: id, model, effort } = choice;
@@ -322,7 +326,7 @@ const make = Effect.gen(function* () {
             // It stays until the first question.
             const message = reason ? `${reason} ${FALLBACK_ANSWERS}` : MESSAGES.listening;
             showState({ ...IDLE, status: 'listening', message, startedAt, provider: id, model });
-            yield* SubscriptionRef.set(running, { audioMode, language, transcriptionProvider });
+            yield* SubscriptionRef.set(running, { audioMode, language, transcriptionProvider, names: hearNames ? namesIn(customPrompt) : [] });
             yield* Deferred.succeed(session.started, undefined);
         }).pipe(Effect.uninterruptible, atomic);
     });

@@ -15,6 +15,7 @@ export const settings: Settings = {
     fontSize: 16,
     opacity: 1,
     marker: true,
+    hearNames: false,
     theme: 'dark',
     keybinds: DEFAULT_KEYBINDS,
 };

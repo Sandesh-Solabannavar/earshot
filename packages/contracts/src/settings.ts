@@ -52,6 +52,8 @@ export const Settings = Schema.Struct({
     fontSize: Schema.Finite,
     opacity: Schema.Finite,
     marker: Schema.Boolean,
+    /** Sends names from the custom context to the transcription service. */
+    hearNames: Schema.Boolean,
     theme: Schema.String,
     keybinds: Schema.Record(HotkeyAction, Schema.String),
 });

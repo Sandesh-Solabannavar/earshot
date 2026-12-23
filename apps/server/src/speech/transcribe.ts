@@ -5,23 +5,39 @@ import * as Schema from 'effect/Schema';
 
 const SAMPLE_RATE = 16000;
 
+/** Groq takes a hint of 224 tokens at most. A name needs about one for two bytes. */
+const MAX_HINT_BYTES = 400;
+
+function hint(names: ReadonlyArray<string>): string {
+    let text = '';
+    for (const name of names) {
+        const longer = text ? `${text}, ${name}` : name;
+        if (Buffer.byteLength(longer) > MAX_HINT_BYTES) break;
+        text = longer;
+    }
+    return text;
+}
+
 const PROVIDERS = {
     openai: {
         name: 'OpenAI',
         url: 'https://api.openai.com/v1/audio/transcriptions',
         model: 'gpt-transcribe',
-        fields: (language: string) => [['languages[]', language]] as const,
+        fields: (language: string, names: ReadonlyArray<string>) => [
+            ['languages[]', language] as const,
+            ...names.map(name => ['keywords[]', name] as const),
+        ],
     },
     groq: {
         name: 'Groq',
         url: 'https://api.groq.com/openai/v1/audio/transcriptions',
         model: 'whisper-large-v3-turbo',
-        fields: (language: string) =>
-            [
-                ['language', language],
-                ['temperature', '0'],
-                ['response_format', 'verbose_json'],
-            ] as const,
+        fields: (language: string, names: ReadonlyArray<string>) => [
+            ['language', language] as const,
+            ['temperature', '0'] as const,
+            ['response_format', 'verbose_json'] as const,
+            ...(names.length > 0 ? [['prompt', hint(names)] as const] : []),
+        ],
     },
 };
 
@@ -72,7 +88,13 @@ function httpError(name: string, status: number, body: string, key: string): Tra
 
 export const transcribe = (
     pcm16k: Uint8Array,
-    options: { readonly provider: 'openai' | 'groq'; readonly key: string; readonly language: string; readonly url?: string }
+    options: {
+        readonly provider: 'openai' | 'groq';
+        readonly key: string;
+        readonly language: string;
+        readonly names: ReadonlyArray<string>;
+        readonly url?: string;
+    }
 ): Effect.Effect<string, TranscriptionError> => {
     const { name, url, model, fields } = PROVIDERS[options.provider];
     // `fetch` trims the header, so a service quotes the key without the spaces that were stored.
@@ -80,34 +102,35 @@ export const transcribe = (
     const code = (options.language || 'en').split('-')[0]!;
     const tooLong = new TranscriptionError({ message: `${name} took too long to transcribe` });
 
-    // Fails only for what is worth a second try: a lost connection or a 5xx answer.
-    const attempt = Effect.tryPromise({
-        try: async signal => {
-            const form = new FormData();
-            form.append('file', new Blob([makeWav(pcm16k)], { type: 'audio/wav' }), 'speech.wav');
-            form.append('model', model);
-            for (const [field, value] of fields(code === 'cmn' ? 'zh' : code)) form.append(field, value);
-            const response = await fetch(options.url ?? url, {
-                method: 'POST',
-                headers: { Authorization: `Bearer ${key}` },
-                body: form,
-                signal,
-            });
-            return { ok: response.ok, status: response.status, body: await response.text() };
-        },
-        // The cause is dropped on purpose: it can quote the headers, which hold the key.
-        catch: () => new TranscriptionError({ message: `Could not reach ${name}` }),
-    }).pipe(
-        Effect.filterOrFail(
-            response => response.status < 500,
-            response => httpError(name, response.status, response.body, key)
-        )
-    );
+    // Fails only for what is worth a second try: a lost connection, a 5xx answer or names that the service refuses.
+    const attempt = (names: ReadonlyArray<string>) =>
+        Effect.tryPromise({
+            try: async signal => {
+                const form = new FormData();
+                form.append('file', new Blob([makeWav(pcm16k)], { type: 'audio/wav' }), 'speech.wav');
+                form.append('model', model);
+                for (const [field, value] of fields(code === 'cmn' ? 'zh' : code, names)) form.append(field, value);
+                const response = await fetch(options.url ?? url, {
+                    method: 'POST',
+                    headers: { Authorization: `Bearer ${key}` },
+                    body: form,
+                    signal,
+                });
+                return { ok: response.ok, status: response.status, body: await response.text() };
+            },
+            // The cause is dropped on purpose: it can quote the headers, which hold the key.
+            catch: () => new TranscriptionError({ message: `Could not reach ${name}` }),
+        }).pipe(
+            Effect.filterOrFail(
+                response => response.status < 500 && !(response.status === 400 && names.length > 0),
+                response => httpError(name, response.status, response.body, key)
+            ),
+            Effect.timeoutOrElse({ duration: '10 seconds', orElse: () => Effect.fail(tooLong) })
+        );
 
-    return attempt.pipe(
-        Effect.timeoutOrElse({ duration: '10 seconds', orElse: () => Effect.fail(tooLong) }),
+    return attempt(options.names).pipe(
         // A timed-out request is not repeated: the answer would arrive too late to be useful.
-        Effect.retry({ times: 1, while: error => error !== tooLong }),
+        Effect.catch(error => (error === tooLong ? Effect.fail(error) : attempt([]))),
         Effect.flatMap(({ ok, status, body }) => {
             if (!ok) return Effect.fail(httpError(name, status, body, key));
             return Schema.decodeUnknownEffect(Transcript)(body).pipe(

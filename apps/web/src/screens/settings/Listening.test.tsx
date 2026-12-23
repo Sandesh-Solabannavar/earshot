@@ -151,3 +151,12 @@ it('saves what to listen to', async () => {
     await select('Listen to', 'both');
     expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ audioMode: 'both' }]]);
 });
+
+it('the switch for names from the notes is off at first, and saves', async () => {
+    await open('Listening');
+    const names = () => screen.getByRole('switch', { name: 'Listen for names from your notes' });
+    expect(names().getAttribute('aria-checked')).toBe('false');
+    await act(async () => void fireEvent.click(names()));
+    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ hearNames: true }]]);
+    expect(names().getAttribute('aria-checked')).toBe('true');
+});

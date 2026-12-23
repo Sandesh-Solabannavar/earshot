@@ -32,7 +32,13 @@ const sentence = (loudness = 5000) => [...sound(loudness, 5), ...silence];
 
 /** The transcription service. The test answers each request when it wants to. */
 const serve = Effect.gen(function* () {
-    const requests: { readonly samples: Int16Array; readonly auth: string | undefined; readonly reply: ServerResponse; isClosed: boolean }[] = [];
+    const requests: {
+        readonly samples: Int16Array;
+        readonly auth: string | undefined;
+        readonly text: string;
+        readonly reply: ServerResponse;
+        isClosed: boolean;
+    }[] = [];
     const server = createServer((req, reply) => {
         const parts: Buffer[] = [];
         req.on('data', part => parts.push(part));
@@ -41,7 +47,7 @@ const serve = Effect.gen(function* () {
             const start = body.indexOf('WAVEfmt ') + 36;
             const pcm = Buffer.from(body.subarray(start, start + body.readUInt32LE(start - 4)));
             const samples = new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2);
-            const request = { samples, auth: req.headers.authorization, reply, isClosed: false };
+            const request = { samples, auth: req.headers.authorization, text: body.toString('latin1'), reply, isClosed: false };
             reply.on('close', () => void (request.isClosed = true));
             requests.push(request);
         });
@@ -184,6 +190,34 @@ it.effect(
                     yield* reply(5002, 'And a promise?');
                     yield* until(() => asked.length === 2);
                     assert.deepStrictEqual(asked, ['What is a closure?', 'And a promise?']);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'names from the notes go to the service only while the setting is on, from the next session on',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, requests } = yield* setUp({ settings: { customPrompt: 'I run Kafka at work.' } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    const { update } = yield* Settings.Settings;
+                    yield* start;
+                    yield* update({ hearNames: true });
+                    yield* play(...sentence());
+                    yield* until(() => requests.length === 1);
+                    yield* stop;
+                    yield* start;
+                    yield* play(...sentence());
+                    yield* until(() => requests.length === 2);
+                    assert.deepStrictEqual(
+                        requests.map(({ text }) => text.includes('Kafka')),
+                        [false, true]
+                    );
+                    assert.notInclude(requests[1]!.text, 'at work');
                 })
             );
         }).pipe(Effect.scoped)
@@ -700,7 +734,12 @@ const makeQuick = Effect.fnUntraced(function* (steps: number) {
     const session = {
         running: SubscriptionRef.changes(running),
         start: Effect.suspend(() =>
-            SubscriptionRef.set(running, { audioMode: 'speaker_only', language: 'en', transcriptionProvider: 'openai' } as Session.SessionConfig)
+            SubscriptionRef.set(running, {
+                audioMode: 'speaker_only',
+                language: 'en',
+                transcriptionProvider: 'openai',
+                names: [],
+            } as Session.SessionConfig)
         ),
         stop,
     } as Partial<Session.Session['Service']> as Session.Session['Service'];

@@ -1,8 +1,9 @@
 import type { Settings } from '@earshot/contracts';
-import { type FormEvent, useRef, useState } from 'react';
+import { type FormEvent, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '@/components/ui/button.tsx';
 import { Input } from '@/components/ui/input.tsx';
+import { Switch } from '@/components/ui/switch.tsx';
 import { setKey } from '../../client.ts';
 import { AUDIO_MODES, SERVICES } from '../../view.ts';
 import { Page, Row, save, Section, SelectRow } from './rows.tsx';
@@ -130,6 +131,7 @@ function KeyRow({ service, hasKey }: { service: Service; hasKey: boolean }) {
 
 export function Listening({ settings }: { settings: Settings }) {
     const { language, transcriptionProvider: service } = settings;
+    const namesId = useId();
     return (
         <Page title="Listening">
             <Section title="Sound">
@@ -157,6 +159,13 @@ export function Listening({ settings }: { settings: Settings }) {
                     onChange={value => save({ transcriptionProvider: value as Service })}
                 />
                 <KeyRow key={service} service={service} hasKey={settings.hasKey[service]} />
+                <Row
+                    label="Listen for names from your notes"
+                    hint="Sends names and terms from “About you” along with the sound, so that they are spelled right"
+                    controlId={namesId}
+                >
+                    <Switch id={namesId} checked={settings.hearNames} onCheckedChange={hearNames => save({ hearNames })} />
+                </Row>
             </Section>
         </Page>
     );
