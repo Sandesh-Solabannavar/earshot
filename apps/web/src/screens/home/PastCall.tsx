@@ -28,7 +28,7 @@ function Entries({ entries, hasMarker }: { entries: ReadonlyArray<Entry>; hasMar
     ));
 }
 
-/** Everything in it comes from a file, so it is untrusted text. */
+/** Everything in it comes from the database, so it is untrusted text. */
 export function PastCall({
     call,
     hasMarker,

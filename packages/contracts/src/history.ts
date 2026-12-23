@@ -10,7 +10,7 @@ export const SessionSummary = Schema.Struct({
 });
 export type SessionSummary = typeof SessionSummary.Type;
 
-/** One history file. Versions before 0.0.1 wrote the same format, without `provider` and `model`. */
+/** One session. Versions before 0.0.1 saved no `provider` and `model`. */
 export const SessionRecord = Schema.Struct({
     sessionId: Schema.String,
     createdAt: Schema.Finite,

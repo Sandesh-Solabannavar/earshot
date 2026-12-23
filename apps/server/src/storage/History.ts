@@ -1,16 +1,19 @@
-import { lstatSync } from 'node:fs';
+import { existsSync, lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { AppError, SessionRecord, type SessionSummary } from '@earshot/contracts';
+import { AppError, SessionRecord, SessionSummary } from '@earshot/contracts';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
 import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
+import type * as SqlClient from 'effect/sql/SqlClient';
+import * as SqlSchema from 'effect/sql/SqlSchema';
 import { ServerConfig } from '../config.ts';
 import { deleteFolder } from '../process/deleteFolder.ts';
 import { deleteWindowsSandbox, PRIVATE_FOLDERS } from '../process/windowsSandbox.ts';
+import * as Database from './Database.ts';
 import { isMissing, JsonFiles, StorageError, toAppError } from './jsonFile.ts';
 
 export class History extends Context.Service<
@@ -29,20 +32,31 @@ export class History extends Context.Service<
 
 const decodeRecord = Schema.decodeUnknownOption(SessionRecord);
 
+const SessionRow = Schema.Struct({
+    createdAt: Schema.Finite,
+    lastUpdated: Schema.Finite,
+    profile: Schema.NullOr(Schema.String),
+    customPrompt: Schema.NullOr(Schema.String),
+    provider: Schema.NullOr(Schema.String),
+    model: Schema.NullOr(Schema.String),
+});
+const AnswerRow = Schema.Struct({
+    kind: Schema.Literals(['question', 'screen']),
+    timestamp: Schema.Finite,
+    question: Schema.String,
+    answer: Schema.String,
+    model: Schema.NullOr(Schema.String),
+});
+
 const make = Effect.gen(function* () {
     const { configDir } = yield* ServerConfig;
     const fileSystem = yield* FileSystem.FileSystem;
-    const { readJson, writeJson, keepConfigVersion, exclusive } = yield* JsonFiles;
+    const database = yield* Database.Database;
+    const { readJson, keepConfigVersion, exclusive, refusal } = yield* JsonFiles;
+    /** Versions up to 0.0.5 kept each session in a file of its own here. */
     const folder = join(configDir, 'history');
 
-    const pathOf = (id: string) =>
-        /^\d+$/.test(id) ? Effect.succeed(join(folder, `${id}.json`)) : Effect.fail(new AppError({ message: 'This is not a valid session.' }));
-
-    const read = Effect.fn('History.read')(function* (id: string) {
-        const file = yield* readJson(yield* pathOf(id));
-        // The first versions saved no profile, context or screen answers.
-        return decodeRecord(file && { profile: null, customPrompt: null, screenAnalysisHistory: [], ...file, sessionId: id });
-    });
+    const checkId = (id: string) => (/^\d+$/.test(id) ? Effect.void : Effect.fail(new AppError({ message: 'This is not a valid session.' })));
 
     const namesIn = (path: string) =>
         fileSystem.readDirectory(path).pipe(
@@ -64,27 +78,140 @@ const make = Effect.gen(function* () {
         if (failures.length > 0) return yield* new StorageError({ operation: 'delete', path, cause: failures[0] });
     });
 
-    const list = Effect.gen(function* () {
-        const ids = (yield* namesIn(folder)).filter(name => /^\d+\.json$/.test(name)).map(name => name.slice(0, -'.json'.length));
-        const records = yield* Effect.forEach(
-            ids.sort((a, b) => Number(b) - Number(a)),
-            id => Effect.orElseSucceed(read(id), () => Option.none())
+    const failedTo = (operation: StorageError['operation']) => Effect.mapError(Database.toStorageError(operation, database.path));
+
+    /** A record only grows, so the answers that are there already stay as they are. */
+    const write = (sql: SqlClient.SqlClient, record: SessionRecord) => {
+        const { sessionId, createdAt, lastUpdated, profile, customPrompt, provider = null, model = null } = record;
+        const questions = record.conversationHistory.map(({ timestamp, transcription, ai_response }, position) => {
+            return { kind: 'question', position, timestamp, question: transcription, answer: ai_response, model: null };
+        });
+        const screens = record.screenAnalysisHistory.map(({ timestamp, prompt, response, model }, position) => {
+            return { kind: 'screen', position, timestamp, question: prompt, answer: response, model };
+        });
+        return sql`
+            INSERT INTO sessions (session_id, created_at, last_updated, profile, custom_prompt, provider, model)
+            VALUES (${sessionId}, ${createdAt}, ${lastUpdated}, ${profile}, ${customPrompt}, ${provider}, ${model})
+            ON CONFLICT (session_id) DO UPDATE SET last_updated = excluded.last_updated
+        `.pipe(
+            Effect.andThen(
+                Effect.forEach(
+                    [...questions, ...screens],
+                    ({ kind, position, timestamp, question, answer, model }) => sql`
+                        INSERT INTO answers (session_id, kind, position, timestamp, question, answer, model)
+                        VALUES (${sessionId}, ${kind}, ${position}, ${timestamp}, ${question}, ${answer}, ${model})
+                        ON CONFLICT DO NOTHING
+                    `,
+                    { discard: true }
+                )
+            ),
+            sql.withTransaction
         );
-        return records.filter(Option.isSome).map(({ value }) => ({
-            id: value.sessionId,
-            createdAt: value.createdAt,
-            lastUpdated: value.lastUpdated,
-            messageCount: value.conversationHistory.length,
-            screenCount: value.screenAnalysisHistory.length,
-            profile: value.profile,
-        }));
+    };
+
+    /** Writes everything into the database file itself, and empties the one beside it. SQLite only reports when it could not. */
+    const settle = Effect.fn('History.settle')(function* (sql: SqlClient.SqlClient) {
+        const [result] = yield* sql<{ readonly busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
+        if (result?.busy !== 0) return yield* Effect.fail('Another program uses the database.');
+    });
+
+    const oldPath = (id: string) => join(folder, `${id}.json`);
+    let hasOldFiles = true;
+    const oldIds = Effect.suspend(() =>
+        hasOldFiles
+            ? Effect.map(namesIn(folder), names => names.flatMap(name => /^(\d+)\.json$/.exec(name)?.[1] ?? []))
+            : Effect.succeed<string[]>([])
+    );
+    /** What cannot be read or deleted now is tried again the next time. */
+    const takeOldFiles = Effect.fn('History.takeOldFiles')(function* (sql: SqlClient.SqlClient, ids: ReadonlyArray<string>) {
+        const [files, unread] = yield* Effect.partition(ids, id => Effect.map(readJson(oldPath(id)), file => ({ id, file })));
+        // One that is broken stays where it is. The first versions saved no profile, context or screen answers.
+        const records = files.flatMap(({ id, file }) =>
+            Option.toArray(decodeRecord({ profile: null, customPrompt: null, screenAnalysisHistory: [], ...file, sessionId: id }))
+        );
+        for (const record of records) yield* failedTo('write')(write(sql, record));
+        // The files go only after this.
+        yield* failedTo('write')(settle(sql));
+        const [, left] = yield* Effect.partition(records, ({ sessionId }) => fileSystem.remove(oldPath(sessionId), { force: true }));
+        hasOldFiles = unread.length + left.length > 0;
+    });
+
+    const open = Effect.gen(function* () {
+        const refused = refusal();
+        if (refused) return yield* refused;
+        yield* keepConfigVersion;
+        const ids = yield* oldIds;
+        const sql = yield* database.open;
+        if (ids.length > 0) yield* takeOldFiles(sql, ids);
+        else hasOldFiles = false;
+        return sql;
+    });
+    /** Null when nothing was ever saved: to look must not make a file, above all not after an erase. */
+    const openExisting = Effect.gen(function* () {
+        return existsSync(database.path) || (yield* oldIds).length > 0 ? yield* open : null;
+    });
+
+    const list = Effect.gen(function* () {
+        const sql = yield* openExisting;
+        if (!sql) return [];
+        const find = SqlSchema.findAll({
+            Request: Schema.Void,
+            Result: SessionSummary,
+            execute: () => sql`
+                SELECT
+                    session_id AS "id",
+                    created_at AS "createdAt",
+                    last_updated AS "lastUpdated",
+                    (SELECT COUNT(*) FROM answers WHERE answers.session_id = sessions.session_id AND kind = 'question') AS "messageCount",
+                    (SELECT COUNT(*) FROM answers WHERE answers.session_id = sessions.session_id AND kind = 'screen') AS "screenCount",
+                    profile
+                FROM sessions
+                ORDER BY created_at DESC
+            `,
+        });
+        return yield* failedTo('read')(find(undefined));
+    });
+
+    const read = Effect.fn('History.read')(function* (sql: SqlClient.SqlClient, id: string) {
+        const findSession = SqlSchema.findOneOption({
+            Request: Schema.String,
+            Result: SessionRow,
+            execute: id => sql`
+                SELECT created_at AS "createdAt", last_updated AS "lastUpdated", profile, custom_prompt AS "customPrompt", provider, model
+                FROM sessions
+                WHERE session_id = ${id}
+            `,
+        });
+        const findAnswers = SqlSchema.findAll({
+            Request: Schema.String,
+            Result: AnswerRow,
+            execute: id => sql`SELECT kind, timestamp, question, answer, model FROM answers WHERE session_id = ${id} ORDER BY kind, position`,
+        });
+        const session = yield* findSession(id);
+        if (Option.isNone(session)) return null;
+        const { provider, model, ...rest } = session.value;
+        const answers = yield* findAnswers(id);
+        const record: SessionRecord = {
+            sessionId: id,
+            ...rest,
+            ...(provider !== null && { provider }),
+            ...(model !== null && { model }),
+            conversationHistory: answers.flatMap(({ kind, timestamp, question, answer }) =>
+                kind === 'question' ? [{ timestamp, transcription: question, ai_response: answer }] : []
+            ),
+            screenAnalysisHistory: answers.flatMap(({ kind, timestamp, question, answer, model }) =>
+                kind === 'screen' ? [{ timestamp, prompt: question, response: answer, model: model ?? '' }] : []
+            ),
+        };
+        return record;
     });
 
     const get = Effect.fn('History.get')(
         function* (id: string) {
-            const record = yield* read(id);
-            if (Option.isNone(record)) return yield* new AppError({ message: 'This session could not be found or read.' });
-            return record.value;
+            yield* checkId(id);
+            const sql = yield* openExisting;
+            const record = sql && (yield* failedTo('read')(read(sql, id)));
+            return record ?? (yield* new AppError({ message: 'This session could not be found.' }));
         },
         exclusive,
         Effect.mapError(toAppError)
@@ -92,8 +219,12 @@ const make = Effect.gen(function* () {
 
     const remove = Effect.fn('History.delete')(
         function* (id: string) {
-            const path = yield* pathOf(id);
-            yield* fileSystem.remove(path, { force: true }).pipe(Effect.mapError(cause => new StorageError({ operation: 'delete', path, cause })));
+            yield* checkId(id);
+            const sql = yield* openExisting;
+            if (!sql) return;
+            // One that is still there would bring the session back.
+            yield* failedTo('delete')(fileSystem.remove(oldPath(id), { force: true }));
+            yield* failedTo('delete')(Effect.andThen(sql`DELETE FROM sessions WHERE session_id = ${id}`, settle(sql)));
         },
         exclusive,
         Effect.mapError(toAppError)
@@ -101,9 +232,8 @@ const make = Effect.gen(function* () {
 
     const save = Effect.fn('History.save')(
         function* (record: SessionRecord) {
-            const path = yield* pathOf(record.sessionId);
-            yield* keepConfigVersion;
-            yield* writeJson(path, record);
+            yield* checkId(record.sessionId);
+            yield* failedTo('write')(write(yield* open, record));
         },
         exclusive,
         Effect.mapError(toAppError)
@@ -128,6 +258,7 @@ const make = Effect.gen(function* () {
                 message: `${configDir} ${isDrive ? 'is a whole drive' : 'contains your home folder'}, so nothing was deleted. Set EARSHOT_CONFIG_DIR to a folder of its own.`,
             });
         }
+        yield* database.close;
         // Both, also when one of them fails.
         const emptied = yield* Effect.exit(empty(target));
         yield* deleteSandboxes;
@@ -138,10 +269,10 @@ const make = Effect.gen(function* () {
         list: list.pipe(exclusive, Effect.mapError(toAppError)),
         get,
         delete: remove,
-        deleteAll: empty(folder).pipe(exclusive, Effect.mapError(toAppError)),
+        deleteAll: Effect.andThen(database.delete, empty(folder)).pipe(exclusive, Effect.mapError(toAppError)),
         save,
         eraseAll: eraseAll.pipe(exclusive, Effect.mapError(toAppError)),
     });
 });
 
-export const layer = Layer.effect(History, make);
+export const layer = Layer.effect(History, make).pipe(Layer.provide(Database.layer));

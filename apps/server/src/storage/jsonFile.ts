@@ -12,7 +12,7 @@ import * as Semaphore from 'effect/Semaphore';
 import { ServerConfig } from '../config.ts';
 
 export class StorageError extends Schema.TaggedError<StorageError>()('StorageError', {
-    operation: Schema.Literals(['read', 'write', 'delete']),
+    operation: Schema.Literals(['open', 'read', 'write', 'delete']),
     path: Schema.String,
     cause: Schema.Defect(),
 }) {

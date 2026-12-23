@@ -10,6 +10,7 @@
     "dependencies": {
         "@earshot/contracts": "0.0.0",
         "@effect/platform-node": "4.2.0",
+        "@effect/sql-sqlite-node": "4.2.0",
         "effect": "4.2.0"
     },
     "devDependencies": {

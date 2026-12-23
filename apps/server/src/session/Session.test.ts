@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { SessionEvent, SessionRecord, SessionState } from '@earshot/contracts';
+import type { SessionEvent, SessionState } from '@earshot/contracts';
 import { assert, it } from '@effect/vitest';
 import type * as Cause from 'effect/Cause';
 import * as Clock from 'effect/Clock';
@@ -12,10 +12,11 @@ import * as Queue from 'effect/Queue';
 import * as Scheduler from 'effect/Scheduler';
 import * as Stream from 'effect/Stream';
 import * as TestClock from 'effect/testing/TestClock';
-import { settle, storage, until, withFolder } from '../../test/storage.ts';
+import { savedAnswers, savedSessions, settle, storage, until, withFolder } from '../../test/storage.ts';
 import { eraseAll } from '../handlers.ts';
 import { type Provider, ProviderError } from '../provider/Provider.ts';
 import * as Providers from '../provider/Providers.ts';
+import * as History from '../storage/History.ts';
 import { JsonFiles } from '../storage/jsonFile.ts';
 import * as Settings from '../storage/Settings.ts';
 import * as Session from './Session.ts';
@@ -118,14 +119,13 @@ const holdFiles = Effect.gen(function* () {
     return Deferred.succeed(isFree, undefined);
 });
 
-/** Without one that is still being written. */
-const files = (folder: string) =>
-    existsSync(join(folder, 'history')) ? readdirSync(join(folder, 'history')).filter(name => name.endsWith('.json')) : [];
-const readRecord = (folder: string): SessionRecord => {
-    const names = files(folder);
-    assert.lengthOf(names, 1);
-    return JSON.parse(readFileSync(join(folder, 'history', names[0]!), 'utf8'));
-};
+/** The only session that was saved. */
+const readRecord = (folder: string) =>
+    Effect.gen(function* () {
+        const [id, ...others] = savedSessions(folder);
+        assert.deepStrictEqual(others, []);
+        return yield* (yield* History.History).get(id!);
+    });
 const isIdle = ({ status, answers, startedAt, provider, model }: SessionState) =>
     status === 'idle' && answers.length === 0 && startedAt === null && provider === null && model === null;
 
@@ -427,15 +427,15 @@ it.effect(
                 yield* ask('one');
                 yield* say(' first ');
                 yield* end;
-                yield* until(() => files(folder).length === 1);
+                yield* until(() => savedSessions(folder).length === 1);
                 yield* ask('two');
                 yield* say('unfinished');
                 yield* TestClock.adjust('1 seconds');
                 yield* ask('three');
                 yield* say('second');
                 yield* end;
-                yield* until(() => readRecord(folder).conversationHistory.length === 2);
-                assert.deepStrictEqual(readRecord(folder), {
+                yield* until(() => savedAnswers(folder).length === 2);
+                assert.deepStrictEqual(yield* readRecord(folder), {
                     sessionId: '5000',
                     createdAt: 5000,
                     lastUpdated: 6000,
@@ -476,8 +476,8 @@ it.effect(
                 yield* say('42');
                 assert.strictEqual((yield* currentState).answers[0]!.kind, 'screen');
                 yield* end;
-                yield* until(() => files(folder).length === 1);
-                const { conversationHistory, screenAnalysisHistory } = readRecord(folder);
+                yield* until(() => savedSessions(folder).length === 1);
+                const { conversationHistory, screenAnalysisHistory } = yield* readRecord(folder);
                 assert.deepStrictEqual(conversationHistory, []);
                 assert.deepStrictEqual(screenAnalysisHistory, [{ timestamp: 0, prompt: 'Solve this', response: '42', model: 'claude-sonnet-5-6' }]);
             })
@@ -598,12 +598,12 @@ it.effect(
                 const stopping = yield* Effect.forkChild(session.stop);
                 yield* settle;
                 assert.isTrue(isIdle(yield* currentState));
-                assert.deepStrictEqual(files(folder), []);
+                assert.deepStrictEqual(savedSessions(folder), []);
                 yield* Deferred.succeed(isFree, undefined);
                 yield* Fiber.join(stopping);
                 assert.strictEqual(counts.closed, 1);
                 assert.deepStrictEqual(
-                    readRecord(folder).conversationHistory.map(turn => turn.ai_response),
+                    (yield* readRecord(folder)).conversationHistory.map(turn => turn.ai_response),
                     ['finished']
                 );
 
@@ -612,7 +612,7 @@ it.effect(
                 yield* ask('two');
                 yield* say('unfinished');
                 yield* session.stop;
-                assert.lengthOf(files(folder), 1);
+                assert.lengthOf(savedSessions(folder), 1);
             })
         );
     })
@@ -667,7 +667,7 @@ it.effect(
                 assert.deepStrictEqual(yield* status, ['answering', 'No sound', true]);
                 yield* say('full');
                 yield* end;
-                yield* until(() => files(folder).length === 1);
+                yield* until(() => savedSessions(folder).length === 1);
                 yield* settle;
                 // Without this rule the end of the answer would hide it at once.
                 assert.deepStrictEqual(yield* status, ['listening', 'No sound', true]);
@@ -704,7 +704,7 @@ it.effect(
                 yield* say('fu');
                 yield* say('ll');
                 yield* end;
-                yield* until(() => files(folder).length === 1);
+                yield* until(() => savedSessions(folder).length === 1);
                 yield* settle;
                 assert.deepStrictEqual(messages(), ['Fake stopped. Starting it again...', 'Answering...', 'Listening...']);
             })
@@ -716,9 +716,8 @@ it.effect(
     'a failed save is shown once and the session goes on',
     withFolder(folder => {
         const { provider, say, end } = makeFake();
-        mkdirSync(folder);
-        // In the way of the folder.
-        writeFileSync(join(folder, 'history'), '');
+        // In the way of the database.
+        mkdirSync(join(folder, 'sessions.sqlite'), { recursive: true });
         return withSession(
             folder,
             provider,
@@ -737,7 +736,7 @@ it.effect(
                 }
                 assert.isAtLeast(errors().length, 1);
                 assert.strictEqual(new Set(errors()).size, 1);
-                assert.include(errors()[0], 'Could not write');
+                assert.include(errors()[0], 'Could not open');
                 const { status, isError } = yield* currentState;
                 assert.deepStrictEqual([status, isError], ['listening', false]);
             })
@@ -779,7 +778,7 @@ it.effect(
                     yield* ask('one');
                     yield* say('saved');
                     yield* end;
-                    yield* until(() => files(folder).length === 1);
+                    yield* until(() => savedSessions(folder).length === 1);
 
                     const isFree = yield* Deferred.make<void>();
                     yield* Effect.forkChild((yield* JsonFiles).exclusive(Deferred.await(isFree)));
@@ -996,14 +995,13 @@ it.effect(
 
 it.effect.each([
     // The next save would write everything again, but there is none.
-    ['is shown, also when one was shown before', undefined, 'Could not write'],
+    ['is shown, also when one was shown before', undefined, 'Could not open'],
     ['does not hide an error that is already there', 'No sound', 'No sound'],
 ] as const)('a save that fails after its session was stopped %s', ([, reported, expected]) =>
     withFolder(folder => {
         const { provider, say, end } = makeFake();
-        mkdirSync(folder);
-        // In the way of the folder.
-        writeFileSync(join(folder, 'history'), '');
+        // In the way of the database.
+        mkdirSync(join(folder, 'sessions.sqlite'), { recursive: true });
         return withSession(
             folder,
             provider,
@@ -1040,9 +1038,8 @@ it.effect(
     'a save that fails after its session was stopped shows nothing in the next session',
     withFolder(folder => {
         const { provider, say, end } = makeFake();
-        mkdirSync(folder);
-        // In the way of the folder.
-        writeFileSync(join(folder, 'history'), '');
+        // In the way of the database.
+        mkdirSync(join(folder, 'sessions.sqlite'), { recursive: true });
         return withSession(
             folder,
             provider,

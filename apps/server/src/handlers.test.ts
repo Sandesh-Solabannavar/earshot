@@ -14,6 +14,7 @@ import { settle, storage, until, withFolder } from '../test/storage.ts';
 import type { Provider } from './provider/Provider.ts';
 import * as Providers from './provider/Providers.ts';
 import * as Session from './session/Session.ts';
+import * as History from './storage/History.ts';
 import { JsonFiles } from './storage/jsonFile.ts';
 import * as Settings from './storage/Settings.ts';
 
@@ -65,13 +66,18 @@ const withServer = <A, E>(
         )
     );
 
-type Services = Session.Session | Providers.Providers | Settings.Settings;
+const record = {
+    ...{ sessionId: '1', createdAt: 1, lastUpdated: 1, profile: null, customPrompt: null, screenAnalysisHistory: [] },
+    conversationHistory: [{ timestamp: 1, transcription: 'What is a process?', ai_response: 'A running program.' }],
+};
+type Services = History.History | Session.Session | Providers.Providers | Settings.Settings;
 const WRITERS: [string, Effect.Effect<unknown, AppError, Services>][] = [
     ['settings.update', Effect.flatMap(Settings.Settings, settings => settings.update({ profile: 'exam' }))],
     ['settings.setKey', Effect.flatMap(Settings.Settings, settings => settings.setKey('openai', 'sk-made-up'))],
     ['settings.restoreDefaults', Effect.flatMap(Settings.Settings, settings => settings.restoreDefaults)],
     ['providers.refresh', Effect.flatMap(Providers.Providers, providers => providers.refresh)],
     ['providers.signIn', Effect.flatMap(Providers.Providers, providers => providers.signIn('claude'))],
+    ['history.save', Effect.flatMap(History.History, history => history.save(record))],
     ['session.start', Effect.flatMap(Session.Session, session => session.start)],
 ];
 const listOf = (folder: string) => (existsSync(folder) ? readdirSync(folder) : []);
@@ -117,6 +123,30 @@ it.effect.each(WRITERS)('%s cannot bring files back: before, during and after an
             })
         )
     )()
+);
+
+it.effect(
+    'looking at the history cannot bring files back: during and after an erase',
+    withFolder(folder =>
+        withServer(
+            folder,
+            makeFake(folder),
+            Effect.gen(function* () {
+                mkdirSync(join(folder, 'history'), { recursive: true });
+                writeFileSync(join(folder, 'history', '1.json'), JSON.stringify(record));
+                const history = yield* History.History;
+                const free = yield* holdFiles;
+                const during = yield* Effect.forkChild(Effect.flip(history.list));
+                const erasing = yield* Effect.forkChild(eraseAll);
+                yield* settle;
+                yield* free;
+                assert.strictEqual((yield* Fiber.join(during)).message, REFUSED);
+                yield* Fiber.join(erasing);
+                assert.deepStrictEqual(yield* history.list, []);
+                assert.deepStrictEqual(listOf(folder), []);
+            })
+        )
+    )
 );
 
 it.effect(

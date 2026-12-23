@@ -59,7 +59,7 @@ You can change all of them in Settings.
 
 ## Your data
 
-- Settings, keys and past calls are plain files in the folder `.config/earshot` in your user folder.
+- Settings, keys and past calls are in the folder `.config/earshot` in your user folder, and are not encrypted. Past calls are in the database `sessions.sqlite`, the rest are plain files.
 - The sound goes to OpenAI or Groq. The text, your notes and the screenshots go to the AI you picked. The app also asks GitHub whether there is a new version. Nothing else leaves your computer.
 - With a fallback model, the app asks Claude Code, Codex or Antigravity at each start whether your subscription is used up. It does not store the answer.
 - Codex and Antigravity run in a sandbox that cannot open your files. Claude runs without any tools.
