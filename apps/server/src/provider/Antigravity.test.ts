@@ -97,8 +97,9 @@ interface Entry {
 const LOG = () => join(geminiDir(), 'fake-log');
 const logged = () =>
     readFileSync(LOG(), 'utf8')
-        .trim()
         .split('\n')
+        // The end of the last line can still be on its way.
+        .slice(0, -1)
         .map(line => JSON.parse(line) as Entry);
 const paramsOf = (method: string) => logged().flatMap(entry => (entry.method === method ? [entry.params] : []));
 const pidOf = () => logged()[0]?.pid ?? 0;

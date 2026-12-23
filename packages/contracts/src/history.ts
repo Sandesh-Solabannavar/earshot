@@ -19,6 +19,8 @@ export const SessionRecord = Schema.Struct({
     customPrompt: Schema.NullOr(Schema.String),
     provider: Schema.optionalKey(Schema.String),
     model: Schema.optionalKey(Schema.String),
+    /** The model that took over when the usage of the first one ran out. */
+    fallback: Schema.optionalKey(Schema.Struct({ provider: Schema.String, model: Schema.String })),
     conversationHistory: Schema.Array(Schema.Struct({ timestamp: Schema.Finite, transcription: Schema.String, ai_response: Schema.String })),
     screenAnalysisHistory: Schema.Array(
         Schema.Struct({ timestamp: Schema.Finite, prompt: Schema.String, response: Schema.String, model: Schema.String })

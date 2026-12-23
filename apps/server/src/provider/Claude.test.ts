@@ -111,7 +111,7 @@ it.live.skipIf(!isWindows)('gives a prompt that is too long for the command line
         const file = yield* Effect.scoped(
             Effect.gen(function* () {
                 yield* claude().open({ model: 'sonnet', effort: 'high', systemPrompt });
-                while (!existsSync(join(folder, 'log'))) yield* Effect.sleep(5);
+                while (!existsSync(join(folder, 'log')) || !readFileSync(join(folder, 'log'), 'utf8').endsWith('\n')) yield* Effect.sleep(5);
                 const { args } = started();
                 const path = args[args.indexOf('--system-prompt-file') + 1] ?? '';
                 assert.strictEqual(readFileSync(path, 'utf8'), systemPrompt);

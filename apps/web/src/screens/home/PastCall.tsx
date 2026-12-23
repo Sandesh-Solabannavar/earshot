@@ -45,12 +45,13 @@ export function PastCall({
     const [isAsking, setAsking] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
     const id = useId();
-    const { createdAt, lastUpdated, profile, provider, model, conversationHistory, screenAnalysisHistory } = call;
+    const { createdAt, lastUpdated, profile, provider, model, fallback, conversationHistory, screenAnalysisHistory } = call;
     const facts = [
         `${dayLabel(createdAt, Date.now())} at ${formatTime(createdAt)}`,
         formatLength(lastUpdated - createdAt),
         // Versions before 0.0.1 saved none.
         provider && `answered by ${answererName(providers, provider, model ?? '')}`,
+        fallback && `then ${answererName(providers, fallback.provider, fallback.model)}`,
     ];
     const answers = conversationHistory.map(({ timestamp, transcription, ai_response }) => ({
         timestamp,

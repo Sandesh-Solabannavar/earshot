@@ -41,6 +41,11 @@ const migrations = Migrator.fromRecord({
             ) WITHOUT ROWID
         `;
     }),
+    '2_Fallback': Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`ALTER TABLE sessions ADD COLUMN fallback_provider TEXT`;
+        yield* sql`ALTER TABLE sessions ADD COLUMN fallback_model TEXT`;
+    }),
 });
 
 /** Whether SQLite says that the file is broken, or no database at all (`SQLITE_CORRUPT` and `SQLITE_NOTADB`). */

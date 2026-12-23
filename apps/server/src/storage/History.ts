@@ -39,6 +39,8 @@ const SessionRow = Schema.Struct({
     customPrompt: Schema.NullOr(Schema.String),
     provider: Schema.NullOr(Schema.String),
     model: Schema.NullOr(Schema.String),
+    fallbackProvider: Schema.NullOr(Schema.String),
+    fallbackModel: Schema.NullOr(Schema.String),
 });
 const AnswerRow = Schema.Struct({
     kind: Schema.Literals(['question', 'screen']),
@@ -82,7 +84,7 @@ const make = Effect.gen(function* () {
 
     /** A record only grows, so the answers that are there already stay as they are. */
     const write = (sql: SqlClient.SqlClient, record: SessionRecord) => {
-        const { sessionId, createdAt, lastUpdated, profile, customPrompt, provider = null, model = null } = record;
+        const { sessionId, createdAt, lastUpdated, profile, customPrompt, provider = null, model = null, fallback } = record;
         const questions = record.conversationHistory.map(({ timestamp, transcription, ai_response }, position) => {
             return { kind: 'question', position, timestamp, question: transcription, answer: ai_response, model: null };
         });
@@ -90,9 +92,17 @@ const make = Effect.gen(function* () {
             return { kind: 'screen', position, timestamp, question: prompt, answer: response, model };
         });
         return sql`
-            INSERT INTO sessions (session_id, created_at, last_updated, profile, custom_prompt, provider, model)
-            VALUES (${sessionId}, ${createdAt}, ${lastUpdated}, ${profile}, ${customPrompt}, ${provider}, ${model})
-            ON CONFLICT (session_id) DO UPDATE SET last_updated = excluded.last_updated
+            INSERT INTO sessions (
+                session_id, created_at, last_updated, profile, custom_prompt, provider, model, fallback_provider, fallback_model
+            )
+            VALUES (
+                ${sessionId}, ${createdAt}, ${lastUpdated}, ${profile}, ${customPrompt}, ${provider}, ${model},
+                ${fallback?.provider ?? null}, ${fallback?.model ?? null}
+            )
+            ON CONFLICT (session_id) DO UPDATE SET
+                last_updated = excluded.last_updated,
+                fallback_provider = excluded.fallback_provider,
+                fallback_model = excluded.fallback_model
         `.pipe(
             Effect.andThen(
                 Effect.forEach(
@@ -177,7 +187,15 @@ const make = Effect.gen(function* () {
             Request: Schema.String,
             Result: SessionRow,
             execute: id => sql`
-                SELECT created_at AS "createdAt", last_updated AS "lastUpdated", profile, custom_prompt AS "customPrompt", provider, model
+                SELECT
+                    created_at AS "createdAt",
+                    last_updated AS "lastUpdated",
+                    profile,
+                    custom_prompt AS "customPrompt",
+                    provider,
+                    model,
+                    fallback_provider AS "fallbackProvider",
+                    fallback_model AS "fallbackModel"
                 FROM sessions
                 WHERE session_id = ${id}
             `,
@@ -189,13 +207,14 @@ const make = Effect.gen(function* () {
         });
         const session = yield* findSession(id);
         if (Option.isNone(session)) return null;
-        const { provider, model, ...rest } = session.value;
+        const { provider, model, fallbackProvider, fallbackModel, ...rest } = session.value;
         const answers = yield* findAnswers(id);
         const record: SessionRecord = {
             sessionId: id,
             ...rest,
             ...(provider !== null && { provider }),
             ...(model !== null && { model }),
+            ...(fallbackProvider !== null && fallbackModel !== null && { fallback: { provider: fallbackProvider, model: fallbackModel } }),
             conversationHistory: answers.flatMap(({ kind, timestamp, question, answer }) =>
                 kind === 'question' ? [{ timestamp, transcription: question, ai_response: answer }] : []
             ),

@@ -85,6 +85,11 @@ it('names the provider and the model of a newer call, with the label when the li
     expect(line()).toBe('Jan 5, 2026 at 09:00, 24 minutes, answered by Claude Sonnet 5.6');
 });
 
+it('names the model that took over as well', async () => {
+    await open({ provider: 'claude', model: 'opus', fallback: { provider: 'codex', model: 'gpt-x' } });
+    expect(line()).toBe('Jan 5, 2026 at 09:00, 24 minutes, answered by Claude opus, then codex gpt-x');
+});
+
 it('marks the words to say only while the marker is on', async () => {
     await open();
     expect(panel().querySelector('.marked strong')?.textContent).toBe('lock');
