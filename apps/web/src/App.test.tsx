@@ -15,7 +15,7 @@ import { idle, provider, settings, summary } from '../test/state.ts';
 vi.mock('./client.ts');
 vi.mock('./capture/screen.ts');
 
-const live: SessionState = { ...idle, status: 'listening', message: 'Listening...', startedAt: 1, provider: 'claude', model: 'm' };
+const live: SessionState = { ...idle, status: 'listening', message: 'Listening...', startedAt: 1, provider: 'claude', model: 'm', sound: false };
 const answer = (id: string, change: Partial<Answer> = {}): Answer => ({
     id,
     kind: 'question',

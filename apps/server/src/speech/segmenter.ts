@@ -39,8 +39,9 @@ function loudness(pcm: Buffer): number {
 /**
  * Takes 0.1 s chunks of 24 kHz mono PCM16 and returns 16 kHz PCM16 after each pause.
  * Use one per audio source: two sources in one segmenter would be spliced together.
+ * `onChunk` learns with every chunk whether it is part of speech.
  */
-export function makeSegmenter(): (chunk24k: Uint8Array) => Uint8Array | null {
+export function makeSegmenter(onChunk?: (isSpeech: boolean) => void): (chunk24k: Uint8Array) => Uint8Array | null {
     const resample = makeResampler();
     let kept: Buffer[] = [];
     let hasBegun = false;
@@ -55,6 +56,7 @@ export function makeSegmenter(): (chunk24k: Uint8Array) => Uint8Array | null {
         run = { isLoud, length: isLoud === run.isLoud ? run.length + 1 : 1 };
 
         hasBegun ||= isLoud && run.length >= LOUD_TO_BEGIN;
+        onChunk?.(hasBegun);
         if (!hasBegun) {
             kept = kept.slice(-(LEAD_IN + LOUD_TO_BEGIN - 1));
             return null;

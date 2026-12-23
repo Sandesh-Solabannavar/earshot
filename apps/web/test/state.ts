@@ -18,7 +18,17 @@ export const settings: Settings = {
     theme: 'dark',
     keybinds: DEFAULT_KEYBINDS,
 };
-export const idle: SessionState = { status: 'idle', message: '', isError: false, startedAt: null, provider: null, model: null, answers: [] };
+export const idle: SessionState = {
+    status: 'idle',
+    message: '',
+    isError: false,
+    startedAt: null,
+    provider: null,
+    model: null,
+    asked: null,
+    sound: null,
+    answers: [],
+};
 export const provider = {
     id: 'claude',
     name: 'Claude',

@@ -72,9 +72,20 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
             // Ended together, so that nothing is transcribed any more while the recorder still ends.
             const tasks: Effect.Effect<void>[] = [];
 
+            const speech = yield* Queue.sliding<boolean>(1);
+            tasks.push(
+                Queue.take(speech).pipe(
+                    // The sound can break off in the middle of a sentence.
+                    Effect.timeoutOrElse({ duration: '1 second', orElse: () => Effect.succeed(false) }),
+                    Effect.flatMap(isHeard => inSession(config, session.showSound(isHeard))),
+                    Effect.forever
+                )
+            );
+
             /** Gives a function that takes the chunks of one source. */
             const hear = Effect.fnUntraced(function* (use: (text: string) => Effect.Effect<void, AppError>) {
-                const segment = makeSegmenter();
+                // Only where the questions come from: the user's own voice would hide that the call is silent.
+                const segment = makeSegmenter(use === askSpoken ? isSpeech => Queue.offerUnsafe(speech, isSpeech) : undefined);
                 const sentences = yield* Queue.sliding<Uint8Array>(MAX_WAITING);
                 tasks.push(
                     Stream.fromQueue(sentences).pipe(

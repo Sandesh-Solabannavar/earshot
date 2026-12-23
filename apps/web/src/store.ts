@@ -32,7 +32,7 @@ let state: State = {
     isConnected: false,
     providers: [],
     settings: null,
-    session: { status: 'idle', message: '', isError: false, startedAt: null, provider: null, model: null, answers: [] },
+    session: { status: 'idle', message: '', isError: false, startedAt: null, provider: null, model: null, asked: null, sound: null, answers: [] },
     history: undefined,
     historyError: '',
     error: '',
@@ -71,12 +71,18 @@ export function reduce(state: SessionState, event: SessionEvent): SessionState {
         case 'snapshot':
             return event.state;
         case 'status':
-            return { ...state, status: event.status, message: event.message, isError: event.isError };
+            return { ...state, status: event.status, message: event.message, isError: event.isError, asked: event.asked };
         case 'answer': {
-            const { answer } = event;
+            const { answer, asked } = event;
             const isKnown = state.answers.some(({ id }) => id === answer.id);
-            return { ...state, answers: isKnown ? state.answers.map(old => (old.id === answer.id ? answer : old)) : [...state.answers, answer] };
+            return {
+                ...state,
+                asked,
+                answers: isKnown ? state.answers.map(old => (old.id === answer.id ? answer : old)) : [...state.answers, answer],
+            };
         }
+        case 'sound':
+            return { ...state, sound: event.sound };
     }
 }
 
@@ -85,9 +91,9 @@ const isLost = (before: State, now: SessionState) => !before.isConnected && befo
 
 const LOST = "The app's server restarted, so the session ended. Finished answers are in your past calls.";
 
-/** What the page itself had to say goes with newer words of the server, which it would hide. An answer has none. */
+/** What the page itself had to say goes with newer words of the server, which it would hide. An answer and the sound have none. */
 export function receive(event: SessionEvent) {
     const session = reduce(state.session, event);
-    const mustStay = event.type === 'answer' || state.error === LOST;
+    const mustStay = event.type === 'answer' || event.type === 'sound' || state.error === LOST;
     setState({ session, isConnected: true, error: isLost(state, session) ? LOST : mustStay ? state.error : '' });
 }

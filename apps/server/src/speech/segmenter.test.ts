@@ -59,6 +59,23 @@ describe('makeSegmenter', () => {
         assert.strictEqual(segments[0]?.length, 300 * FRAME_16K);
     });
 
+    it('tells with every chunk whether it takes the sound for speech', () => {
+        const heard: boolean[] = [];
+        const push = makeSegmenter(isSpeech => heard.push(isSpeech));
+        const feed = (level: number, count: number) => {
+            heard.length = 0;
+            for (let i = 0; i < count; i++) push(frame(level));
+            return heard;
+        };
+        assert.deepStrictEqual(feed(0, 2), [false, false]);
+        // Too quiet to be turned into text.
+        assert.deepStrictEqual(feed(100, 4), [false, false, false, false]);
+        assert.deepStrictEqual(feed(8000, 4), [false, false, true, true]);
+        // A short pause does not end it.
+        assert.notInclude(feed(0, 5), false);
+        assert.isFalse(feed(0, 5).at(-1));
+    });
+
     it('does not mix two sources', () => {
         const speaker = collect();
         const microphone = collect();

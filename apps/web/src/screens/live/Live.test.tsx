@@ -10,7 +10,7 @@ import { idle, provider, settings } from '../../../test/state.ts';
 vi.mock('../../client.ts');
 vi.mock('../../capture/screen.ts');
 
-const live: SessionState = { ...idle, status: 'listening', message: 'Listening...', startedAt: 1, provider: 'claude', model: 'm' };
+const live: SessionState = { ...idle, status: 'listening', message: 'Listening...', startedAt: 1, provider: 'claude', model: 'm', sound: false };
 const answer = (id: string, change: Partial<Answer> = {}): Answer => ({
     id,
     kind: 'question',
@@ -257,6 +257,46 @@ it('says in words what is going on', async () => {
     expect(screen.queryByRole('alert')).toBe(null);
     await change({ isConnected: false });
     expect(screen.getByText('Connecting...')).toBeTruthy();
+});
+
+it('shows the question while its answer is on the way, and leaves the last answer alone', async () => {
+    render(<App />);
+    const asked = { kind: 'question', question: 'And when?' } as const;
+    // The card stays closed until there is an answer.
+    await change({ session: { ...running(), asked } });
+    expect(screen.getByText('And when?')).toBeTruthy();
+    expect(region()).toBe(null);
+    await change({ session: { ...running(answer('1')), asked } });
+    expect(screen.getByText('And when?')).toBeTruthy();
+    expect(region()!.textContent).toBe('Q1A1');
+    await change({ session: running(answer('1'), answer('2', { question: 'And when?', done: false })) });
+    // Only the one above the answer.
+    expect(screen.getAllByText('And when?')).toHaveLength(1);
+    expect(region()!.textContent).toBe('And when?A2');
+
+    await change({ session: { ...running(), asked: { kind: 'screen', question: 'Solve this' } } });
+    expect(screen.getByText('Reading your screen')).toBeTruthy();
+    expect(screen.queryByText('Solve this')).toBe(null);
+});
+
+it('the sound sign moves only while something is heard', async () => {
+    const { container } = render(<App />);
+    const isMoving = () => container.querySelector('.sound')!.getAttribute('data-on') === 'true';
+    await change({ session: { ...live, sound: null } });
+    expect(screen.getByText('No sound yet')).toBeTruthy();
+    expect(isMoving()).toBe(false);
+    await change({ session: { ...live, sound: true } });
+    expect(screen.getByText('Listening')).toBeTruthy();
+    expect(isMoving()).toBe(true);
+    await change({ session: live });
+    expect(screen.getByText('Listening')).toBeTruthy();
+    expect(isMoving()).toBe(false);
+    // They can go on talking.
+    await change({ session: { ...running(), sound: true } });
+    expect(isMoving()).toBe(true);
+    // Nobody knows what is heard now.
+    await change({ isConnected: false });
+    expect(isMoving()).toBe(false);
 });
 
 it('the bar shows the changed key combination', async () => {
