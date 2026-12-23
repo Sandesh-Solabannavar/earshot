@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
 import * as ConfigProvider from 'effect/ConfigProvider';
 import * as Effect from 'effect/Effect';
@@ -29,6 +30,27 @@ export const withFolder =
             home => test(join(home, 'config')),
             home => Effect.sync(() => rmSync(home, { recursive: true }))
         );
+
+const query = (folder: string, column: string, table: string) => {
+    const path = join(folder, 'sessions.sqlite');
+    if (!existsSync(path)) return [];
+    const database = new DatabaseSync(path, { readOnly: true });
+    try {
+        // The file is there a moment before its tables.
+        const isReady = database.prepare('SELECT 1 FROM sqlite_schema WHERE name = ?').get(table);
+        return isReady
+            ? database
+                  .prepare(`SELECT ${column} FROM ${table}`)
+                  .all()
+                  .map(row => String(row[column]))
+            : [];
+    } finally {
+        database.close();
+    }
+};
+/** What is in the database now, read past the app. */
+export const savedSessions = (folder: string) => query(folder, 'session_id', 'sessions');
+export const savedAnswers = (folder: string) => query(folder, 'answer', 'answers');
 
 /** Lets every fiber run until all of them wait for the clock or for a file. */
 export const settle = Effect.repeat(Effect.yieldNow, { times: 50 });
