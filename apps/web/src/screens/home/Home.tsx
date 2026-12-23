@@ -33,7 +33,7 @@ const Missing = ({ label, onClick }: { label: string; onClick: () => void }) => 
 /** What a start needs, or what went wrong. */
 function Readiness({ settings, onSettings }: { settings: Settings; onSettings: OnSettings }) {
     const { isConnected, providers, session, error } = useStore();
-    const provider = providers.find(({ id }) => id === settings.provider);
+    const provider = providers.find(({ id }) => id === settings.defaultModel.provider);
     const service = SERVICES[settings.transcriptionProvider];
     const hasKey = settings.hasKey[settings.transcriptionProvider];
     const problem = error || (session.isError ? session.message : '');

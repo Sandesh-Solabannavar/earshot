@@ -50,10 +50,10 @@
     }
 }
 
-/* Drags the window. Not while a menu is open: the window would take the click beside it that closes it. */
+/* Drags the window. Not while a menu or a popover is open: the window would take the click beside it that closes it. */
 @utility window-drag {
     -webkit-app-region: drag;
-    :root:has([role='menu']) & {
+    :root:has([role='menu'], [data-slot='popover-content']) & {
         -webkit-app-region: no-drag;
     }
 }

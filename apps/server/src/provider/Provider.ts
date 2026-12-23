@@ -1,5 +1,6 @@
-import type { Model, ProviderId } from '@earshot/contracts';
-import type * as Effect from 'effect/Effect';
+import type { Model, ModelChoice, ProviderId } from '@earshot/contracts';
+import * as Clock from 'effect/Clock';
+import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
 import type * as Scope from 'effect/Scope';
 import type * as Stream from 'effect/Stream';
@@ -24,10 +25,28 @@ export interface ProviderSession {
     readonly interrupt: Effect.Effect<boolean>;
 }
 
+/** `until` is null when nobody knows. */
+export interface OutOfUsage {
+    readonly until: number | null;
+}
+
+/** Whether one of these limits is used up now. */
+export const usedUp = (limits: ReadonlyArray<{ readonly usedPercent: number; readonly resetsAt: number | null }>) =>
+    Effect.map(Clock.currentTimeMillis, (now): OutOfUsage | null => {
+        const ends = limits.flatMap(({ usedPercent, resetsAt }) => (usedPercent >= 100 && (resetsAt ?? Infinity) > now ? [resetsAt] : []));
+        if (ends.length === 0) return null;
+        return { until: ends.reduce((last, end) => (last === null || end === null ? null : Math.max(last, end))) };
+    });
+
+/** The first of the preferred levels that the model has is the one it begins with. */
+export const describeModel = (
+    { id, label, efforts }: Pick<Model, 'id' | 'label' | 'efforts'>,
+    ...preferred: ReadonlyArray<string | null | undefined>
+): Model => ({ id, label, efforts, defaultEffort: preferred.find(effort => effort && efforts.includes(effort)) ?? efforts[0] ?? null });
+
 export interface Provider {
     readonly id: ProviderId;
     readonly name: string;
-    readonly defaultModel: string;
     /** What the user runs in a terminal to sign in. Null when the app does it itself, with `signIn`. */
     readonly signInCommand: string | null;
     /** Opens the browser and waits until the user has signed in there. Only on Windows, for a sign-in that belongs to this app. */
@@ -35,13 +54,17 @@ export interface Provider {
     /** The CLI keeps a question whose answer was interrupted. */
     readonly remembersInterrupted: boolean;
     readonly check: Effect.Effect<ReadonlyArray<Model>, ProviderError>;
+    /** Null while the subscription still answers with this model. Asks no question. It can take seconds. */
+    readonly outOfUsage: (model: string) => Effect.Effect<OutOfUsage | null, ProviderError>;
     /**
      * Closing the scope ends the process.
      *
      * Adapters: it can be interrupted while it waits, so no waiting in the acquire part of `acquireRelease`. Unexpected
      * exceptions become a `ProviderError` here too.
      */
-    readonly open: (input: { readonly model: string; readonly systemPrompt: string }) => Effect.Effect<ProviderSession, ProviderError, Scope.Scope>;
+    readonly open: (
+        input: Pick<ModelChoice, 'model' | 'effort'> & { readonly systemPrompt: string }
+    ) => Effect.Effect<ProviderSession, ProviderError, Scope.Scope>;
 }
 
 /** What a message says instead of a command, where the app signs in itself. */

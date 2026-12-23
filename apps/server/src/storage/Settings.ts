@@ -25,7 +25,8 @@ export const checkPromptSize = (customPrompt: string) =>
         : Effect.void;
 
 const KEY_FIELDS = { openai: 'openaiKey', groq: 'groqApiKey' } as const;
-const DEFAULT_MODELS: Contracts.Settings['models'] = { claude: 'claude-sonnet-5-6', codex: 'gpt-6-luna', antigravity: 'gemini-4-hydrogen-low' };
+/** Short names that versions before 0.0.5 saved for whatever was newest then. */
+const CLAUDE_NAMES = { sonnet: 'claude-sonnet-5-6', opus: 'claude-opus-5-6', haiku: 'claude-haiku-5-5' };
 const DEFAULT_PREFERENCES = {
     customPrompt: '',
     profile: 'interview',
@@ -60,17 +61,26 @@ const validOr = <S extends Schema.ConstraintDecoder<unknown>>(schema: S, value: 
 const keyIn = (credentials: FileContent, provider: TranscriptionProvider) =>
     validOr(Schema.String, credentials?.[KEY_FIELDS[provider]], '').trim() || null;
 
+/** Versions before 0.0.5 saved a provider, and one model for each of them. */
+function oldModel(config: FileContent): Contracts.ModelChoice {
+    const provider = validOr(Contracts.ProviderId, config?.provider, 'claude');
+    const choice = Contracts.DEFAULT_MODELS[provider];
+    const models: FileContent = { claude: config?.claudeModel, ...(Predicate.isObject(config?.models) ? config.models : {}) };
+    const saved = validOr(Schema.String, models[provider], '').trim();
+    if (!saved) return choice;
+    if (provider === 'claude') return { ...choice, model: Object.hasOwn(CLAUDE_NAMES, saved) ? CLAUDE_NAMES[saved as 'opus'] : saved };
+    if (provider === 'codex') return { ...choice, model: saved };
+    // The level was a part of the name.
+    const [, model = saved, effort = null] = /^(.+)-(low|medium|high|xhigh)$/.exec(saved) ?? [];
+    return { provider, model, effort };
+}
+
 function toSettings(config: FileContent, preferences: FileContent, credentials: FileContent, keybinds: FileContent): Contracts.Settings {
     const { fields } = Contracts.Settings;
-    const models: FileContent = {
-        // Earlier versions saved the `sonnet` alias, which follows whatever Sonnet is newest.
-        claude: config?.claudeModel === 'sonnet' ? DEFAULT_MODELS.claude : config?.claudeModel,
-        ...(Predicate.isObject(config?.models) ? config.models : {}),
-    };
     return {
         onboarded: validOr(fields.onboarded, config?.onboarded, false),
-        provider: validOr(fields.provider, config?.provider, 'claude'),
-        models: Record.map(DEFAULT_MODELS, (model, id) => validOr(Schema.String, models[id], model)),
+        defaultModel: validOr(fields.defaultModel, config?.defaultModel, oldModel(config)),
+        fallbackModel: validOr(fields.fallbackModel, config?.fallbackModel, null),
         transcriptionProvider: validOr(fields.transcriptionProvider, config?.transcriptionProvider, 'openai'),
         hasKey: { openai: keyIn(credentials, 'openai') !== null, groq: keyIn(credentials, 'groq') !== null },
         customPrompt: validOr(fields.customPrompt, preferences?.customPrompt, DEFAULT_PREFERENCES.customPrompt),
@@ -111,9 +121,10 @@ const make = Effect.gen(function* () {
     const update = Effect.fn('Settings.update')(
         function* (patch: Contracts.SettingsPatch) {
             yield* checkPromptSize(patch.customPrompt ?? '');
-            const { onboarded, provider, models, transcriptionProvider, keybinds, profile, language, imageQuality, opacity, ...sameName } = patch;
+            const { onboarded, defaultModel, fallbackModel, transcriptionProvider, keybinds, profile, language, imageQuality, opacity, ...sameName } =
+                patch;
             yield* keepConfigVersion;
-            yield* merge(paths.config, { onboarded, provider, models, transcriptionProvider });
+            yield* merge(paths.config, { onboarded, defaultModel, fallbackModel, transcriptionProvider });
             yield* merge(paths.preferences, {
                 ...sameName,
                 selectedProfile: profile,

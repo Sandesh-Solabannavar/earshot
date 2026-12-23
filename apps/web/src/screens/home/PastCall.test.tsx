@@ -79,7 +79,9 @@ it('a call from before 0.0.1 shows no provider', async () => {
 it('names the provider and the model of a newer call, with the label when the list has one', async () => {
     await open({ provider: 'claude', model: 'claude-sonnet-5-6' });
     expect(line()).toBe('Jan 5, 2026 at 09:00, 24 minutes, answered by Claude claude-sonnet-5-6');
-    await act(async () => setState({ providers: [{ ...provider, models: [{ id: 'claude-sonnet-5-6', label: 'Sonnet 5.6' }] }] }));
+    await act(async () =>
+        setState({ providers: [{ ...provider, models: [{ id: 'claude-sonnet-5-6', label: 'Sonnet 5.6', efforts: [], defaultEffort: null }] }] })
+    );
     expect(line()).toBe('Jan 5, 2026 at 09:00, 24 minutes, answered by Claude Sonnet 5.6');
 });
 

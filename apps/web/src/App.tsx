@@ -62,7 +62,8 @@ export function App() {
     const hasKey = settings?.hasKey[settings.transcriptionProvider] === true;
     // The app restarts as soon as the new version is installed.
     const isInstalling = update?.status === 'installing';
-    const canStartNow = isConnected && isIdle && !isInstalling && canStart(providers.find(({ id }) => id === settings?.provider)?.state, hasKey);
+    const canStartNow =
+        isConnected && isIdle && !isInstalling && canStart(providers.find(({ id }) => id === settings?.defaultModel.provider)?.state, hasKey);
 
     // The settings over it can delete all calls. Not in an effect: no frame may show a deleted one.
     if (pastCall && history?.every(({ id }) => id !== pastCall.sessionId)) setPastCall(null);

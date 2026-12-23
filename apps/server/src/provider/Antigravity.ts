@@ -1,6 +1,7 @@
 import { existsSync, lstatSync, mkdirSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import type { Model } from '@earshot/contracts';
 import type * as Cause from 'effect/Cause';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
@@ -19,7 +20,7 @@ import { findProgram, sandboxed, sandboxFailure } from '../process/sandbox.ts';
 import { windowsSandboxed } from '../process/windowsSandbox.ts';
 import { windowsSignIn } from '../process/windowsSignIn.ts';
 import { makeJsonRpc } from './jsonRpc.ts';
-import { IN_SETTINGS, type Provider, ProviderError, type ProviderSession, TERMINAL } from './Provider.ts';
+import { describeModel, IN_SETTINGS, type Provider, ProviderError, type ProviderSession, TERMINAL, usedUp } from './Provider.ts';
 
 /** Makes agy keep its sign-in in files of its home folder instead of the credential store of Windows. */
 const FILE_SIGN_IN = { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: 'true' };
@@ -64,7 +65,43 @@ const parseUpdate = Schema.decodeUnknownEffect(
 const parseText = Schema.decodeUnknownEffect(Schema.Struct({ type: Schema.Literal('text'), text: Schema.String }));
 const parseEnd = Schema.decodeUnknownEffect(Schema.Struct({ stopReason: Schema.String }));
 const hasEmptyList = Schema.is(Schema.Struct({ availableModels: Schema.Tuple([]) }));
+const parseUsage = Schema.decodeUnknownEffect(
+    Schema.fromJsonString(
+        Schema.Struct({
+            command: Schema.Struct({
+                data: Schema.Struct({
+                    groups: Schema.Array(
+                        Schema.Struct({
+                            buckets: Schema.Array(
+                                Schema.Struct({
+                                    id: Schema.String,
+                                    remaining_fraction: Schema.optional(Schema.NullOr(Schema.Finite)),
+                                    reset_time: Schema.optional(Schema.NullOr(Schema.String)),
+                                })
+                            ),
+                        })
+                    ),
+                }),
+            }),
+        })
+    )
+);
 const isSignInRequired = Schema.is(Schema.Struct({ code: Schema.Literal(-32000) }));
+
+/** agy lists each level of a model as a model of its own: `gemini-4-neon-high`, "Gemini Neon (High)". */
+function groupModels(listed: ReadonlyArray<Pick<Model, 'id' | 'label'>>) {
+    const models = new Map<string, { id: string; label: string; efforts: string[] }>();
+    for (const { id, label } of listed) {
+        const [, family, effort] = /^(.+)-(low|medium|high|xhigh)$/.exec(id) ?? [];
+        const model = models.get(family ?? id) ?? { id: family ?? id, label: effort ? label.replace(/ \([^()]*\)$/, '') : label, efforts: [] };
+        if (effort) model.efforts.push(effort);
+        models.set(model.id, model);
+    }
+    const order = ['low', 'medium', 'high', 'xhigh'];
+    return Array.from(models.values(), model =>
+        describeModel({ ...model, efforts: model.efforts.toSorted((a, b) => order.indexOf(a) - order.indexOf(b)) }, 'low')
+    );
+}
 
 interface Turn {
     readonly texts: Queue.Queue<string, ProviderError | Cause.Done>;
@@ -228,10 +265,29 @@ export const makeAntigravity = ({
             const [id, label] = line.split('\t');
             return id && label ? [{ id, label }] : [];
         });
-        return models.length > 0 ? models : yield* checkFailed;
+        return models.length > 0 ? groupModels(models) : yield* checkFailed;
     }).pipe(Effect.scoped, withFolder);
 
-    const open: Provider['open'] = Effect.fn('Antigravity.open')(function* ({ model, systemPrompt }) {
+    const outOfUsage: Provider['outOfUsage'] = model =>
+        Effect.gen(function* () {
+            const { stdout } = yield* Effect.flatMap(input(['usage', '--json']), runCommand);
+            const { groups } = (yield* parseUsage(stdout)).command.data;
+            // The models of others have limits of their own.
+            const prefix = /^(claude|gpt)/.test(model) ? '3p-' : 'gemini-';
+            const limits = groups.flatMap(({ buckets }) => buckets).filter(({ id }) => id.startsWith(prefix));
+            return yield* usedUp(
+                limits.map(({ remaining_fraction, reset_time }) => ({
+                    usedPercent: 100 * (1 - (remaining_fraction ?? 1)),
+                    resetsAt: reset_time ? Date.parse(reset_time) : null,
+                }))
+            );
+        }).pipe(
+            Effect.catchTag('SchemaError', () => checkFailed),
+            Effect.scoped,
+            withFolder
+        );
+
+    const open: Provider['open'] = Effect.fn('Antigravity.open')(function* ({ model, effort, systemPrompt }) {
         const scope = yield* Effect.scope;
         yield* privateChats;
         const command = yield* input(
@@ -345,7 +401,7 @@ export const makeAntigravity = ({
             Effect.catchTag('SchemaError', () => failed),
             Effect.mapError(startError)
         );
-        yield* rpc.request('session/set_model', { sessionId, modelId: model }).pipe(
+        yield* rpc.request('session/set_model', { sessionId, modelId: effort ? `${model}-${effort}` : model }).pipe(
             Effect.mapError(error => {
                 if (error.kind !== 'failed') return startError(error);
                 // Without a network or Google's service agy has no list, and refuses every model with the same words.
@@ -410,11 +466,11 @@ export const makeAntigravity = ({
     return {
         id: 'antigravity',
         name: 'Antigravity',
-        defaultModel: 'gemini-4-hydrogen-low',
         signInCommand,
         ...(isWindows && { signIn }),
         remembersInterrupted: true,
         check,
+        outOfUsage,
         open,
     };
 };

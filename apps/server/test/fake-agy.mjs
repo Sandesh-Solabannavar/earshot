@@ -22,8 +22,20 @@ if (process.argv[2] === 'models') {
         process.exitCode = 1;
     } else {
         console.error('Fetching available models...');
-        console.log('A notice\ngemini-4-neon-high\tGemini Neon (High)\ngemini-4-hydrogen-low\tGemini Hydrogen (Low)');
+        console.log(
+            [
+                'A notice',
+                'gemini-4-neon-high\tGemini Neon (High)',
+                'gemini-4-neon-low\tGemini Neon (Low)',
+                'gemini-4-hydrogen-medium\tGemini Hydrogen (Medium)',
+                'gemini-orchestrator\tOrchestrator (Neon)',
+            ].join('\n')
+        );
     }
+} else if (process.argv[2] === 'usage') {
+    const bucket = (id, remaining_fraction, reset_time) => ({ id, remaining_fraction, reset_time });
+    const buckets = [bucket('gemini-5h', 0, '2020-01-01T00:00:00Z'), bucket('gemini-weekly', 0.5), bucket('3p-5h', 0, '2100-01-01T00:00:00Z')];
+    console.log(isNamed('broken') ? 'Error: secret words' : JSON.stringify({ command: { data: { groups: [{ buckets }] } } }));
 } else serve();
 
 function serve() {

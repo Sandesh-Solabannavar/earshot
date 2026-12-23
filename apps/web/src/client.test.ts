@@ -92,7 +92,6 @@ async function connectTo(given: [Tag, (payload: unknown) => Promise<unknown>][])
 const loaded = () => vi.waitFor(() => expect(getState().settings).toEqual(settings));
 /** Time for a late answer to arrive, where the test wants to see that it changes nothing. */
 const settle = () => new Promise(resolve => setTimeout(resolve, 50));
-const withModel = (selectedModel: string): ProviderInfo => ({ ...provider, selectedModel });
 
 afterEach(() => {
     vi.unstubAllGlobals();
@@ -115,51 +114,6 @@ it('keeps at most 5 s of microphone audio for a connection that does not answer'
     expect(chunks()).toBe(50);
 });
 
-it('a change that was saved counts as saved, also when the providers cannot be read afterwards', async () => {
-    const list = vi.fn(async () => [provider]);
-    await connectTo([
-        ['providers.list', list],
-        ['settings.update', async () => ({ ...settings, customPrompt: 'Saved' })],
-    ]);
-    await loaded();
-    list.mockClear();
-    list.mockRejectedValue(new AppError({ message: 'Could not read the providers.' }));
-    expect(await updateSettings({ models: { ...settings.models, claude: 'b' } })).toBe(true);
-    expect(getState().settings?.customPrompt).toBe('Saved');
-    await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
-    await settle();
-    expect(getState().error).toBe('');
-
-    // Only these two change what the list shows.
-    expect(await updateSettings({ customPrompt: 'Saved' })).toBe(true);
-    expect(list).toHaveBeenCalledOnce();
-    expect(await updateSettings({ provider: 'codex' })).toBe(true);
-    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
-});
-
-it('after two quick changes of the model the newest list counts, also when the older one comes last', async () => {
-    const lists = [Promise.withResolvers<ProviderInfo[]>(), Promise.withResolvers<ProviderInfo[]>()] as const;
-    const list = vi.fn(async () => [provider] as ProviderInfo[]);
-    await connectTo([
-        ['providers.list', list],
-        ['settings.update', async () => settings],
-    ]);
-    await loaded();
-    list.mockClear();
-    list.mockReturnValueOnce(lists[0].promise).mockReturnValueOnce(lists[1].promise);
-    const saved = [
-        updateSettings({ models: { ...settings.models, claude: 'first' } }),
-        updateSettings({ models: { ...settings.models, claude: 'second' } }),
-    ];
-    await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
-    lists[1].resolve([withModel('second')]);
-    await vi.waitFor(() => expect(getState().providers).toEqual([withModel('second')]));
-    lists[0].resolve([withModel('first')]);
-    await Promise.all(saved);
-    await settle();
-    expect(getState().providers).toEqual([withModel('second')]);
-});
-
 const checking: ProviderInfo = { ...provider, id: 'codex', state: 'checking', message: 'Checking...' };
 
 it('a new connection waits for the running check without hiding what is known already', async () => {
@@ -175,19 +129,10 @@ it('a new connection waits for the running check without hiding what is known al
     await settle();
     expect(getState().providers).toEqual([provider, checking]);
 
-    // A list that was asked for before the check ended is older than its result.
-    const late = Promise.withResolvers<ProviderInfo[]>();
-    list.mockReturnValueOnce(late.promise);
-    list.mockClear();
-    await updateSettings({ provider: 'codex' });
-    await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
     const result = [provider, { ...checking, state: 'ready' as const }];
     list.mockResolvedValue(result);
     checked.resolve(result);
     await vi.waitFor(() => expect(getState().providers).toEqual(result));
-    late.resolve([provider, checking]);
-    await settle();
-    expect(getState().providers).toEqual(result);
 });
 
 it('a check that is refused does not stay at "Checking"', async () => {
@@ -404,41 +349,4 @@ it('a connection that is lost during "Check again" gives the known state back', 
     expect(await refreshed).toBe(false);
     expect(getState().providers).toEqual([provider]);
     expect(getState().error).toBe(NO_CONNECTION);
-});
-
-it('a list that was asked for before a model change does not undo it', async () => {
-    const old = Promise.withResolvers<ProviderInfo[]>();
-    const list = vi.fn(async () => [withModel('new')] as ProviderInfo[]).mockReturnValueOnce(old.promise);
-    await connectTo([
-        ['providers.list', list],
-        ['settings.update', async () => settings],
-    ]);
-    await vi.waitFor(() => expect(list).toHaveBeenCalledOnce());
-    await updateSettings({ models: { ...settings.models, claude: 'new' } });
-    await vi.waitFor(() => expect(getState().providers).toEqual([withModel('new')]));
-    old.resolve([withModel('old')]);
-    await settle();
-    expect(getState().providers).toEqual([withModel('new')]);
-});
-
-it('a running "Check again" does not undo a model change', async () => {
-    const checked = Promise.withResolvers<ProviderInfo[]>();
-    const refresh = vi.fn(() => checked.promise);
-    const list = vi.fn(async () => [provider] as ProviderInfo[]);
-    await connectTo([
-        ['providers.list', list],
-        ['providers.refresh', refresh],
-        ['settings.update', async () => settings],
-    ]);
-    await loaded();
-    const refreshed = refreshProviders();
-    await vi.waitFor(() => expect(refresh).toHaveBeenCalledOnce());
-    list.mockResolvedValue([withModel('new')]);
-    await updateSettings({ models: { ...settings.models, claude: 'new' } });
-    await vi.waitFor(() => expect(getState().providers).toEqual([withModel('new')]));
-    // The check ended before the change was saved, and its answer comes late.
-    checked.resolve([withModel('old')]);
-    expect(await refreshed).toBe(true);
-    await settle();
-    expect(getState().providers).toEqual([withModel('new')]);
 });

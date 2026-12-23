@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { HotkeyAction, ProviderInfo, Settings } from '@earshot/contracts';
+import { DEFAULT_MODELS, type HotkeyAction, type ProviderInfo, type Settings } from '@earshot/contracts';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { aMoment, button, click, field, minimize, select, setUp, tearDown, type } from '../../test/settings.tsx';
@@ -167,7 +167,7 @@ it('saves a ready provider at once, and checks Answers only for the chosen one',
 
     await select('Answer with', 'antigravity');
 
-    expect(updateSettings).toHaveBeenCalledExactlyOnceWith({ provider: 'antigravity' });
+    expect(updateSettings).toHaveBeenCalledExactlyOnceWith({ defaultModel: DEFAULT_MODELS.antigravity });
     expect(done('Answers')).toBe(true);
     expect(options()).toEqual(['Answer with Antigravity']);
 });

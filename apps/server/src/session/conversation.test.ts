@@ -50,7 +50,7 @@ const start = Effect.fnUntraced(function* (
     const provider: Provider = {
         id: 'claude',
         name: 'Fake',
-        defaultModel: 'default',
+        outOfUsage: () => Effect.succeed(null),
         signInCommand: 'fake login',
         remembersInterrupted: options.remembersInterrupted ?? false,
         check: Effect.succeed([]),
@@ -88,6 +88,7 @@ const start = Effect.fnUntraced(function* (
     const conversation = yield* makeConversation({
         provider,
         model: 'model',
+        effort: 'low',
         systemPrompt: options.systemPrompt ?? 'prompt',
         onEvent: event => Effect.sync(() => void events.push(describeEvent(event))),
     }).pipe(Scope.provide(scope));
@@ -627,7 +628,7 @@ it.effect('a provider that has not opened after 30 s fails the conversation and 
         const provider: Provider = {
             id: 'claude',
             name: 'Fake',
-            defaultModel: 'default',
+            outOfUsage: () => Effect.succeed(null),
             signInCommand: 'fake login',
             remembersInterrupted: false,
             check: Effect.succeed([]),
@@ -637,7 +638,7 @@ it.effect('a provider that has not opened after 30 s fails the conversation and 
                     Effect.never
                 ),
         };
-        const starting = yield* makeConversation({ provider, model: 'model', systemPrompt: 'prompt', onEvent: () => Effect.void }).pipe(
+        const starting = yield* makeConversation({ provider, model: 'model', effort: null, systemPrompt: 'prompt', onEvent: () => Effect.void }).pipe(
             Effect.flip,
             Effect.forkChild
         );

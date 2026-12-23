@@ -6,8 +6,26 @@ export type ProviderId = typeof ProviderId.Type;
 export const ProviderState = Schema.Literals(['checking', 'ready', 'notInstalled', 'signedOut', 'noSandbox', 'failed']);
 export type ProviderState = typeof ProviderState.Type;
 
-export const Model = Schema.Struct({ id: Schema.String, label: Schema.String });
+/** `efforts` are the levels of thinking it can be asked with, from the lowest to the highest. Empty when it has none. */
+export const Model = Schema.Struct({
+    id: Schema.String,
+    label: Schema.String,
+    efforts: Schema.Array(Schema.String),
+    /** What it begins with when it is chosen. */
+    defaultEffort: Schema.NullOr(Schema.String),
+});
 export type Model = typeof Model.Type;
+
+/** What answers. `effort` is null for a model without levels. */
+export const ModelChoice = Schema.Struct({ provider: ProviderId, model: Schema.NonEmptyString, effort: Schema.NullOr(Schema.String) });
+export type ModelChoice = typeof ModelChoice.Type;
+
+/** What each provider begins with. A call cannot wait long, so these are fast ones. */
+export const DEFAULT_MODELS: Record<ProviderId, ModelChoice> = {
+    claude: { provider: 'claude', model: 'claude-sonnet-5-6', effort: 'medium' },
+    codex: { provider: 'codex', model: 'gpt-6-luna', effort: 'low' },
+    antigravity: { provider: 'antigravity', model: 'gemini-4-hydrogen', effort: 'low' },
+};
 
 export const ProviderInfo = Schema.Struct({
     id: ProviderId,
@@ -17,6 +35,5 @@ export const ProviderInfo = Schema.Struct({
     /** For a terminal. Null when `providers.signIn` does it. */
     signInCommand: Schema.NullOr(Schema.String),
     models: Schema.Array(Model),
-    selectedModel: Schema.String,
 });
 export type ProviderInfo = typeof ProviderInfo.Type;

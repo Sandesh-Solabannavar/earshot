@@ -55,7 +55,7 @@ const TestHandlers = Layer.mergeAll(
 const provider = (id: Provider['id']): Provider => ({
     id,
     name: id,
-    defaultModel: 'default',
+    outOfUsage: () => Effect.succeed(null),
     signInCommand: 'fake login',
     remembersInterrupted: true,
     check: Effect.never,

@@ -1,6 +1,6 @@
 import * as Schema from 'effect/Schema';
 import * as Struct from 'effect/Struct';
-import { ProviderId } from './provider.ts';
+import { ModelChoice } from './provider.ts';
 
 export const Profile = Schema.Literals(['interview', 'sales', 'meeting', 'presentation', 'negotiation', 'exam']);
 export type Profile = typeof Profile.Type;
@@ -38,8 +38,10 @@ export const DEFAULT_KEYBINDS: Record<HotkeyAction, string> = {
 
 export const Settings = Schema.Struct({
     onboarded: Schema.Boolean,
-    provider: ProviderId,
-    models: Schema.Record(ProviderId, Schema.String),
+    /** For new sessions. */
+    defaultModel: ModelChoice,
+    /** For new sessions while the default one is out of usage. */
+    fallbackModel: Schema.NullOr(ModelChoice),
     transcriptionProvider: Schema.Literals(['openai', 'groq']),
     hasKey: Schema.Struct({ openai: Schema.Boolean, groq: Schema.Boolean }),
     customPrompt: Schema.String,

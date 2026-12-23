@@ -16,7 +16,7 @@ import { findProgram, sandboxed, sandboxFailure } from '../process/sandbox.ts';
 import { windowsSandboxed } from '../process/windowsSandbox.ts';
 import { windowsSignIn } from '../process/windowsSignIn.ts';
 import { makeJsonRpc } from './jsonRpc.ts';
-import { IN_SETTINGS, type Provider, ProviderError, type ProviderSession, TERMINAL } from './Provider.ts';
+import { describeModel, IN_SETTINGS, type Provider, ProviderError, type ProviderSession, TERMINAL, usedUp } from './Provider.ts';
 
 // Codex keeps a few tools even so, and does not always report their use. The sandbox is the real protection.
 const DISABLED = [
@@ -45,7 +45,28 @@ const isWindows = process.platform === 'win32';
 const SAFE_ITEMS = ['userMessage', 'agentMessage', 'reasoning', 'contextCompaction'];
 
 const parseModels = Schema.decodeUnknownEffect(
-    Schema.Struct({ data: Schema.Array(Schema.Struct({ id: Schema.String, displayName: Schema.String, isDefault: Schema.Boolean })) })
+    Schema.Struct({
+        data: Schema.Array(
+            Schema.Struct({
+                id: Schema.String,
+                displayName: Schema.String,
+                isDefault: Schema.Boolean,
+                supportedReasoningEfforts: Schema.optional(Schema.Array(Schema.Struct({ reasoningEffort: Schema.String }))),
+                defaultReasoningEffort: Schema.optional(Schema.NullOr(Schema.String)),
+            })
+        ),
+    })
+);
+const Limit = Schema.optional(
+    // In seconds.
+    Schema.NullOr(Schema.Struct({ usedPercent: Schema.Finite, resetsAt: Schema.optional(Schema.NullOr(Schema.Finite)) }))
+);
+const Limits = Schema.Struct({ primary: Limit, secondary: Limit });
+const parseLimits = Schema.decodeUnknownEffect(
+    Schema.Struct({
+        rateLimits: Limits,
+        rateLimitsByLimitId: Schema.optional(Schema.NullOr(Schema.Struct({ codex: Schema.optional(Limits) }))),
+    })
 );
 const parseThread = Schema.decodeUnknownEffect(Schema.Struct({ thread: Schema.Struct({ id: Schema.String }) }));
 const parseStarted = Schema.decodeUnknownEffect(Schema.Struct({ threadId: Schema.String, turn: Schema.Struct({ id: Schema.String }) }));
@@ -162,10 +183,32 @@ export const makeCodex = ({
             );
             yield* rpc.notify('initialized', undefined);
             const { data } = yield* Effect.flatMap(rpc.request('model/list', {}), parseModels);
-            return { rpc, models: data };
+            const models = data.map(({ id, displayName, isDefault, supportedReasoningEfforts = [], defaultReasoningEffort }) => ({
+                ...describeModel(
+                    { id, label: displayName, efforts: supportedReasoningEfforts.map(({ reasoningEffort }) => reasoningEffort) },
+                    'low',
+                    defaultReasoningEffort
+                ),
+                isDefault,
+            }));
+            return { rpc, models };
         },
         Effect.catchTag('SchemaError', () => failed),
         Effect.mapError(startError)
+    );
+
+    /** For a question to Codex itself, not to a model. */
+    const briefly = <A, R>(effect: Effect.Effect<A, ProviderError, R>) =>
+        effect.pipe(
+            Effect.scoped,
+            starting.withPermit,
+            Effect.timeoutOrElse({
+                duration: '30 seconds',
+                orElse: () => Effect.fail(new ProviderError({ kind: 'failed', message: 'Codex did not answer within 30 seconds. Try again.' })),
+            })
+        );
+    const connectBriefly = Effect.flatMap(input(SERVER_ARGS), command =>
+        connect(command, { onNotification: () => Effect.void, onGone: Effect.void })
     );
 
     const check = Effect.gen(function* () {
@@ -174,20 +217,26 @@ export const makeCodex = ({
             Effect.mapError(runCommand(command), () => checkFailed)
         );
         if (exitCode !== 0) return yield* sandboxFailure(stderr) ?? (/not logged in/i.test(stderr) ? signedOut : checkFailed);
-        const { models } = yield* Effect.flatMap(input(SERVER_ARGS), command =>
-            connect(command, { onNotification: () => Effect.void, onGone: Effect.void })
-        );
-        return models.map(({ id, displayName }) => ({ id, label: displayName }));
-    }).pipe(
-        Effect.scoped,
-        starting.withPermit,
-        Effect.timeoutOrElse({
-            duration: '30 seconds',
-            orElse: () => Effect.fail(new ProviderError({ kind: 'failed', message: 'Codex did not answer within 30 seconds. Try again.' })),
-        })
-    );
+        const { models } = yield* connectBriefly;
+        return models.map(({ isDefault: _, ...model }) => model);
+    }).pipe(briefly);
 
-    const open: Provider['open'] = Effect.fn('Codex.open')(function* ({ model, systemPrompt }) {
+    const outOfUsage: Provider['outOfUsage'] = () =>
+        Effect.gen(function* () {
+            const { rpc } = yield* connectBriefly;
+            const { rateLimits, rateLimitsByLimitId } = yield* Effect.flatMap(rpc.request('account/rateLimits/read', undefined), parseLimits);
+            const { primary, secondary } = rateLimitsByLimitId?.codex ?? rateLimits;
+            return yield* usedUp(
+                [primary, secondary].flatMap(limit =>
+                    limit ? [{ usedPercent: limit.usedPercent, resetsAt: limit.resetsAt ? limit.resetsAt * 1000 : null }] : []
+                )
+            );
+        }).pipe(
+            Effect.catchTag('SchemaError', () => failed),
+            briefly
+        );
+
+    const open: Provider['open'] = Effect.fn('Codex.open')(function* ({ model, effort, systemPrompt }) {
         const scope = yield* Effect.scope;
         const over = new Set<string>();
         let active: Turn | undefined;
@@ -277,11 +326,13 @@ export const makeCodex = ({
                 onGone: endSession,
             })
         ).pipe(starting.withPermit);
-        const isListed = models.some(({ id }) => id === model);
+        const listed = models.find(({ id }) => id === model) ?? models.find(({ isDefault }) => isDefault);
+        // Codex refuses a level that the model does not have.
+        const usedEffort = listed && !listed.efforts.some(it => it === effort) ? listed.defaultEffort : effort;
         const thread = yield* rpc
             .request('thread/start', {
                 cwd: isWindows ? privateDir : '/work',
-                model: isListed ? model : (models.find(({ isDefault }) => isDefault)?.id ?? model),
+                model: listed?.id ?? model,
                 ephemeral: true,
                 sandbox: 'read-only',
                 approvalPolicy: 'never',
@@ -307,7 +358,7 @@ export const makeCodex = ({
                 active = turn;
                 const image = jpeg && { type: 'image', url: `data:image/jpeg;base64,${Buffer.from(jpeg).toString('base64')}` };
                 const input = [...(image ? [image] : []), { type: 'text', text }];
-                yield* rpc.request('turn/start', { threadId, input, effort: 'low' }).pipe(
+                yield* rpc.request('turn/start', { threadId, input, ...(usedEffort && { effort: usedEffort }) }).pipe(
                     Effect.catch(error => (error.kind === 'stopped' ? endSession : end(turn, failed))),
                     Effect.forkIn(scope, { startImmediately: true })
                 );
@@ -329,11 +380,11 @@ export const makeCodex = ({
     return {
         id: 'codex',
         name: 'Codex',
-        defaultModel: 'gpt-6-luna',
         signInCommand,
         ...(isWindows && { signIn }),
         remembersInterrupted: false,
         check,
+        outOfUsage,
         open,
     };
 };

@@ -1,10 +1,11 @@
 import type { Profile, Settings } from '@earshot/contracts';
-import { Check, SlidersHorizontal } from 'lucide-react';
-import { type ReactNode, useRef } from 'react';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.tsx';
+import { Check } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.tsx';
 import { updateSettings } from '../../client.ts';
 import { useStore } from '../../store.ts';
-import { answererName, AUDIO_MODES, PROFILES, PROVIDER_STATES } from '../../view.ts';
+import { AUDIO_MODES, choiceName, PROFILES } from '../../view.ts';
+import { ModelPicker } from '../ModelPicker.tsx';
 import type { SettingsTarget } from '../settings/SettingsDialog.tsx';
 
 /** What stands before the choice, and the choice. */
@@ -14,21 +15,19 @@ const LISTENING: Record<Settings['audioMode'], readonly [string, string]> = {
     both: ['listen to', 'the call and me'],
 };
 
-const ITEM = 'rounded-[9px] px-2.5 py-2 text-[15px]';
+const PICK =
+    'max-w-full rounded-sm text-left leading-[1.4] wrap-anywhere text-pick underline decoration-mark decoration-3 underline-offset-8 [text-decoration-skip-ink:none]';
 
 /** A part of the sentence that can be changed. */
-function Pick({ text, onClosed, children }: { text: string; onClosed?: () => void; children: ReactNode }) {
+function Pick({ text, children }: { text: string; children: ReactNode }) {
     return (
         <DropdownMenu>
-            <DropdownMenuTrigger className="max-w-full rounded-sm text-left leading-[1.4] wrap-anywhere text-pick underline decoration-mark decoration-3 underline-offset-8 [text-decoration-skip-ink:none]">
-                {text}
-            </DropdownMenuTrigger>
+            <DropdownMenuTrigger className={PICK}>{text}</DropdownMenuTrigger>
             <DropdownMenuContent
                 align="start"
                 sideOffset={10}
                 collisionPadding={8}
                 className="w-72.5 max-w-(--radix-dropdown-menu-content-available-width) rounded-[14px] p-1.5 font-normal tracking-normal"
-                onCloseAutoFocus={onClosed}
             >
                 {children}
             </DropdownMenuContent>
@@ -38,7 +37,7 @@ function Pick({ text, onClosed, children }: { text: string; onClosed?: () => voi
 
 function Choice({ isChosen, onChoose, children }: { isChosen: boolean; onChoose: () => void; children: ReactNode }) {
     return (
-        <DropdownMenuItem role="menuitemradio" aria-checked={isChosen} className={ITEM} onSelect={onChoose}>
+        <DropdownMenuItem role="menuitemradio" aria-checked={isChosen} className="rounded-[9px] px-2.5 py-2 text-[15px]" onSelect={onChoose}>
             <span className="min-w-0 flex-1 wrap-anywhere">{children}</span>
             {isChosen && <Check />}
         </DropdownMenuItem>
@@ -47,21 +46,9 @@ function Choice({ isChosen, onChoose, children }: { isChosen: boolean; onChoose:
 
 export function Sentence({ settings, onSettings }: { settings: Settings; onSettings: (target: SettingsTarget) => void }) {
     const { providers } = useStore();
-    const { profile, provider: used, models, audioMode } = settings;
+    const { profile, defaultModel, audioMode } = settings;
     const kind = PROFILES[profile].toLowerCase();
     const [verb, heard] = LISTENING[audioMode];
-    const target = useRef<SettingsTarget>(null);
-
-    function nameOf(id: Settings['provider']) {
-        // The saved choice is known before the server has sent its new list of providers.
-        const model = models[id].trim() || providers.find(provider => provider.id === id)?.selectedModel;
-        return answererName(providers, id, model ?? '');
-    }
-    /** Only when the menu is gone and its button has the focus, which comes back there after the settings. */
-    function openSettings() {
-        if (target.current) onSettings(target.current);
-        target.current = null;
-    }
 
     return (
         <div className="text-[33px] leading-[1.52] font-semibold tracking-[-0.015em] text-soft in-data-[theme=light]:text-foreground max-md:text-[26px]">
@@ -74,25 +61,15 @@ export function Sentence({ settings, onSettings }: { settings: Settings; onSetti
                 ))}
             </Pick>
             , answer with{' '}
-            <Pick text={nameOf(used)} onClosed={openSettings}>
-                {providers.map(({ id, name, state }) =>
-                    state === 'ready' ? (
-                        <Choice key={id} isChosen={id === used} onChoose={() => updateSettings({ provider: id })}>
-                            {nameOf(id)}
-                        </Choice>
-                    ) : (
-                        <DropdownMenuItem key={id} className={ITEM} onSelect={() => (target.current = { page: 'providers', provider: id })}>
-                            <span className="flex-1">{name}</span>
-                            <span className="text-sm text-soft">{PROVIDER_STATES[state]}</span>
-                        </DropdownMenuItem>
-                    )
-                )}
-                <DropdownMenuSeparator className="mx-1.5" />
-                <DropdownMenuItem className={ITEM} onSelect={() => (target.current = { page: 'providers', provider: used })}>
-                    <span className="flex-1">Models and sign-in</span>
-                    <SlidersHorizontal />
-                </DropdownMenuItem>
-            </Pick>{' '}
+            <ModelPicker
+                choice={defaultModel}
+                onChoose={defaultModel => updateSettings({ defaultModel })}
+                onSetUp={provider => onSettings({ page: 'providers', provider })}
+            >
+                <button type="button" className={PICK}>
+                    {choiceName(providers, defaultModel)}
+                </button>
+            </ModelPicker>{' '}
             and {verb}{' '}
             <Pick text={heard}>
                 {Object.entries(AUDIO_MODES).map(([id, name]) => (

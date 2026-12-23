@@ -116,11 +116,11 @@ export function SettingsDialog({
                     {/* A new one for each page, so that each begins at its top. */}
                     <div key={page} className="min-h-0 flex-1 overflow-y-auto px-7.5 py-6">
                         <fieldset disabled={isErasing} className="min-w-0">
-                            {page === 'general' && <General settings={settings} dragged={dragged} onDrag={onDrag} />}
+                            {page === 'general' && <General settings={settings} dragged={dragged} onDrag={onDrag} onNavigate={onNavigate} />}
                             {page === 'providers' && (
                                 <Providers
                                     settings={settings}
-                                    shown={target.provider ?? settings.provider}
+                                    shown={target.provider ?? settings.defaultModel.provider}
                                     onShow={provider => onNavigate({ page, provider })}
                                 />
                             )}

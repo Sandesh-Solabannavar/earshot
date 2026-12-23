@@ -11,6 +11,7 @@ Earshot is a desktop app for Windows and Linux. During a call it turns the speec
 ## What it does
 
 - **Answers from your own subscription.** Pick Claude, Codex or Antigravity. No AI API key is needed.
+- **Every model, with its effort.** Choose any model that your subscription has, and how long it thinks. A fallback model can answer new sessions while your first choice is out of usage.
 - **Hears the call and, if you want, your microphone.** Works with any call app, because it uses the sound of the computer.
 - **Sees your screen when you ask.** One shortcut takes a screenshot and explains or solves what is on it.
 - **Stays out of the way.** The bar stays on top and lets clicks through. On Windows it is hidden from screen sharing. On Linux it is not.
@@ -60,6 +61,7 @@ You can change all of them in Settings.
 
 - Settings, keys and past calls are plain files in the folder `.config/earshot` in your user folder.
 - The sound goes to OpenAI or Groq. The text, your notes and the screenshots go to the AI you picked. The app also asks GitHub whether there is a new version. Nothing else leaves your computer.
+- With a fallback model, the app asks Claude Code, Codex or Antigravity at each start whether your subscription is used up. It does not store the answer.
 - Codex and Antigravity run in a sandbox that cannot open your files. Claude runs without any tools.
 - **Delete everything** in Settings, or `Ctrl` + `Shift` + `E`, removes everything the app has stored.
 

@@ -77,10 +77,11 @@ const restartPrompt = (systemPrompt: string, turns: ReadonlyArray<FinishedTurn>)
 export const makeConversation = Effect.fn('Conversation.make')(function* (options: {
     readonly provider: Provider;
     readonly model: string;
+    readonly effort: string | null;
     readonly systemPrompt: string;
     readonly onEvent: (event: ConversationEvent) => Effect.Effect<void>;
 }) {
-    const { provider, model, systemPrompt, onEvent } = options;
+    const { provider, model, effort, systemPrompt, onEvent } = options;
     const messages = yield* Queue.unbounded<Message>();
     // Made before the fiber below, so that closing the conversation ends the fiber first and it cannot restart anything.
     const sessions = yield* Effect.flatMap(Effect.scope, Scope.fork);
@@ -94,7 +95,7 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (option
         message: `${provider.name} stopped answering. Check your internet connection, then start a new session.`,
     });
     const open = (prompt: string) =>
-        Effect.suspend(() => provider.open({ model, systemPrompt: prompt })).pipe(
+        Effect.suspend(() => provider.open({ model, effort, systemPrompt: prompt })).pipe(
             catchUnexpected(`${provider.name} could not start. Try again.`),
             Scope.provide(scope),
             Effect.timeoutOrElse({ duration: OPEN_LIMIT, orElse: () => Effect.fail(noStart) })
