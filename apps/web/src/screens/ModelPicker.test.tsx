@@ -120,6 +120,12 @@ it('begins with the first provider that is ready when nothing is chosen', async 
     expect(listed('Model')).toEqual([['GPT-6 Luna', false]]);
 });
 
+it('explains itself when no provider is ready', async () => {
+    setState({ providers: [antigravity] });
+    await show(null);
+    expect(button('Set up Antigravity')).toBeTruthy();
+});
+
 it('leads to the settings of a provider that is not ready, once it is closed', async () => {
     await show(sonnet);
     await click('Antigravity Not signed in');

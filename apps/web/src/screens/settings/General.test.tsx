@@ -44,7 +44,7 @@ it('saves a fallback model with its effort, and takes it away again', async () =
     expect(button('Fallback model: Codex GPT-6 Luna (High)')).toBeTruthy();
     await click('Reset fallback model');
     expect(updateSettings).toHaveBeenLastCalledWith({ fallbackModel: null });
-    expect(button('Fallback model: None')).toBeTruthy();
+    expect(document.activeElement).toBe(button('Fallback model: None'));
 });
 
 it('the model for new sessions goes back to the first one', async () => {
@@ -66,6 +66,7 @@ it('says when the provider of a model cannot be used, and leads to its page', as
     await click('Set up Codex');
     await aMoment();
     expect(screen.getByRole('heading', { level: 4, name: 'Codex' })).toBeTruthy();
+    expect(document.activeElement).toBe(button('Providers'));
 });
 
 it('shows the opacity while the slider moves and saves it when it is let go', async () => {

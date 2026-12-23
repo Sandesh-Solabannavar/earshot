@@ -1,6 +1,6 @@
 import type { ProviderId, Settings } from '@earshot/contracts';
 import { AudioLines, Keyboard, Lock, MessageSquare, SlidersHorizontal, User, X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog.tsx';
 import { eraseAll } from '../../client.ts';
@@ -54,6 +54,11 @@ export function SettingsDialog({
     const [opener] = useState(() => document.activeElement);
     const nav = useRef<HTMLElement>(null);
     const { page } = target;
+    const focusPage = () => nav.current?.querySelector<HTMLElement>('[aria-current]')?.focus();
+    // A button that leads to another page goes away with its own.
+    useEffect(() => {
+        if (document.activeElement === document.body) focusPage();
+    }, [page]);
 
     async function erase() {
         setErasing(true);
@@ -79,7 +84,7 @@ export function SettingsDialog({
                 }}
                 onOpenAutoFocus={event => {
                     event.preventDefault();
-                    nav.current!.querySelector<HTMLElement>('[aria-current]')!.focus();
+                    focusPage();
                 }}
                 onCloseAutoFocus={event => {
                     event.preventDefault();

@@ -280,6 +280,7 @@ it.effect.each<[string, ...Parameters<typeof startWithFallback>]>([
     ['the usage cannot be read', unreadable, Effect.succeed(null)],
     ['reading the usage breaks', Effect.die('a private detail'), Effect.succeed(null)],
     ['reading the usage takes too long', Effect.never, Effect.succeed(null)],
+    ['the fallback turns out to be signed out', usedUp, Effect.fail(errorOf('signedOut'))],
     ['the fallback is not signed in', usedUp, Effect.succeed(null), Effect.fail(errorOf('signedOut')) as never],
 ])('starts with the default model when %s', ([, ...how]) =>
     Effect.gen(function* () {
@@ -287,6 +288,27 @@ it.effect.each<[string, ...Parameters<typeof startWithFallback>]>([
         assert.deepStrictEqual([opened, provider, message], [['claude-sonnet-5-6 medium'], 'claude', 'Listening...']);
     })
 );
+
+it.effect('stop ends the start while it still looks at the usage', () => {
+    let isReading = false;
+    const { provider, counts } = makeFake({ outOfUsage: () => Effect.suspend(() => ((isReading = true), Effect.never)) });
+    return withFolder(folder =>
+        withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                yield* (yield* Settings.Settings).update({ fallbackModel: CODEX });
+                const session = yield* Session.Session;
+                const starting = yield* Effect.forkChild(session.start);
+                yield* until(() => isReading);
+                yield* session.stop;
+                yield* Fiber.join(starting);
+                assert.isTrue(isIdle(yield* currentState));
+                assert.strictEqual(counts.open, 0);
+            })
+        )
+    )();
+});
 
 it.effect('does not look at the usage without a fallback model', () => {
     const { provider, counts } = makeFake({ outOfUsage: () => Effect.die('not asked in this test') });

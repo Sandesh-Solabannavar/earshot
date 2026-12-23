@@ -33,7 +33,11 @@ export interface OutOfUsage {
 /** Whether one of these limits is used up now. */
 export const usedUp = (limits: ReadonlyArray<{ readonly usedPercent: number; readonly resetsAt: number | null }>) =>
     Effect.map(Clock.currentTimeMillis, (now): OutOfUsage | null => {
-        const ends = limits.flatMap(({ usedPercent, resetsAt }) => (usedPercent >= 100 && (resetsAt ?? Infinity) > now ? [resetsAt] : []));
+        const ends = limits.flatMap(({ usedPercent, resetsAt }) => {
+            // A time that is missing can also come as 0, or not be a time at all.
+            const end = resetsAt || null;
+            return usedPercent >= 100 && (end ?? Infinity) > now ? [end] : [];
+        });
         if (ends.length === 0) return null;
         return { until: ends.reduce((last, end) => (last === null || end === null ? null : Math.max(last, end))) };
     });

@@ -190,7 +190,7 @@ it('saves the name of another model only when it was changed, and an empty one g
 
     type('Another model', ' mine ');
     await submit();
-    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ defaultModel: { provider: 'claude', model: 'mine', effort: 'medium' } }]]);
+    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ defaultModel: { provider: 'claude', model: 'mine', effort: null } }]]);
     expect(field('Another model').value).toBe('mine');
     await submit();
     expect(updateSettings).toHaveBeenCalledOnce();

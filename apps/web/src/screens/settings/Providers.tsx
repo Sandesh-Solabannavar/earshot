@@ -73,7 +73,8 @@ function OtherModel({ provider, chosen }: { provider: ProviderInfo; chosen: Sett
     const [draft, setDraft] = useState<string | null>(null);
 
     function saveModel(model: string) {
-        return updateSettings({ defaultModel: model ? { ...DEFAULT_MODELS.claude, model } : DEFAULT_MODELS.claude });
+        // Nobody knows the levels of a model that is not in the list.
+        return updateSettings({ defaultModel: model ? { provider: 'claude', model, effort: null } : DEFAULT_MODELS.claude });
     }
     async function submit(event: FormEvent) {
         event.preventDefault();

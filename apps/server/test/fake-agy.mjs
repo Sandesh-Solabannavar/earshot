@@ -12,12 +12,12 @@ const geminiDir = process.argv.includes('--gemini-dir') ? process.argv[process.a
 const log = entry => appendFileSync(join(geminiDir, 'fake-log'), JSON.stringify(entry) + '\n');
 log({ args: process.argv.slice(2), env: Object.keys(process.env), pid: process.pid });
 
-if (process.argv[2] === 'models') {
+if (process.argv[2] !== 'acp' && isNamed('signed-out')) {
+    console.error('Fetching available models...\nError: Please sign in to view available models. Launch the CLI without arguments to sign in.');
+    process.exitCode = 1;
+} else if (process.argv[2] === 'models') {
     if (isNamed('silent')) setInterval(() => {}, 1000);
-    else if (isNamed('signed-out')) {
-        console.error('Fetching available models...\nError: Please sign in to view available models. Launch the CLI without arguments to sign in.');
-        process.exitCode = 1;
-    } else if (isNamed('broken')) {
+    else if (isNamed('broken')) {
         console.error('Error: secret words');
         process.exitCode = 1;
     } else {
@@ -29,12 +29,16 @@ if (process.argv[2] === 'models') {
                 'gemini-4-neon-low\tGemini Neon (Low)',
                 'gemini-4-hydrogen-medium\tGemini Hydrogen (Medium)',
                 'gemini-orchestrator\tOrchestrator (Neon)',
-            ].join('\n')
+            ].join('\r\n')
         );
     }
 } else if (process.argv[2] === 'usage') {
     const bucket = (id, remaining_fraction, reset_time) => ({ id, remaining_fraction, reset_time });
-    const buckets = [bucket('gemini-5h', 0, '2020-01-01T00:00:00Z'), bucket('gemini-weekly', 0.5), bucket('3p-5h', 0, '2100-01-01T00:00:00Z')];
+    const buckets = [
+        bucket('gemini-5h', 0, '2020-01-01T00:00:00Z'),
+        isNamed('used-up') ? bucket('gemini-weekly', 0, '1970-01-01T00:00:00Z') : bucket('gemini-weekly', 0.5),
+        bucket('3p-5h', 0, '2100-01-01T00:00:00Z'),
+    ];
     console.log(isNamed('broken') ? 'Error: secret words' : JSON.stringify({ command: { data: { groups: [{ buckets }] } } }));
 } else serve();
 

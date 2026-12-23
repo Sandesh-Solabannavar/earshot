@@ -116,7 +116,7 @@ const controls = {
             : {
                   five_hour: null,
                   seven_day: window(100, '2020-01-01T00:00:00Z'),
-                  model_scoped: [{ display_name: 'Opus', ...window(100, null) }],
+                  model_scoped: [{ display_name: 'Opus 5.6', ...window(100, null) }],
               },
     }),
 };

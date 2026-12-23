@@ -61,11 +61,11 @@ const Limit = Schema.optional(
     // In seconds.
     Schema.NullOr(Schema.Struct({ usedPercent: Schema.Finite, resetsAt: Schema.optional(Schema.NullOr(Schema.Finite)) }))
 );
-const Limits = Schema.Struct({ primary: Limit, secondary: Limit });
+const Limits = Schema.Struct({ limitId: Schema.optional(Schema.NullOr(Schema.String)), primary: Limit, secondary: Limit });
 const parseLimits = Schema.decodeUnknownEffect(
     Schema.Struct({
         rateLimits: Limits,
-        rateLimitsByLimitId: Schema.optional(Schema.NullOr(Schema.Struct({ codex: Schema.optional(Limits) }))),
+        rateLimitsByLimitId: Schema.optional(Schema.NullOr(Schema.Struct({ codex: Schema.optional(Schema.NullOr(Limits)) }))),
     })
 );
 const parseThread = Schema.decodeUnknownEffect(Schema.Struct({ thread: Schema.Struct({ id: Schema.String }) }));
@@ -225,7 +225,9 @@ export const makeCodex = ({
         Effect.gen(function* () {
             const { rpc } = yield* connectBriefly;
             const { rateLimits, rateLimitsByLimitId } = yield* Effect.flatMap(rpc.request('account/rateLimits/read', undefined), parseLimits);
-            const { primary, secondary } = rateLimitsByLimitId?.codex ?? rateLimits;
+            const { limitId, primary, secondary } = rateLimitsByLimitId?.codex ?? rateLimits;
+            // The limit of one special model says nothing about the others.
+            if (limitId && limitId !== 'codex') return null;
             return yield* usedUp(
                 [primary, secondary].flatMap(limit =>
                     limit ? [{ usedPercent: limit.usedPercent, resetsAt: limit.resetsAt ? limit.resetsAt * 1000 : null }] : []

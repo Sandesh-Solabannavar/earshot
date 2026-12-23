@@ -170,6 +170,8 @@ it.live('knows when the subscription is used up', () =>
     Effect.gen(function* () {
         assert.isNull(yield* codex().outOfUsage('gpt-6-luna'));
         assert.deepStrictEqual(yield* codex(named('used-up')).outOfUsage('gpt-6-luna'), { until: Date.parse('2100-01-01') });
+        // Only the limit of one special model.
+        assert.isNull(yield* codex(named('used-up-special')).outOfUsage('gpt-6-luna'));
     })
 );
 

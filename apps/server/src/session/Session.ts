@@ -21,6 +21,7 @@ import * as Scope from 'effect/Scope';
 import * as Stream from 'effect/Stream';
 import * as SubscriptionRef from 'effect/SubscriptionRef';
 import { STOP_LIMIT } from '../process/lineProcess.ts';
+import type { OutOfUsage, ProviderError } from '../provider/Provider.ts';
 import * as Providers from '../provider/Providers.ts';
 import * as History from '../storage/History.ts';
 import { JsonFiles } from '../storage/jsonFile.ts';
@@ -30,6 +31,7 @@ import { systemPrompt } from './prompts.ts';
 
 const MAX_OWN_WORDS = 10;
 const IDLE: SessionState = { status: 'idle', message: '', isError: false, startedAt: null, provider: null, model: null, answers: [] };
+const NOT_READY: ReadonlyArray<ProviderError['kind']> = ['notInstalled', 'signedOut', 'noSandbox'];
 const MESSAGES = { idle: '', starting: '', listening: 'Listening...', answering: 'Answering...' };
 
 /** "14:05", or "Jan 5, 14:05" on another day. */
@@ -153,11 +155,14 @@ const make = Effect.gen(function* () {
         atomic
     );
 
-    /** When this cannot be found out, the model counts as usable: a start must not fail because of it. */
-    const outOfUsage = ({ provider, model }: ModelChoice) =>
+    /**
+     * When this cannot be found out, the model counts as usable: a start must not fail because of it.
+     * `notReady` is the result for a provider that could not start at all.
+     */
+    const outOfUsage = ({ provider, model }: ModelChoice, notReady: OutOfUsage | null) =>
         Effect.suspend(() => providers.get(provider).outOfUsage(model)).pipe(
             Effect.timeout('15 seconds'),
-            Effect.catch(() => Effect.succeed(null)),
+            Effect.catch(error => Effect.succeed('kind' in error && NOT_READY.includes(error.kind) ? notReady : null)),
             Effect.catchDefect(() => Effect.succeed(null))
         );
 
@@ -166,10 +171,10 @@ const make = Effect.gen(function* () {
         const asChosen = { choice: chosen, reason: undefined };
         if (!fallback) return asChosen;
         showState({ ...IDLE, status: 'starting', message: 'Checking your usage...', provider: chosen.provider, model: chosen.model });
-        const limit = yield* outOfUsage(chosen);
+        const limit = yield* outOfUsage(chosen, null);
         if (!limit) return asChosen;
         const state = (yield* providers.list).find(({ id }) => id === fallback.provider)?.state;
-        if ((state !== 'ready' && state !== 'checking') || (yield* outOfUsage(fallback))) return asChosen;
+        if ((state !== 'ready' && state !== 'checking') || (yield* outOfUsage(fallback, { until: null }))) return asChosen;
         const until = limit.until === null ? '' : ` until ${timeText(limit.until, yield* Clock.currentTimeMillis)}`;
         return { choice: fallback, reason: `Your default model is out of usage${until}.` };
     });

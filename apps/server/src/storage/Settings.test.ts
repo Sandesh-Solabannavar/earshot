@@ -305,7 +305,7 @@ it.effect.skipIf(isWindows)(
             const names = ['config.json', 'preferences.json', 'keybinds.json'];
             const modes = () => names.map(name => mode(join(folder, name)));
             const settings = yield* Settings.Settings;
-            const patch = { provider: 'codex', customPrompt: 'About me', keybinds: DEFAULT_KEYBINDS } as const;
+            const patch = { defaultModel: CODEX, customPrompt: 'About me', keybinds: DEFAULT_KEYBINDS } as const;
             yield* settings.update(patch);
             assert.deepStrictEqual(modes(), [0o600, 0o600, 0o600]);
 

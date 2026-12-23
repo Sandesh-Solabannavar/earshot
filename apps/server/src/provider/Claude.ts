@@ -79,7 +79,10 @@ const parseModels = Schema.decodeUnknownEffect(
         ),
     })
 );
-const Limit = Schema.Struct({ utilization: Schema.NullOr(Schema.Finite), resets_at: Schema.NullOr(Schema.String) });
+const Limit = Schema.Struct({
+    utilization: Schema.optional(Schema.NullOr(Schema.Finite)),
+    resets_at: Schema.optional(Schema.NullOr(Schema.String)),
+});
 const parseUsage = Schema.decodeUnknownEffect(
     Schema.Struct({
         rate_limits: Schema.optional(
@@ -177,6 +180,8 @@ export const makeClaude = ({ command = 'claude', workDir }: { readonly command?:
             return Option.getOrUndefined(Option.flatten(answer))?.response.response;
         },
         Effect.scoped,
+        // Its message can be raw stderr.
+        Effect.mapError(error => (error.kind === 'stopped' ? stopped : error)),
         Effect.timeoutOrElse({ duration: '15 seconds', orElse: () => Effect.fail(stopped) })
     );
 
@@ -194,8 +199,9 @@ export const makeClaude = ({ command = 'claude', workDir }: { readonly command?:
 
     const outOfUsage: Provider['outOfUsage'] = Effect.fn('Claude.outOfUsage')(function* (model) {
         const { rate_limits: limits } = yield* Effect.catchTag(Effect.flatMap(control('get_usage'), parseUsage), 'SchemaError', () => stopped);
-        // Some limits are only for one kind of model, such as "Opus".
-        const ofModel = limits?.model_scoped?.filter(({ display_name }) => model.includes(display_name.toLowerCase())) ?? [];
+        // Some limits are only for one kind of model, such as "Opus" or "Opus 5.6".
+        const ofModel =
+            limits?.model_scoped?.filter(({ display_name }) => model.includes(display_name.toLowerCase().replace(/[^a-z0-9]+/g, '-'))) ?? [];
         return yield* usedUp(
             [limits?.five_hour, limits?.seven_day, ...ofModel].flatMap(limit =>
                 limit ? [{ usedPercent: limit.utilization ?? 0, resetsAt: limit.resets_at ? Date.parse(limit.resets_at) : null }] : []

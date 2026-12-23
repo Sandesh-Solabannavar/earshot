@@ -255,13 +255,15 @@ export const makeAntigravity = ({
         return { ...box, cwd: dataDir, env };
     });
 
-    const check = Effect.gen(function* () {
-        // Without the private folder: this can run while chats are deleted there.
-        const { stdout, stderr, exitCode } = yield* Effect.flatMap(input(['models']), command =>
-            Effect.mapError(runCommand(command), () => checkFailed)
-        );
+    /** Gives what a command prints. Without the private folder: this can run while chats are deleted there. */
+    const read = Effect.fnUntraced(function* (args: ReadonlyArray<string>) {
+        const { stdout, stderr, exitCode } = yield* Effect.flatMap(input(args), command => Effect.mapError(runCommand(command), () => checkFailed));
         if (exitCode !== 0) return yield* sandboxFailure(stderr) ?? (/sign in/i.test(stderr) ? signedOut : checkFailed);
-        const models = stdout.split('\n').flatMap(line => {
+        return stdout;
+    });
+
+    const check = Effect.gen(function* () {
+        const models = (yield* read(['models'])).split(/\r?\n/).flatMap(line => {
             const [id, label] = line.split('\t');
             return id && label ? [{ id, label }] : [];
         });
@@ -270,11 +272,10 @@ export const makeAntigravity = ({
 
     const outOfUsage: Provider['outOfUsage'] = model =>
         Effect.gen(function* () {
-            const { stdout } = yield* Effect.flatMap(input(['usage', '--json']), runCommand);
-            const { groups } = (yield* parseUsage(stdout)).command.data;
-            // The models of others have limits of their own.
-            const prefix = /^(claude|gpt)/.test(model) ? '3p-' : 'gemini-';
-            const limits = groups.flatMap(({ buckets }) => buckets).filter(({ id }) => id.startsWith(prefix));
+            const { groups } = (yield* parseUsage(yield* read(['usage', '--json']))).command.data;
+            // Google's models and those of others have limits of their own.
+            const other = /^(claude|gpt)/.test(model) ? 'gemini-' : '3p-';
+            const limits = groups.flatMap(({ buckets }) => buckets).filter(({ id }) => !id.startsWith(other));
             return yield* usedUp(
                 limits.map(({ remaining_fraction, reset_time }) => ({
                     usedPercent: 100 * (1 - (remaining_fraction ?? 1)),

@@ -36,7 +36,7 @@ function Choices({
     onSetUp: (id: ProviderId) => void;
 }) {
     const { providers } = useStore();
-    const [shownId, setShownId] = useState(choice?.provider ?? providers.find(isUsable)?.id);
+    const [shownId, setShownId] = useState(choice?.provider ?? (providers.find(isUsable) ?? providers[0])?.id);
     const [query, setQuery] = useState('');
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const isSearching = words.length > 0;

@@ -48,7 +48,10 @@ export const effortName = (effort: string) => (Object.hasOwn(EFFORTS, effort) ? 
 
 /** "Claude Sonnet 5.6 (Medium)" */
 export function choiceName(providers: ReadonlyArray<ProviderInfo>, { provider, model, effort }: ModelChoice) {
-    return `${answererName(providers, provider, model)}${effort ? ` (${effortName(effort)})` : ''}`;
+    const listed = providers.find(({ id }) => id === provider)?.models.find(({ id }) => id === model);
+    // An old setting can have an effort for a model without levels.
+    const hasEffort = effort && listed?.efforts.length !== 0;
+    return `${answererName(providers, provider, model)}${hasEffort ? ` (${effortName(effort)})` : ''}`;
 }
 
 /** What turns speech into text. */

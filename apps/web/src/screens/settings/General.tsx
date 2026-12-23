@@ -1,7 +1,7 @@
 import { DEFAULT_MODELS, type ModelChoice, type Settings } from '@earshot/contracts';
 import type { UpdateState } from '@earshot/desktop';
 import { ChevronDown, RotateCcw } from 'lucide-react';
-import { useEffect, useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { Switch } from '@/components/ui/switch.tsx';
 import { updateSettings } from '../../client.ts';
@@ -100,6 +100,7 @@ function ModelRow({
     const provider = providers.find(({ id }) => id === choice?.provider);
     const isUsable = !provider || provider.state === 'ready' || provider.state === 'checking';
     const name = choice ? choiceName(providers, choice) : 'None';
+    const button = useRef<HTMLButtonElement>(null);
 
     return (
         <Row
@@ -116,12 +117,22 @@ function ModelRow({
             }
         >
             {onReset && (
-                <Button variant="ghost" size="icon-sm" aria-label={`Reset ${label.toLowerCase()}`} title="Reset" onClick={onReset}>
+                <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Reset ${label.toLowerCase()}`}
+                    title="Reset"
+                    onClick={() => {
+                        // This one goes away.
+                        button.current?.focus();
+                        onReset();
+                    }}
+                >
                     <RotateCcw />
                 </Button>
             )}
             <ModelPicker choice={choice} onChoose={onChoose} onSetUp={provider => onNavigate({ page: 'providers', provider })}>
-                <Button variant="secondary" aria-label={`${label}: ${name}`} className="h-auto min-h-9 max-w-full whitespace-normal">
+                <Button ref={button} variant="secondary" aria-label={`${label}: ${name}`} className="h-auto min-h-9 max-w-full whitespace-normal">
                     {name}
                     <ChevronDown />
                 </Button>

@@ -156,7 +156,7 @@ const answers = {
     }),
     'account/rateLimits/read': () => ({
         accountId: 'secret words',
-        rateLimits: { primary: limit(100, 4102444800), secondary: null },
+        rateLimits: { limitId: isNamed('special') ? 'codex_special' : 'codex', primary: limit(100, 4102444800), secondary: null },
         ...(!isNamed('used-up') && { rateLimitsByLimitId: { codex: { primary: limit(99, 4102444800), secondary: limit(100, 1577836800) } } }),
     }),
     'thread/start': () => ({ thread: { id: threadId } }),
