@@ -10,6 +10,7 @@ import * as Queue from 'effect/Queue';
 import * as Scheduler from 'effect/Scheduler';
 import * as Stream from 'effect/Stream';
 import * as SubscriptionRef from 'effect/SubscriptionRef';
+import * as TestClock from 'effect/testing/TestClock';
 import { settle, storage, until, withFolder } from '../../test/storage.ts';
 import { eraseAll } from '../handlers.ts';
 import type { Provider } from '../provider/Provider.ts';
@@ -251,6 +252,49 @@ it.effect(
                     yield* until(() => micOnly.asked.length === 1);
                     assert.deepStrictEqual(micOnly.asked, ['What is a closure?']);
                     assert.strictEqual(micOnly.counts.recordings, 0);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'shows whether the sound that questions come from is heard',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const loud = sound(5000, 5);
+            const heard = Effect.map(currentState, state => state.sound);
+            const both = yield* setUp({ settings: { audioMode: 'both' } });
+            yield* both.run(
+                folder,
+                Effect.gen(function* () {
+                    yield* both.start;
+                    assert.isNull(yield* heard);
+                    // It would hide that the call is silent.
+                    const { micAudio } = yield* Listener.Listener;
+                    yield* micAudio(Buffer.concat(loud));
+                    yield* settle;
+                    assert.isNull(yield* heard);
+
+                    yield* both.play(...loud);
+                    assert.isTrue(yield* heard);
+                    yield* both.play(...silence, silence[0]!);
+                    assert.isFalse(yield* heard);
+
+                    // The sound can also break off in the middle of a sentence.
+                    yield* both.play(...loud);
+                    assert.isTrue(yield* heard);
+                    yield* TestClock.adjust('1 second');
+                    yield* settle;
+                    assert.isFalse(yield* heard);
+                    yield* stop;
+
+                    yield* (yield* Settings.Settings).update({ audioMode: 'mic_only' });
+                    const { start } = yield* Listener.Listener;
+                    yield* start;
+                    yield* micAudio(Buffer.concat(loud));
+                    yield* settle;
+                    assert.isTrue(yield* heard);
                 })
             );
         }).pipe(Effect.scoped)

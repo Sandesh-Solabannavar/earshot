@@ -30,7 +30,17 @@ import { type ConversationEvent, makeConversation } from './conversation.ts';
 import { systemPrompt } from './prompts.ts';
 
 const MAX_OWN_WORDS = 10;
-const IDLE: SessionState = { status: 'idle', message: '', isError: false, startedAt: null, provider: null, model: null, answers: [] };
+const IDLE: SessionState = {
+    status: 'idle',
+    message: '',
+    isError: false,
+    startedAt: null,
+    provider: null,
+    model: null,
+    asked: null,
+    sound: null,
+    answers: [],
+};
 const NOT_READY: ReadonlyArray<ProviderError['kind']> = ['notInstalled', 'signedOut', 'noSandbox'];
 const MESSAGES = { idle: '', starting: '', listening: 'Listening...', answering: 'Answering...' };
 
@@ -64,6 +74,8 @@ export class Session extends Context.Service<
         readonly addOwnWords: (text: string) => Effect.Effect<void>;
         /** Shows an error until the next question. The session goes on. */
         readonly report: (message: string) => Effect.Effect<void>;
+        /** Whether speech is heard right now. Does nothing before the session runs. */
+        readonly showSound: (isHeard: boolean) => Effect.Effect<void>;
         /** First the full state, then what changes. */
         readonly events: Stream.Stream<SessionEvent>;
         /** The settings of the open session, now and on every change. Null without one, also while it starts. */
@@ -116,13 +128,17 @@ const make = Effect.gen(function* () {
     };
     const showStatus = (status: SessionState['status'], message: string, isError = false) => {
         state = { ...state, status, message, isError };
-        publish({ type: 'status', status, message, isError });
+        publish({ type: 'status', status, message, isError, asked: state.asked });
     };
     /** An error stays until the next question. What comes right after it would hide it at once. */
     const showProgress = (status: SessionState['status']) => showStatus(status, state.isError ? state.message : MESSAGES[status], state.isError);
     const showAnswer = (answer: Answer) => {
         const isKnown = state.answers.some(({ id }) => id === answer.id);
-        state = { ...state, answers: isKnown ? state.answers.map(old => (old.id === answer.id ? answer : old)) : [...state.answers, answer] };
+        state = {
+            ...state,
+            asked: null,
+            answers: isKnown ? state.answers.map(old => (old.id === answer.id ? answer : old)) : [...state.answers, answer],
+        };
         changed.set(answer.id, answer);
         Latch.openUnsafe(hasChanged);
     };
@@ -132,7 +148,7 @@ const make = Effect.gen(function* () {
         Effect.andThen(
             Effect.sync(() => {
                 Latch.closeUnsafe(hasChanged);
-                for (const answer of changed.values()) publish({ type: 'answer', answer });
+                for (const answer of changed.values()) publish({ type: 'answer', answer, asked: state.asked });
                 changed.clear();
             })
         ),
@@ -238,8 +254,10 @@ const make = Effect.gen(function* () {
             switch (event.type) {
                 case 'answering':
                     session.question = { question: event.question, kind: event.isScreen ? 'screen' : 'question' };
+                    // The interrupted questions and the user's own words stand before it, each in a line.
+                    state = { ...state, asked: { ...session.question, question: event.question.trimEnd().split('\n').at(-1)! } };
                     // A provider that opens at once would hide the message below before anybody can read it.
-                    return state.status === 'answering' ? undefined : showProgress('answering');
+                    return state.status === 'answering' ? showStatus('answering', state.message, state.isError) : showProgress('answering');
                 case 'listening':
                     return showProgress('listening');
                 case 'restarting':
@@ -253,6 +271,7 @@ const make = Effect.gen(function* () {
                     return yield* save(event.question, event.answer, event.isScreen);
                 case 'error':
                     if (event.isFinal) return yield* end(session, new AppError({ message: event.message }));
+                    state = { ...state, asked: null };
                     showText(undefined, true);
                     return showStatus('listening', event.message, true);
             }
@@ -334,6 +353,12 @@ const make = Effect.gen(function* () {
         addOwnWords: text =>
             Effect.sync(() => {
                 if (current) current.ownWords = [...current.ownWords, text].slice(-MAX_OWN_WORDS);
+            }),
+        showSound: isHeard =>
+            Effect.sync(() => {
+                if (!current?.conversation || isHeard === Boolean(state.sound)) return;
+                state = { ...state, sound: isHeard };
+                publish({ type: 'sound', sound: isHeard });
             }),
         report: message => Effect.sync(() => showStatus(state.status, message, true)),
         events: PubSub.subscribe(published).pipe(

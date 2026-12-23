@@ -64,18 +64,24 @@ export function Bar({
     onType: () => void;
 }) {
     const { isConnected, session, screen, microphone, callSound } = useStore();
-    const { status, message, startedAt, answers } = session;
+    const { status, message, startedAt, asked, sound, answers } = session;
     const newest = answers.at(-1);
-    const isReading = screen.status === 'taking' || (newest?.kind === 'screen' && !newest.done && !newest.text);
-    const state = hasProblem ? 'Problem' : isReading ? 'Reading your screen' : STATES[status];
+    const isReading = screen.status === 'taking' || asked?.kind === 'screen' || (newest?.kind === 'screen' && !newest.done && !newest.text);
+    const working = status === 'listening' && sound === null ? 'No sound yet' : STATES[status];
+    const state = hasProblem ? 'Problem' : isReading ? 'Reading your screen' : working;
+    const isHeard = isConnected && sound === true;
     const { desktop } = window;
 
     return (
         <div className="shrink-0 rounded-[15px] bg-card inset-ring-1 inset-ring-input">
             <header className="flex h-[50px] items-center gap-4 pr-2.5 pl-4 select-none [-webkit-app-region:drag]">
-                <span aria-hidden className="sound flex h-[18px] items-center gap-0.5" data-on={state === STATES.listening}>
+                <span aria-hidden className="sound flex h-[18px] items-center gap-0.5" data-on={isHeard}>
                     {WAVE.map((height, index) => (
-                        <span key={index} className="w-[3px] rounded-xs bg-record" style={{ height, animationDelay: `${index * -0.37}s` }} />
+                        <span
+                            key={index}
+                            className={`w-[3px] rounded-xs ${isHeard ? 'bg-record' : 'bg-muted-foreground'}`}
+                            style={{ height: isHeard ? height : 3, animationDelay: `${index * -0.37}s` }}
+                        />
                     ))}
                 </span>
                 {startedAt !== null && <Timer startedAt={startedAt} />}
@@ -114,6 +120,13 @@ export function Bar({
                     </Button>
                 </div>
             </header>
+            {asked?.kind === 'question' && (
+                <Line>
+                    <p role="status" className="line-clamp-2">
+                        {asked.question}
+                    </p>
+                </Line>
+            )}
             {isClickThrough && (
                 <Line>
                     <p role="status">Clicks pass through. {showKeys(keybinds.toggleClickThrough)} turns that off.</p>

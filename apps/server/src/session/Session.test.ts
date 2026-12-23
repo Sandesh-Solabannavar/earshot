@@ -368,7 +368,7 @@ it.effect(
                 assert.strictEqual(state.state.status, 'answering');
                 const [answer] = state.state.answers;
                 assert.deepStrictEqual(state.state.answers, [{ id: answer!.id, kind: 'question', question: 'Why?', text: 'Because', done: false }]);
-                const last = { type: 'answer' as const, answer: { ...answer!, text: 'Because of that' } };
+                const last = { type: 'answer' as const, answer: { ...answer!, text: 'Because of that' }, asked: null };
                 assert.deepStrictEqual(second[second.length - 1]!.event, last);
                 assert.deepStrictEqual(first[first.length - 1]!.event, last);
             })
@@ -506,6 +506,98 @@ it.effect(
             })
         );
     })
+);
+
+it.effect(
+    'shows what is being answered until the first words of the answer',
+    withFolder(folder => {
+        const { provider, say, end, fail } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                const events = yield* follow;
+                const asked = Effect.map(currentState, state => state.asked);
+                assert.isNull(yield* asked);
+
+                yield* session.addOwnWords('Hello');
+                yield* ask('Why?', { source: 'speech' });
+                assert.deepStrictEqual(yield* asked, { kind: 'question', question: 'Why?' });
+                const { event } = events.at(-1)!;
+                assert.deepStrictEqual(event.type === 'status' && event.asked, { kind: 'question', question: 'Why?' });
+                yield* say('Because');
+                assert.isNull(yield* asked);
+
+                // It interrupts the answer and is joined to the question before. Only the new one is shown.
+                yield* ask('And when?', { source: 'speech' });
+                assert.deepStrictEqual(yield* asked, { kind: 'question', question: 'And when?' });
+                yield* say('Today');
+                assert.isNull(yield* asked);
+                yield* end;
+                // The next question waits until the answer is saved.
+                yield* until(() => events.some(({ event }) => event.type === 'status' && event.status === 'listening'));
+                assert.isNull(yield* asked);
+
+                yield* ask('Solve this', { jpeg, source: 'screen' });
+                assert.strictEqual((yield* asked)?.kind, 'screen');
+                yield* fail('failed');
+                assert.isNull(yield* asked);
+            })
+        );
+    })
+);
+
+it.effect(
+    'the end of an answer that is told late does not take the next question away',
+    withFolder(folder => {
+        const { provider, say, end } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                yield* (yield* Session.Session).start;
+                const events = yield* follow;
+                yield* ask('one');
+                yield* say('first');
+                yield* ask('two', { source: 'speech' });
+                yield* end;
+                yield* until(() => events.some(({ event }) => event.type === 'status' && event.asked?.question === 'two'));
+                yield* TestClock.adjust('50 millis');
+                yield* settle;
+                const { event } = events.at(-1)!;
+                assert.isTrue(event.type === 'answer' && event.answer.done && event.asked?.question === 'two');
+            })
+        );
+    })
+);
+
+it.effect(
+    'tells whether something is heard, only when that changes',
+    withFolder(folder =>
+        withSession(
+            folder,
+            makeFake().provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.showSound(true);
+                assert.isNull((yield* currentState).sound);
+                yield* session.start;
+                const events = yield* follow;
+                for (const isHeard of [false, true, true, false, false]) yield* session.showSound(isHeard);
+                yield* settle;
+                assert.deepStrictEqual(
+                    events.flatMap(({ event }) => (event.type === 'sound' ? [event.sound] : [])),
+                    [true, false]
+                );
+                assert.isFalse((yield* currentState).sound);
+                yield* session.stop;
+                yield* session.start;
+                assert.isNull((yield* currentState).sound);
+            })
+        )
+    )
 );
 
 it.effect(
@@ -698,7 +790,11 @@ it.effect(
                 yield* ask('one');
                 yield* say('half');
                 const events = yield* follow;
-                const messages = () => events.flatMap(({ event }) => (event.type === 'status' ? [event.message] : []));
+                // The same message again changes nothing on the screen.
+                const messages = () =>
+                    events
+                        .flatMap(({ event }) => (event.type === 'status' ? [event.message] : []))
+                        .filter((message, index, all) => message !== all[index - 1]);
                 yield* fail('stopped');
                 assert.deepStrictEqual(messages(), ['Fake stopped. Starting it again...']);
                 yield* say('fu');
@@ -1120,7 +1216,12 @@ it.effect(
                 const seen: number[] = [];
                 const add = (event: SessionEvent) =>
                     Effect.sync(
-                        () => void (event.type !== 'answer' && seen.push(Number(event.type === 'snapshot' ? event.state.message : event.message)))
+                        () =>
+                            void (
+                                event.type !== 'answer' &&
+                                event.type !== 'sound' &&
+                                seen.push(Number(event.type === 'snapshot' ? event.state.message : event.message))
+                            )
                     );
                 yield* Effect.forkChild(inSmallSteps(Stream.runForEach(session.events, add)));
                 for (let index = 1; index <= 200; index++) {

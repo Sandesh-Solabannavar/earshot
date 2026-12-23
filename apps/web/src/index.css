@@ -58,7 +58,7 @@
     }
 }
 
-/* The sound sign of the bar. Nothing else in the app moves. */
+/* The sound sign of the bar, while something is heard. Nothing else in the app moves. */
 @media (prefers-reduced-motion: no-preference) {
     .sound[data-on='true'] > * {
         animation: sound 0.9s ease-in-out infinite alternate;
