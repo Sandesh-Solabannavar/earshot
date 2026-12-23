@@ -1,0 +1,37 @@
+import * as Schema from 'effect/Schema';
+import * as Rpc from 'effect/rpc/Rpc';
+import * as RpcGroup from 'effect/rpc/RpcGroup';
+import { SessionRecord, SessionSummary } from './history.ts';
+import { ProviderId, ProviderInfo } from './provider.ts';
+import { SessionEvent } from './session.ts';
+import { Settings, SettingsPatch } from './settings.ts';
+
+/** The only error on the wire. Its message is always safe to show. */
+export class AppError extends Schema.TaggedError<AppError>()('AppError', { message: Schema.String }) {}
+
+const error = AppError;
+const historyId = { id: Schema.String.check(Schema.isPattern(/^\d{1,20}$/)) };
+
+export const Api = RpcGroup.make(
+    Rpc.make('providers.list', { success: Schema.Array(ProviderInfo), error }),
+    Rpc.make('providers.refresh', { success: Schema.Array(ProviderInfo), error }),
+    /** Ends when the user has signed in in the browser. An interrupt cancels it. */
+    Rpc.make('providers.signIn', { payload: { id: ProviderId }, error }),
+    Rpc.make('settings.get', { success: Settings, error }),
+    Rpc.make('settings.update', { payload: SettingsPatch, success: Settings, error }),
+    Rpc.make('settings.restoreDefaults', { success: Settings, error }),
+    Rpc.make('settings.setKey', { payload: { provider: Settings.fields.transcriptionProvider, key: Schema.String }, success: Settings, error }),
+    Rpc.make('session.start', { error }),
+    Rpc.make('session.stop', { error }),
+    Rpc.make('session.ask', { payload: { text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)) }, error }),
+    Rpc.make('session.askScreenshot', { payload: { jpeg: Schema.Uint8Array.check(Schema.isMaxLength(8 * 1024 * 1024)) }, error }),
+    Rpc.make('session.micAudio', { payload: { pcm: Schema.Uint8Array.check(Schema.isMaxLength(48_000)) }, error }),
+    /** What the computer plays. Only the desktop app on Windows sends it. */
+    Rpc.make('session.callAudio', { payload: { pcm: Schema.Uint8Array.check(Schema.isMaxLength(48_000)) }, error }),
+    Rpc.make('session.events', { success: SessionEvent, error, stream: true }),
+    Rpc.make('history.list', { success: Schema.Array(SessionSummary), error }),
+    Rpc.make('history.get', { payload: historyId, success: SessionRecord, error }),
+    Rpc.make('history.delete', { payload: historyId, error }),
+    Rpc.make('history.deleteAll', { error }),
+    Rpc.make('data.eraseAll', { error })
+);

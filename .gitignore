@@ -1,0 +1,10 @@
+node_modules/
+# The builds of the page, the server and the app
+dist/
+# The packaged app
+out/
+*.tsbuildinfo
+*.log
+.env
+.DS_Store
+.vite/

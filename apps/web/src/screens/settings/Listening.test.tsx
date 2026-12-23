@@ -1,0 +1,153 @@
+// @vitest-environment happy-dom
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { button, click, field, open, select, setUp, tearDown, type } from '../../../test/settings.tsx';
+import { settings } from '../../../test/state.ts';
+import { App } from '../../App.tsx';
+import { setKey, updateSettings } from '../../client.ts';
+import { getState, setState } from '../../store.ts';
+
+vi.mock('../../client.ts');
+beforeEach(setUp);
+afterEach(tearDown);
+
+const KEY = 'sk-made-up';
+const noKeys = { ...settings, hasKey: { openai: false, groq: false } };
+
+it('a saved key is never shown: it says "Saved", and the field for a new one is empty', async () => {
+    await open('Listening');
+    expect(screen.getByText('Saved')).toBeTruthy();
+    expect(screen.queryByLabelText('OpenAI key')).toBe(null);
+    await click('Replace');
+    expect(field('OpenAI key').value).toBe('');
+    expect(field('OpenAI key').type).toBe('password');
+    expect(document.activeElement).toBe(field('OpenAI key'));
+
+    await select('Service', 'groq');
+    expect(field('Groq key').value).toBe('');
+    expect(screen.queryByText('Saved')).toBe(null);
+    expect(screen.queryByRole('button', { name: 'Remove' })).toBe(null);
+});
+
+it('without a key Start is off and Home says what to do', async () => {
+    setState({ settings: { ...settings, hasKey: { openai: false, groq: true } } });
+    render(<App />);
+    expect(button('Start session').disabled).toBe(true);
+    expect(screen.queryByText(/saved for listening/)).toBe(null);
+    await click('Add an OpenAI key');
+    await select('Service', 'groq');
+    await click('Close');
+    expect(button('Start session').disabled).toBe(false);
+    expect(screen.getByText('Groq key saved for listening')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Add/ })).toBe(null);
+});
+
+it('empties the key field only when the key was saved, and never keeps the key in the store', async () => {
+    setState({ settings: noKeys });
+    await open('Listening');
+    expect(button('Save key').disabled).toBe(true);
+    type('OpenAI key', KEY);
+    vi.mocked(setKey).mockImplementationOnce(async () => (setState({ error: 'Could not write.' }), false));
+    field('OpenAI key').focus();
+    await click('Save key');
+    expect(field('OpenAI key').value).toBe(KEY);
+    expect(screen.getByRole('alert').textContent).toBe('Could not write.');
+
+    // Enter submits the form.
+    await act(async () => void fireEvent.submit(field('OpenAI key').form!));
+    expect(vi.mocked(setKey).mock.calls).toEqual([
+        ['openai', KEY],
+        ['openai', KEY],
+    ]);
+    expect(screen.queryByLabelText('OpenAI key')).toBe(null);
+    expect(screen.getByText('Saved')).toBeTruthy();
+    expect(document.body.innerHTML).not.toContain(KEY);
+    expect(JSON.stringify(getState())).not.toContain(KEY);
+    // The field is gone, and with it the focus would be.
+    expect(document.activeElement).toBe(button('Replace'));
+
+    await click('Remove');
+    expect(vi.mocked(setKey).mock.lastCall).toEqual(['openai', '']);
+    expect(field('OpenAI key').value).toBe('');
+});
+
+it('a key counts as saved until its removal is done, and nothing else can be done with it meanwhile', async () => {
+    const removed = Promise.withResolvers<boolean>();
+    vi.mocked(setKey).mockReturnValueOnce(removed.promise);
+    await open('Listening');
+    await click('Remove');
+    for (const name of ['Replace', 'Remove']) {
+        expect(button(name).getAttribute('aria-disabled')).toBe('true');
+        await click(name);
+    }
+    expect(screen.getByText('Saved')).toBeTruthy();
+    expect(screen.queryByLabelText('OpenAI key')).toBe(null);
+    expect(setKey).toHaveBeenCalledOnce();
+
+    // The page hears of it a moment before the call is over.
+    await act(async () => setState({ settings: noKeys }));
+    await act(async () => removed.resolve(true));
+    expect(screen.queryByText('Saved')).toBe(null);
+    expect(document.activeElement).toBe(field('OpenAI key'));
+});
+
+it('the end of a removal does not take the focus from somewhere else', async () => {
+    const removed = Promise.withResolvers<boolean>();
+    vi.mocked(setKey).mockReturnValueOnce(removed.promise);
+    await open('Listening');
+    await click('Remove');
+    field('Service').focus();
+    await act(async () => {
+        setState({ settings: noKeys });
+        removed.resolve(true);
+    });
+    expect(field('OpenAI key')).toBeTruthy();
+    expect(document.activeElement).toBe(field('Service'));
+});
+
+it('a removal that failed says why and changes nothing', async () => {
+    vi.mocked(setKey).mockImplementationOnce(async () => (setState({ error: 'Could not write.' }), false));
+    await open('Listening');
+    await click('Remove');
+    expect(screen.getByRole('alert').textContent).toBe('Could not write.');
+    expect(screen.getByText('Saved')).toBeTruthy();
+    expect(document.activeElement).toBe(button('Remove'));
+    await click('Replace');
+    expect(field('OpenAI key')).toBeTruthy();
+});
+
+it('a late answer to a saved key leaves what is typed by then', async () => {
+    const saved = Promise.withResolvers<boolean>();
+    vi.mocked(setKey).mockReturnValueOnce(saved.promise);
+    setState({ settings: noKeys });
+    await open('Listening');
+    type('OpenAI key', KEY);
+    await click('Save key');
+    type('OpenAI key', 'another');
+    await act(async () => {
+        setState({ settings });
+        saved.resolve(true);
+    });
+    expect(field('OpenAI key').value).toBe('another');
+});
+
+it('offers the 30 languages, and keeps one that is not in the list', async () => {
+    await open('Listening');
+    const names = () => within(field('Speech language')).getAllByRole('option').length;
+    expect(field('Speech language').value).toBe('en');
+    expect(names()).toBe(31);
+    await select('Speech language', 'cmn-CN');
+    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ language: 'cmn-CN' }]]);
+    expect(names()).toBe(30);
+});
+
+it('saves what to listen to', async () => {
+    await open('Listening');
+    expect([...field('Listen to').querySelectorAll('option')].map(({ textContent }) => textContent)).toEqual([
+        'The call',
+        'Only me',
+        'The call and me',
+    ]);
+    await select('Listen to', 'both');
+    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ audioMode: 'both' }]]);
+});

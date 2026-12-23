@@ -1,0 +1,36 @@
+{
+    "name": "@earshot/web",
+    "version": "0.0.0",
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "typecheck": "tsc --noEmit"
+    },
+    "dependencies": {
+        "@earshot/contracts": "0.0.0",
+        "@fontsource-variable/geist-mono": "5.3.1",
+        "@fontsource-variable/hanken-grotesk": "5.3.1",
+        "class-variance-authority": "0.7.1",
+        "clsx": "2.1.1",
+        "effect": "4.2.0",
+        "lucide-react": "1.95.0",
+        "radix-ui": "1.9.1",
+        "react": "19.3.1",
+        "react-dom": "19.3.1",
+        "react-markdown": "10.1.0",
+        "rehype-highlight": "7.0.2",
+        "remark-gfm": "4.0.1",
+        "tailwind-merge": "3.7.3"
+    },
+    "devDependencies": {
+        "@earshot/desktop": "0.0.0",
+        "@tailwindcss/vite": "4.3.5",
+        "@testing-library/dom": "10.4.2",
+        "@testing-library/react": "16.3.3",
+        "@types/react": "19.3.4",
+        "@types/react-dom": "19.3.0",
+        "@vitejs/plugin-react": "6.4.0",
+        "happy-dom": "21.0.4",
+        "tailwindcss": "4.3.5"
+    }
+}

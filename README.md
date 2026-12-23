@@ -1,0 +1,89 @@
+<p align="center">
+    <img src="apps/web/src/logo.svg" alt="" width="112">
+</p>
+
+<h1 align="center">Earshot</h1>
+
+<p align="center">A quiet helper for live calls. It hears the question and shows you an answer while you talk.</p>
+
+Earshot is a desktop app for Windows and Linux. During a call it turns the speech into text, sends each question to the AI you picked, and shows the answer in a small bar on your screen.
+
+## What it does
+
+- **Answers from your own subscription.** Pick Claude, Codex or Antigravity. No AI API key is needed.
+- **Hears the call and, if you want, your microphone.** Works with any call app, because it uses the sound of the computer.
+- **Sees your screen when you ask.** One shortcut takes a screenshot and explains or solves what is on it.
+- **Stays out of the way.** The bar stays on top and lets clicks through. On Windows it is hidden from screen sharing. On Linux it is not.
+- **Knows your background.** Add your CV, the job post or your notes, and the answers use them.
+- **Keeps past calls** on your computer, with search.
+
+## Install on Windows
+
+1. Download `Earshot-Setup.exe` from the [latest release](../../releases/latest) and run it. It needs no administrator.
+2. The installer is not signed, so Windows may warn you. Choose **More info**, then **Run anyway**.
+3. Follow the first screen of the app.
+
+Version 0.0.3 and older cannot update themselves. Uninstall them once in the Windows settings, then install the new one. Your settings and calls stay.
+
+## Install on Linux
+
+Get one of these from the [latest release](../../releases/latest):
+
+- **Debian and Ubuntu:** `Earshot.deb`. Install it with `sudo apt install ./Earshot.deb`. It brings along everything the app needs. On Ubuntu 24.04 and newer use this one, because Ubuntu does not let the AppImage use the sandbox that Codex and Antigravity need.
+- **Others:** `Earshot.AppImage`. Make it executable with `chmod +x Earshot.AppImage`, then start it.
+
+## Updates
+
+The app looks for a new version when it starts and every hour. When there is one, a button in the sidebar downloads it, and then restarts the app with it. Nothing is downloaded or installed until you press the button. The `.deb` asks for your password. You can also check in **Settings**, under **General**.
+
+## What you need
+
+- At least one of these programs, with an account for it: `claude`, `codex` or `agy` (Antigravity). On Windows, Codex and Antigravity have a **Sign in** button in the app. Elsewhere the app shows what to run.
+- A key from OpenAI or Groq. It turns speech into text, and that service bills you for it.
+- Only with the AppImage: the packages `bubblewrap`, `pulseaudio-utils` (or `libpulse` on Arch) and, for Antigravity, `xdg-dbus-proxy`.
+
+## Shortcuts
+
+| Keys                                     | What they do                  |
+| ---------------------------------------- | ----------------------------- |
+| `Ctrl` + `Enter`                         | Start, then take a screenshot |
+| `Ctrl` + `[` and `Ctrl` + `]`            | Previous and next answer      |
+| `Ctrl` + `Shift` + `Up` or `Down`        | Scroll the answer             |
+| `Ctrl` + `\`                             | Show or hide the window       |
+| `Ctrl` + `M`                             | Let clicks pass through       |
+| `Ctrl` + `Up`, `Down`, `Left` or `Right` | Move the window               |
+| `Ctrl` + `Shift` + `E`                   | Erase everything and quit     |
+
+You can change all of them in Settings.
+
+## Your data
+
+- Settings, keys and past calls are plain files in the folder `.config/earshot` in your user folder.
+- The sound goes to OpenAI or Groq. The text, your notes and the screenshots go to the AI you picked. The app also asks GitHub whether there is a new version. Nothing else leaves your computer.
+- Codex and Antigravity run in a sandbox that cannot open your files. Claude runs without any tools.
+- **Delete everything** in Settings, or `Ctrl` + `Shift` + `E`, removes everything the app has stored.
+
+## Develop
+
+You need Node.js 24.
+
+```bash
+npm install
+npm run dev          # the app with live reload
+npm test             # all tests
+npm run typecheck
+npm run make -w @earshot/desktop    # the installer, or on Linux the AppImage and the .deb
+```
+
+| Folder               | What is in it                                    |
+| -------------------- | ------------------------------------------------ |
+| `apps/desktop`       | The window, the shortcuts and the installer      |
+| `apps/server`        | Speech to text, the AI programs, the stored data |
+| `apps/web`           | What you see                                     |
+| `packages/contracts` | The types they share                             |
+
+To release, merge to `master` and push a tag such as `v1.0.0`. GitHub then runs the tests and publishes the installer, the AppImage and the `.deb`. The `.yml` and `.blockmap` files in a release are for the updates.
+
+## License
+
+GPL-3.0, see [LICENSE](LICENSE). Earshot is made by [Sandesh Solabannavar](https://github.com/Sandesh-Solabannavar).

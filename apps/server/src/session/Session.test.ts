@@ -1,0 +1,1241 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { SessionEvent, SessionRecord, SessionState } from '@earshot/contracts';
+import { assert, it } from '@effect/vitest';
+import type * as Cause from 'effect/Cause';
+import * as Clock from 'effect/Clock';
+import * as Deferred from 'effect/Deferred';
+import * as Effect from 'effect/Effect';
+import * as Fiber from 'effect/Fiber';
+import * as Layer from 'effect/Layer';
+import * as Queue from 'effect/Queue';
+import * as Scheduler from 'effect/Scheduler';
+import * as Stream from 'effect/Stream';
+import * as TestClock from 'effect/testing/TestClock';
+import { settle, storage, until, withFolder } from '../../test/storage.ts';
+import { eraseAll } from '../handlers.ts';
+import { type Provider, ProviderError } from '../provider/Provider.ts';
+import * as Providers from '../provider/Providers.ts';
+import { JsonFiles } from '../storage/jsonFile.ts';
+import * as Settings from '../storage/Settings.ts';
+import * as Session from './Session.ts';
+
+const jpeg = new Uint8Array([1]);
+const errorOf = (kind: ProviderError['kind']) => new ProviderError({ kind, message: `message for ${kind}` });
+
+/** A provider whose answers the test gives piece by piece. */
+function makeFake(options: { open?: Effect.Effect<void, ProviderError>; close?: Effect.Effect<void> } = {}) {
+    const asked: string[] = [];
+    const prompts: string[] = [];
+    const counts = { open: 0, closed: 0 };
+    let answer: Queue.Queue<string, ProviderError | Cause.Done>;
+    const provider: Provider = {
+        id: 'claude',
+        name: 'Fake',
+        defaultModel: 'default',
+        signInCommand: 'fake login',
+        remembersInterrupted: false,
+        check: Effect.succeed([]),
+        open: ({ model, systemPrompt }) =>
+            Effect.gen(function* () {
+                counts.open++;
+                prompts.push(`${model}: ${systemPrompt}`);
+                yield* Effect.addFinalizer(() => Effect.map(options.close ?? Effect.void, () => void counts.closed++));
+                yield* options.open ?? Effect.void;
+                return {
+                    ask: ({ text }) =>
+                        Stream.unwrap(
+                            Effect.map(Queue.unbounded<string, ProviderError | Cause.Done>(), queue => {
+                                asked.push(text);
+                                answer = queue;
+                                return Stream.fromQueue(queue);
+                            })
+                        ),
+                    interrupt: Effect.suspend(() => Effect.as(Queue.end(answer), true)),
+                };
+            }),
+    };
+    return {
+        provider,
+        asked,
+        prompts,
+        counts,
+        say: (text: string) => Effect.suspend(() => Effect.andThen(Queue.offer(answer, text), settle)),
+        end: Effect.suspend(() => Effect.andThen(Queue.end(answer), settle)),
+        fail: (kind: ProviderError['kind']) => Effect.suspend(() => Effect.andThen(Queue.fail(answer, errorOf(kind)), settle)),
+    };
+}
+
+type Services = Session.Session | Providers.Providers | Layer.Success<ReturnType<typeof storage>>;
+
+const withSession = <A, E>(folder: string, provider: Provider, test: Effect.Effect<A, E, Services>) =>
+    test.pipe(
+        Effect.provide(
+            Session.layer.pipe(Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))), Layer.provideMerge(storage(folder)))
+        )
+    );
+
+const ask = Effect.fnUntraced(function* (text: string, more: Partial<Parameters<Session.Session['Service']['ask']>[0]> = {}) {
+    yield* (yield* Session.Session).ask({ text, source: 'typed', ...more });
+    yield* settle;
+});
+
+const currentState = Effect.gen(function* () {
+    const first = yield* Stream.runHead((yield* Session.Session).events);
+    assert.isTrue(first._tag === 'Some' && first.value.type === 'snapshot');
+    return first._tag === 'Some' && first.value.type === 'snapshot' ? first.value.state : assert.fail('no snapshot');
+});
+
+/** Everything a page would get from now on, with the time. */
+const follow = Effect.gen(function* () {
+    const events: { readonly at: number; readonly event: SessionEvent }[] = [];
+    const add = (event: SessionEvent) => Effect.map(Clock.currentTimeMillis, at => void events.push({ at, event }));
+    yield* Effect.forkChild(Stream.runForEach((yield* Session.Session).events, add));
+    yield* settle;
+    return events;
+});
+
+/** Everything the listener would get from now on. */
+const followRunning = Effect.gen(function* () {
+    const configs: unknown[] = [];
+    yield* Effect.forkChild(Stream.runForEach((yield* Session.Session).running, config => Effect.sync(() => void configs.push(config))));
+    yield* settle;
+    return configs;
+});
+const CONFIG = { audioMode: 'speaker_only', language: 'en-US', transcriptionProvider: 'openai' };
+const statusOf = ({ status, message, isError }: SessionState) => [status, message, isError];
+
+/** Lets the other fibers run after every step. Effect does the same by itself after 2048 steps, at any place. */
+const inSmallSteps = Effect.provideService(Scheduler.MaxOpsBeforeYield, 1);
+
+/** Uses the files until the returned effect runs, so that a save has to wait. */
+const holdFiles = Effect.gen(function* () {
+    const isFree = yield* Deferred.make<void>();
+    yield* Effect.forkChild((yield* JsonFiles).exclusive(Deferred.await(isFree)));
+    yield* settle;
+    return Deferred.succeed(isFree, undefined);
+});
+
+/** Without one that is still being written. */
+const files = (folder: string) =>
+    existsSync(join(folder, 'history')) ? readdirSync(join(folder, 'history')).filter(name => name.endsWith('.json')) : [];
+const readRecord = (folder: string): SessionRecord => {
+    const names = files(folder);
+    assert.lengthOf(names, 1);
+    return JSON.parse(readFileSync(join(folder, 'history', names[0]!), 'utf8'));
+};
+const isIdle = ({ status, answers, startedAt, provider, model }: SessionState) =>
+    status === 'idle' && answers.length === 0 && startedAt === null && provider === null && model === null;
+
+it.effect(
+    'start twice at the same time opens one provider session',
+    withFolder(folder => {
+        const { provider, counts, prompts } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                const results = yield* Effect.all([Effect.result(session.start), Effect.result(session.start)], { concurrency: 'unbounded' });
+                assert.deepStrictEqual(
+                    results.map(result => (result._tag === 'Failure' ? result.failure.message : 'started')),
+                    ['started', 'A session is already running']
+                );
+                assert.strictEqual(counts.open, 1);
+                assert.include(prompts[0], 'claude-sonnet-5-6: The user is in a job interview');
+
+                const { status, message, isError, startedAt, provider: id, model } = yield* currentState;
+                assert.deepStrictEqual(
+                    { status, message, isError, startedAt, id, model },
+                    { status: 'listening', message: 'Listening...', isError: false, startedAt: 0, id: 'claude', model: 'claude-sonnet-5-6' }
+                );
+                assert.strictEqual((yield* Effect.flip(session.start)).message, 'A session is already running');
+                assert.strictEqual(counts.open, 1);
+            })
+        );
+    })
+);
+
+it.effect(
+    'starts while the check still runs, and the end of the check does not disturb the session',
+    withFolder(folder => {
+        const { provider, counts, say } = makeFake();
+        const checked = Deferred.makeUnsafe<void>();
+        return withSession(
+            folder,
+            { ...provider, check: Effect.as(Deferred.await(checked), []) },
+            Effect.gen(function* () {
+                const providers = yield* Providers.Providers;
+                assert.strictEqual((yield* providers.list)[0]?.state, 'checking');
+                yield* (yield* Session.Session).start;
+                assert.strictEqual((yield* providers.list)[0]?.state, 'checking');
+                yield* ask('Why?');
+                yield* say('Because');
+
+                yield* Deferred.succeed(checked, undefined);
+                yield* settle;
+                assert.strictEqual((yield* providers.list)[0]?.state, 'ready');
+                assert.strictEqual((yield* currentState).status, 'answering');
+                assert.deepStrictEqual(counts, { open: 1, closed: 0 });
+            })
+        );
+    })
+);
+
+it.effect(
+    'a failed start goes back to idle with the reason',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const failures = [
+                [Effect.fail(errorOf('signedOut')), 'message for signedOut'],
+                [Effect.die(new Error('a private detail')), 'Fake could not start. Try again.'],
+            ] as const;
+            for (const [open, reason] of failures) {
+                let result: Effect.Effect<void, ProviderError> = open;
+                const { provider, counts } = makeFake({ open: Effect.suspend(() => result) });
+                yield* withSession(
+                    folder,
+                    provider,
+                    Effect.gen(function* () {
+                        const session = yield* Session.Session;
+                        const events = yield* follow;
+                        assert.strictEqual((yield* Effect.flip(session.start)).message, reason);
+                        yield* settle;
+                        assert.deepStrictEqual(
+                            events.map(({ event }) => event.type === 'snapshot' && [event.state.status, event.state.message, event.state.isError]),
+                            [
+                                ['idle', '', false],
+                                ['starting', 'Starting Fake...', false],
+                                ['idle', reason, true],
+                            ]
+                        );
+                        assert.isTrue(isIdle(yield* currentState));
+                        assert.deepStrictEqual(counts, { open: 1, closed: 1 });
+                        assert.strictEqual((yield* Effect.flip(session.ask({ text: 'hi', source: 'typed' }))).message, 'No session is running.');
+                        result = Effect.void;
+                        yield* session.start;
+                        assert.strictEqual((yield* currentState).status, 'listening');
+                    })
+                );
+            }
+        })
+    )
+);
+
+it.effect(
+    'refuses to start with a custom context over the limit from an old file',
+    withFolder(folder => {
+        mkdirSync(folder);
+        writeFileSync(join(folder, 'preferences.json'), JSON.stringify({ customPrompt: 'é'.repeat(50_001) }));
+        const { provider, counts } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                assert.include((yield* Effect.flip(session.start)).message, '100,000 bytes');
+                assert.include((yield* currentState).message, '100,000 bytes');
+                assert.strictEqual(counts.open, 0);
+            })
+        );
+    })
+);
+
+it.effect(
+    'events begin with the full state, also for a second subscriber mid-answer',
+    withFolder(folder => {
+        const { provider, say } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                const first = yield* follow;
+                yield* ask('Why?');
+                yield* say('Because');
+                const second = yield* follow;
+                yield* TestClock.adjust('50 millis');
+                yield* say(' of that');
+                yield* TestClock.adjust('50 millis');
+                yield* settle;
+
+                const state = second[0]!.event;
+                assert.isTrue(state.type === 'snapshot');
+                if (state.type !== 'snapshot') return;
+                assert.strictEqual(state.state.status, 'answering');
+                const [answer] = state.state.answers;
+                assert.deepStrictEqual(state.state.answers, [{ id: answer!.id, kind: 'question', question: 'Why?', text: 'Because', done: false }]);
+                const last = { type: 'answer' as const, answer: { ...answer!, text: 'Because of that' } };
+                assert.deepStrictEqual(second[second.length - 1]!.event, last);
+                assert.deepStrictEqual(first[first.length - 1]!.event, last);
+            })
+        );
+    })
+);
+
+it.effect(
+    'answer events come at most every 50 ms and always include the final text',
+    withFolder(folder => {
+        const { provider, say, end } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                const events = yield* follow;
+                yield* ask('Why?');
+                for (let index = 0; index < 20; index++) {
+                    yield* say(`${index} `);
+                    yield* TestClock.adjust('7 millis');
+                }
+                yield* say('end');
+                yield* end;
+                yield* TestClock.adjust('50 millis');
+                yield* settle;
+
+                const answers = events.flatMap(({ at, event }) => (event.type === 'answer' ? [{ at, answer: event.answer }] : []));
+                // The first words are not held back.
+                assert.strictEqual(answers[0]!.answer.text, '0 ');
+                assert.strictEqual(answers[0]!.at, 0);
+                assert.isAtLeast(answers.length, 3);
+                for (const [index, { at }] of answers.slice(1).entries()) assert.isAtLeast(at - answers[index]!.at, 50);
+                const last = answers[answers.length - 1]!.answer;
+                assert.isTrue(last.text.endsWith('19 end'));
+                assert.isTrue(last.done);
+                assert.strictEqual(new Set(answers.map(({ answer }) => answer.id)).size, 1);
+            })
+        );
+    })
+);
+
+it.effect(
+    'saves each finished answer, and an interrupted one only once',
+    withFolder(folder => {
+        const { provider, say, end } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                yield* TestClock.adjust('5 seconds');
+                const session = yield* Session.Session;
+                yield* (yield* Settings.Settings).update({ profile: 'exam', customPrompt: 'I am a nurse.' });
+                yield* session.start;
+                yield* ask('one');
+                yield* say(' first ');
+                yield* end;
+                yield* until(() => files(folder).length === 1);
+                yield* ask('two');
+                yield* say('unfinished');
+                yield* TestClock.adjust('1 seconds');
+                yield* ask('three');
+                yield* say('second');
+                yield* end;
+                yield* until(() => readRecord(folder).conversationHistory.length === 2);
+                assert.deepStrictEqual(readRecord(folder), {
+                    sessionId: '5000',
+                    createdAt: 5000,
+                    lastUpdated: 6000,
+                    profile: 'exam',
+                    customPrompt: 'I am a nurse.',
+                    provider: 'claude',
+                    model: 'claude-sonnet-5-6',
+                    conversationHistory: [
+                        { timestamp: 5000, transcription: 'one', ai_response: 'first' },
+                        { timestamp: 6000, transcription: 'two\nthree', ai_response: 'second' },
+                    ],
+                    screenAnalysisHistory: [],
+                });
+                yield* TestClock.adjust('50 millis');
+                // The full answer took the place of the unfinished one.
+                assert.deepStrictEqual(
+                    (yield* currentState).answers.map(({ question, text, done }) => [question, text, done]),
+                    [
+                        ['one', ' first ', true],
+                        ['two\nthree', 'second', true],
+                    ]
+                );
+            })
+        );
+    })
+);
+
+it.effect(
+    'screen answers go to screenAnalysisHistory with the model',
+    withFolder(folder => {
+        const { provider, say, end } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                yield* (yield* Session.Session).start;
+                yield* ask('Solve this', { jpeg, source: 'screen' });
+                yield* say('42');
+                assert.strictEqual((yield* currentState).answers[0]!.kind, 'screen');
+                yield* end;
+                yield* until(() => files(folder).length === 1);
+                const { conversationHistory, screenAnalysisHistory } = readRecord(folder);
+                assert.deepStrictEqual(conversationHistory, []);
+                assert.deepStrictEqual(screenAnalysisHistory, [{ timestamp: 0, prompt: 'Solve this', response: '42', model: 'claude-sonnet-5-6' }]);
+            })
+        );
+    })
+);
+
+it.effect(
+    'own words are added to the next question as "[I said]: …", last 10, once',
+    withFolder(folder => {
+        const { provider, asked } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.addOwnWords('before the session');
+                yield* session.start;
+                for (let index = 1; index <= 11; index++) yield* session.addOwnWords(`word ${index}`);
+                assert.deepStrictEqual(asked, []);
+                yield* ask('Why?', { source: 'speech' });
+                const own = Array.from({ length: 10 }, (_, index) => `[I said]: word ${index + 2}`).join('\n');
+                assert.deepStrictEqual(asked, [`${own}\n\nWhy?`]);
+                yield* ask('And?');
+                assert.strictEqual(asked[1], `${own}\n\nWhy?\nAnd?`);
+            })
+        );
+    })
+);
+
+it.effect(
+    'speech does not interrupt a typed answer',
+    withFolder(folder => {
+        const { provider, asked, end, say } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                yield* (yield* Session.Session).start;
+                yield* ask('typed');
+                yield* say('answer');
+                yield* ask('spoken', { source: 'speech' });
+                assert.deepStrictEqual(asked, ['typed']);
+                yield* end;
+                yield* until(() => asked.length === 2);
+                assert.deepStrictEqual(asked, ['typed', 'spoken']);
+            })
+        );
+    })
+);
+
+it.effect(
+    'stop during start leaves nothing running',
+    withFolder(folder => {
+        const { provider, counts } = makeFake({ open: Effect.never });
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                const starting = yield* Effect.forkChild(session.start);
+                yield* until(() => counts.open === 1);
+                assert.strictEqual((yield* currentState).message, 'Starting Fake...');
+                yield* session.stop;
+                yield* Fiber.join(starting);
+                assert.deepStrictEqual(counts, { open: 1, closed: 1 });
+                yield* TestClock.adjust('1 minute');
+                yield* settle;
+                assert.strictEqual(counts.open, 1);
+                const state = yield* currentState;
+                assert.isTrue(isIdle(state));
+                assert.strictEqual(state.message, '');
+            })
+        );
+    })
+);
+
+it.effect(
+    'goes on starting when the page that asked for it goes away',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const isOpen = yield* Deferred.make<void>();
+            const { provider, counts } = makeFake({ open: Deferred.await(isOpen) });
+            yield* withSession(
+                folder,
+                provider,
+                Effect.gen(function* () {
+                    const starting = yield* Effect.forkChild((yield* Session.Session).start);
+                    yield* until(() => counts.open === 1);
+                    yield* Fiber.interrupt(starting);
+                    yield* Deferred.succeed(isOpen, undefined);
+                    yield* settle;
+                    assert.strictEqual((yield* currentState).status, 'listening');
+                    assert.strictEqual(counts.closed, 0);
+                })
+            );
+        })
+    )
+);
+
+it.effect(
+    'stop keeps the finished answers and drops an unfinished one',
+    withFolder(folder => {
+        const { provider, say, end, counts } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                const isFree = yield* Deferred.make<void>();
+                // Something else uses the files, so the save of the answer has to wait.
+                yield* Effect.forkChild((yield* JsonFiles).exclusive(Deferred.await(isFree)));
+                yield* settle;
+                yield* ask('one');
+                yield* say('finished');
+                yield* end;
+                const stopping = yield* Effect.forkChild(session.stop);
+                yield* settle;
+                assert.isTrue(isIdle(yield* currentState));
+                assert.deepStrictEqual(files(folder), []);
+                yield* Deferred.succeed(isFree, undefined);
+                yield* Fiber.join(stopping);
+                assert.strictEqual(counts.closed, 1);
+                assert.deepStrictEqual(
+                    readRecord(folder).conversationHistory.map(turn => turn.ai_response),
+                    ['finished']
+                );
+
+                yield* TestClock.adjust('1 seconds');
+                yield* session.start;
+                yield* ask('two');
+                yield* say('unfinished');
+                yield* session.stop;
+                assert.lengthOf(files(folder), 1);
+            })
+        );
+    })
+);
+
+it.effect(
+    'a final error ends the session and shows the reason',
+    withFolder(folder => {
+        const { provider, fail, counts } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                const running: unknown[] = [];
+                yield* Effect.forkChild(Stream.runForEach(session.running, config => Effect.sync(() => void running.push(config))));
+                yield* session.start;
+                yield* settle;
+                yield* ask('one');
+                yield* fail('signedOut');
+                const state = yield* currentState;
+                assert.isTrue(isIdle(state));
+                assert.deepStrictEqual([state.message, state.isError], ['message for signedOut', true]);
+                assert.strictEqual(counts.closed, 1);
+                assert.deepStrictEqual(running, [null, { audioMode: 'speaker_only', language: 'en-US', transcriptionProvider: 'openai' }, null]);
+                yield* session.start;
+                assert.strictEqual(counts.open, 2);
+            })
+        );
+    })
+);
+
+it.effect(
+    'another error is shown until the next question, and the session goes on',
+    withFolder(folder => {
+        const { provider, say, fail, end } = makeFake();
+        const status = Effect.map(currentState, ({ status, message, isError }) => [status, message, isError]);
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                yield* ask('one');
+                assert.deepStrictEqual(yield* status, ['answering', 'Answering...', false]);
+                yield* say('half');
+                yield* fail('usageLimit');
+                assert.deepStrictEqual(yield* status, ['listening', 'message for usageLimit', true]);
+                yield* ask('two');
+                assert.deepStrictEqual(yield* status, ['answering', 'Answering...', false]);
+                yield* session.report('No sound');
+                assert.deepStrictEqual(yield* status, ['answering', 'No sound', true]);
+                yield* say('full');
+                yield* end;
+                yield* until(() => files(folder).length === 1);
+                yield* settle;
+                // Without this rule the end of the answer would hide it at once.
+                assert.deepStrictEqual(yield* status, ['listening', 'No sound', true]);
+                assert.deepStrictEqual(
+                    (yield* currentState).answers.map(({ text, done }) => [text, done]),
+                    [
+                        ['half', true],
+                        ['full', true],
+                    ]
+                );
+                yield* ask('three');
+                yield* fail('stopped');
+                assert.deepStrictEqual(yield* status, ['answering', 'Fake stopped. Starting it again...', false]);
+            })
+        );
+    })
+);
+
+it.effect(
+    'says that the provider is starting again until its first words, however fast it opens',
+    withFolder(folder => {
+        const { provider, say, end, fail } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                yield* (yield* Session.Session).start;
+                yield* ask('one');
+                yield* say('half');
+                const events = yield* follow;
+                const messages = () => events.flatMap(({ event }) => (event.type === 'status' ? [event.message] : []));
+                yield* fail('stopped');
+                assert.deepStrictEqual(messages(), ['Fake stopped. Starting it again...']);
+                yield* say('fu');
+                yield* say('ll');
+                yield* end;
+                yield* until(() => files(folder).length === 1);
+                yield* settle;
+                assert.deepStrictEqual(messages(), ['Fake stopped. Starting it again...', 'Answering...', 'Listening...']);
+            })
+        );
+    })
+);
+
+it.effect(
+    'a failed save is shown once and the session goes on',
+    withFolder(folder => {
+        const { provider, say, end } = makeFake();
+        mkdirSync(folder);
+        // In the way of the folder.
+        writeFileSync(join(folder, 'history'), '');
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                yield* (yield* Session.Session).start;
+                const events = yield* follow;
+                const errors = () => events.flatMap(({ event }) => (event.type === 'status' && event.isError ? [event.message] : []));
+                for (const [index, question] of ['one', 'two', 'three'].entries()) {
+                    yield* ask(question);
+                    yield* say('answer');
+                    yield* end;
+                    yield* until(() => {
+                        const statuses = events.flatMap(({ event }) => (event.type === 'status' ? [event.status] : []));
+                        return statuses.filter((status, at) => status === 'listening' && statuses[at - 1] !== 'listening').length === index + 1;
+                    });
+                }
+                assert.isAtLeast(errors().length, 1);
+                assert.strictEqual(new Set(errors()).size, 1);
+                assert.include(errors()[0], 'Could not write');
+                const { status, isError } = yield* currentState;
+                assert.deepStrictEqual([status, isError], ['listening', false]);
+            })
+        );
+    })
+);
+
+it.effect(
+    'the end of the server ends the session',
+    withFolder(folder => {
+        const { provider, counts } = makeFake();
+        return Effect.gen(function* () {
+            yield* withSession(
+                folder,
+                provider,
+                Effect.gen(function* () {
+                    yield* (yield* Session.Session).start;
+                    assert.strictEqual(counts.closed, 0);
+                })
+            );
+            assert.deepStrictEqual(counts, { open: 1, closed: 1 });
+        });
+    })
+);
+
+it.effect(
+    'erasing stops the session first, and nothing of it is written afterwards',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            // This provider does not stop.
+            const isGone = yield* Deferred.make<void>();
+            const { provider, say, end } = makeFake({ close: Deferred.await(isGone) });
+            yield* withSession(
+                folder,
+                provider,
+                Effect.gen(function* () {
+                    yield* (yield* Providers.Providers).refresh;
+                    yield* (yield* Session.Session).start;
+                    yield* ask('one');
+                    yield* say('saved');
+                    yield* end;
+                    yield* until(() => files(folder).length === 1);
+
+                    const isFree = yield* Deferred.make<void>();
+                    yield* Effect.forkChild((yield* JsonFiles).exclusive(Deferred.await(isFree)));
+                    yield* settle;
+                    yield* ask('two');
+                    yield* say('still on its way to the disk');
+                    yield* end;
+                    const erasing = yield* Effect.forkChild(eraseAll);
+                    yield* settle;
+                    yield* TestClock.adjust('2500 millis');
+                    yield* Deferred.succeed(isFree, undefined);
+                    yield* Fiber.join(erasing);
+                    assert.deepStrictEqual(readdirSync(folder), []);
+                    assert.isTrue(isIdle(yield* currentState));
+
+                    yield* Deferred.succeed(isGone, undefined);
+                    yield* settle;
+                    yield* Effect.promise(() => new Promise(resolve => setTimeout(resolve, 50)));
+                    assert.deepStrictEqual(readdirSync(folder), []);
+                })
+            );
+        })
+    )
+);
+
+it.effect(
+    'an answer that ends after the erase is not saved',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const isGone = yield* Deferred.make<void>();
+            const { provider, say, end } = makeFake({ close: Deferred.await(isGone) });
+            yield* withSession(
+                folder,
+                provider,
+                Effect.gen(function* () {
+                    yield* (yield* Session.Session).start;
+                    yield* ask('one');
+                    yield* say('half');
+                    const erasing = yield* Effect.forkChild(eraseAll);
+                    yield* settle;
+                    yield* TestClock.adjust('2500 millis');
+                    yield* Fiber.join(erasing);
+                    yield* end;
+                    yield* Effect.promise(() => new Promise(resolve => setTimeout(resolve, 50)));
+                    assert.deepStrictEqual(readdirSync(folder), []);
+                    yield* Deferred.succeed(isGone, undefined);
+                })
+            );
+        })
+    )
+);
+
+it.effect(
+    'a provider that opens while its session is being stopped does not bring it back',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const isOpen = yield* Deferred.make<void>();
+            const isGone = yield* Deferred.make<void>();
+            const { provider, counts } = makeFake({ open: Deferred.await(isOpen), close: Deferred.await(isGone) });
+            yield* withSession(
+                folder,
+                provider,
+                Effect.gen(function* () {
+                    const session = yield* Session.Session;
+                    const configs = yield* followRunning;
+                    const starting = yield* Effect.forkChild(session.start);
+                    yield* until(() => counts.open === 1);
+                    const events = yield* follow;
+                    const stopping = yield* Effect.forkChild(session.stop);
+                    yield* settle;
+                    yield* Deferred.succeed(isOpen, undefined);
+                    yield* settle;
+                    assert.deepStrictEqual(
+                        events.map(({ event }) => event.type === 'snapshot' && event.state.status),
+                        ['starting', 'idle']
+                    );
+                    assert.isTrue(isIdle(yield* currentState));
+                    assert.deepStrictEqual(configs, [null, null]);
+                    yield* Deferred.succeed(isGone, undefined);
+                    yield* Fiber.join(stopping);
+                    yield* Fiber.join(starting);
+                    assert.strictEqual(counts.closed, 1);
+                }).pipe(Effect.ensuring(Deferred.succeed(isGone, undefined)))
+            );
+        })
+    )
+);
+
+it.effect(
+    'a stop at any step of the end of the start leaves no session',
+    withFolder(folder => {
+        let isOpen = Deferred.makeUnsafe<void>();
+        const { provider, counts } = makeFake({ open: Effect.suspend(() => Deferred.await(isOpen)) });
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                const configs = yield* followRunning;
+                for (let steps = 0; steps < 60; steps++) {
+                    isOpen = Deferred.makeUnsafe();
+                    const starting = yield* Effect.forkChild(inSmallSteps(session.start));
+                    yield* until(() => counts.open === steps + 1);
+                    yield* Deferred.succeed(isOpen, undefined);
+                    yield* Effect.repeat(Effect.yieldNow, { times: steps });
+                    yield* inSmallSteps(session.stop);
+                    yield* Fiber.join(starting);
+                    yield* settle;
+                    assert.isTrue(isIdle(yield* currentState), `state after ${steps} steps`);
+                    assert.isNull(configs[configs.length - 1], `running after ${steps} steps`);
+                }
+                // The last ones came after the start.
+                assert.isAbove(configs.filter(Boolean).length, 0);
+                assert.strictEqual(counts.closed, 60);
+            })
+        );
+    })
+);
+
+it.effect(
+    'at any step of the end of the start a question is refused until the session shows that it listens',
+    withFolder(folder => {
+        let isOpen = Deferred.makeUnsafe<void>();
+        const { provider, counts, asked } = makeFake({ open: Effect.suspend(() => Deferred.await(isOpen)) });
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                for (let steps = 0; steps < 60; steps++) {
+                    isOpen = Deferred.makeUnsafe();
+                    const starting = yield* Effect.forkChild(inSmallSteps(session.start));
+                    yield* until(() => counts.open === steps + 1);
+                    yield* Deferred.succeed(isOpen, undefined);
+                    yield* Effect.repeat(Effect.yieldNow, { times: steps });
+                    const before = asked.length;
+                    const { status } = yield* currentState;
+                    yield* Effect.ignore(session.ask({ text: 'Why?', source: 'typed' }));
+                    yield* Fiber.join(starting);
+                    yield* settle;
+                    assert.strictEqual(asked.length - before, status === 'listening' ? 1 : 0, `${status} after ${steps} steps`);
+                    yield* session.stop;
+                }
+                // The first ones came before the end of the start, the last ones after it.
+                assert.isAbove(asked.length, 0);
+                assert.isBelow(asked.length, 60);
+            })
+        );
+    })
+);
+
+it.effect(
+    'a provider that opens after its session was stopped does not change the next session',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const [first, second, isGone] = [yield* Deferred.make<void>(), yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+            let isOpen = first;
+            const { provider, counts } = makeFake({ open: Effect.suspend(() => Deferred.await(isOpen)), close: Deferred.await(isGone) });
+            yield* withSession(
+                folder,
+                provider,
+                Effect.gen(function* () {
+                    const session = yield* Session.Session;
+                    const configs = yield* followRunning;
+                    yield* Effect.forkChild(session.start);
+                    yield* until(() => counts.open === 1);
+                    yield* Effect.forkChild(session.stop);
+                    yield* settle;
+                    isOpen = second;
+                    const starting = yield* Effect.forkChild(session.start);
+                    yield* until(() => counts.open === 2);
+
+                    yield* Deferred.succeed(first, undefined);
+                    yield* settle;
+                    assert.deepStrictEqual(statusOf(yield* currentState), ['starting', 'Starting Fake...', false]);
+                    assert.deepStrictEqual(configs, [null, null]);
+
+                    yield* Deferred.succeed(second, undefined);
+                    yield* Fiber.join(starting);
+                    yield* settle;
+                    assert.deepStrictEqual(statusOf(yield* currentState), ['listening', 'Listening...', false]);
+                    assert.deepStrictEqual(configs, [null, null, CONFIG]);
+                }).pipe(Effect.ensuring(Deferred.succeed(isGone, undefined)))
+            );
+        })
+    )
+);
+
+it.effect(
+    'an error reported during the start does not make the open session look broken',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const isOpen = yield* Deferred.make<void>();
+            const { provider, counts } = makeFake({ open: Deferred.await(isOpen) });
+            yield* withSession(
+                folder,
+                provider,
+                Effect.gen(function* () {
+                    const session = yield* Session.Session;
+                    const starting = yield* Effect.forkChild(session.start);
+                    yield* until(() => counts.open === 1);
+                    yield* session.report('No sound');
+                    assert.deepStrictEqual(statusOf(yield* currentState), ['starting', 'No sound', true]);
+                    yield* Deferred.succeed(isOpen, undefined);
+                    yield* Fiber.join(starting);
+                    const state = yield* currentState;
+                    assert.deepStrictEqual(statusOf(state), ['listening', 'Listening...', false]);
+                    assert.deepStrictEqual([state.provider, state.model, state.startedAt], ['claude', 'claude-sonnet-5-6', 0]);
+                })
+            );
+        })
+    )
+);
+
+it.effect.each([
+    // The next save would write everything again, but there is none.
+    ['is shown, also when one was shown before', undefined, 'Could not write'],
+    ['does not hide an error that is already there', 'No sound', 'No sound'],
+] as const)('a save that fails after its session was stopped %s', ([, reported, expected]) =>
+    withFolder(folder => {
+        const { provider, say, end } = makeFake();
+        mkdirSync(folder);
+        // In the way of the folder.
+        writeFileSync(join(folder, 'history'), '');
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                const events = yield* follow;
+                yield* ask('one');
+                yield* say('answer');
+                yield* end;
+                yield* until(() => events.some(({ event }) => event.type === 'status' && event.isError));
+                yield* settle;
+                const release = yield* holdFiles;
+                yield* ask('two');
+                yield* say('answer');
+                yield* end;
+                const stopping = yield* Effect.forkChild(session.stop);
+                yield* settle;
+                assert.deepStrictEqual(statusOf(yield* currentState), ['idle', '', false]);
+                if (reported) yield* session.report(reported);
+                yield* release;
+                // The save is over when this returns.
+                yield* Fiber.join(stopping);
+                const { status, message, isError } = yield* currentState;
+                assert.strictEqual(status, 'idle');
+                assert.include(message, expected);
+                assert.isTrue(isError);
+            })
+        );
+    })()
+);
+
+it.effect(
+    'a save that fails after its session was stopped shows nothing in the next session',
+    withFolder(folder => {
+        const { provider, say, end } = makeFake();
+        mkdirSync(folder);
+        // In the way of the folder.
+        writeFileSync(join(folder, 'history'), '');
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                const release = yield* holdFiles;
+                yield* ask('one');
+                yield* say('answer');
+                yield* end;
+                const stopping = yield* Effect.forkChild(session.stop);
+                yield* settle;
+                const events = yield* follow;
+                // It needs the files too, so it goes on right after the save has failed.
+                const starting = yield* Effect.forkChild(session.start);
+                yield* settle;
+                yield* release;
+                yield* Fiber.join(stopping);
+                yield* Fiber.join(starting);
+                yield* settle;
+                assert.deepStrictEqual(statusOf(yield* currentState), ['listening', 'Listening...', false]);
+                assert.deepStrictEqual(
+                    events.map(({ event }) => event.type === 'snapshot' && event.state.status),
+                    ['idle', 'starting', 'listening']
+                );
+            })
+        );
+    })
+);
+
+it.effect(
+    'stop and erase also wait for an earlier session that is still closing',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const isGone = yield* Deferred.make<void>();
+            // The first one writes a file at the very end. The second one closes at once.
+            let close = Effect.andThen(
+                Deferred.await(isGone),
+                Effect.sync(() => writeFileSync(join(folder, 'late'), ''))
+            );
+            const { provider, counts } = makeFake({ close: Effect.suspend(() => close) });
+            yield* withSession(
+                folder,
+                provider,
+                Effect.gen(function* () {
+                    const session = yield* Session.Session;
+                    yield* (yield* Settings.Settings).update({ profile: 'exam' });
+                    yield* session.start;
+                    yield* Effect.forkChild(session.stop);
+                    yield* settle;
+                    close = Effect.void;
+                    yield* session.start;
+                    const stopping = yield* Effect.forkChild(session.stop);
+                    const erasing = yield* Effect.forkChild(eraseAll);
+                    yield* settle;
+                    assert.deepStrictEqual(counts, { open: 2, closed: 1 });
+                    assert.isUndefined(stopping.pollUnsafe());
+                    yield* Deferred.succeed(isGone, undefined);
+                    yield* Fiber.join(stopping);
+                    yield* Fiber.join(erasing);
+                    assert.strictEqual(counts.closed, 2);
+                    assert.deepStrictEqual(readdirSync(folder), []);
+                }).pipe(Effect.ensuring(Deferred.succeed(isGone, undefined)))
+            );
+        })
+    )
+);
+
+it.effect(
+    'nothing older than the first state comes after it',
+    withFolder(folder =>
+        withSession(
+            folder,
+            makeFake().provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.report('0');
+                const seen: number[] = [];
+                const add = (event: SessionEvent) =>
+                    Effect.sync(
+                        () => void (event.type !== 'answer' && seen.push(Number(event.type === 'snapshot' ? event.state.message : event.message)))
+                    );
+                yield* Effect.forkChild(inSmallSteps(Stream.runForEach(session.events, add)));
+                for (let index = 1; index <= 200; index++) {
+                    yield* session.report(index.toString());
+                    yield* Effect.yieldNow;
+                }
+                yield* Effect.repeat(settle, { times: 20 });
+                // It subscribed in the middle and got every later one once.
+                assert.isBelow(seen[0]!, 200);
+                assert.deepStrictEqual(
+                    seen,
+                    Array.from({ length: 201 - seen[0]! }, (_, index) => seen[0]! + index)
+                );
+            })
+        )
+    )
+);
+
+it.effect(
+    'own words that come while a question is sent go with the next one, and each only once',
+    withFolder(folder => {
+        const { provider, asked } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                // A step later each time, so that one of them hits every place.
+                const words = Array.from({ length: 40 }, (_, steps) => `word-${steps}.`);
+                for (const [steps, word] of words.entries()) {
+                    yield* Effect.forkChild(inSmallSteps(session.ask({ text: 'Why?', source: 'typed' })));
+                    yield* Effect.repeat(Effect.yieldNow, { times: steps });
+                    yield* session.addOwnWords(word);
+                    yield* settle;
+                }
+                yield* ask('And?');
+                // It repeats the interrupted ones.
+                const last = asked[asked.length - 1]!;
+                assert.deepStrictEqual(last.match(/word-\d+\./g), words);
+            })
+        );
+    })
+);
+
+it.effect(
+    'two questions at the same time send the own words only once',
+    withFolder(folder => {
+        const { provider, asked } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                yield* session.addOwnWords('hello');
+                const question = (text: string) => inSmallSteps(session.ask({ text, source: 'typed' }));
+                yield* Effect.all([question('one'), question('two')], { concurrency: 'unbounded' });
+                yield* settle;
+                assert.strictEqual(asked[asked.length - 1], '[I said]: hello\n\none\ntwo');
+            })
+        );
+    })
+);
+
+it.effect(
+    'own words said while the session starts are kept, also when a question comes too early',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const isOpen = yield* Deferred.make<void>();
+            const { provider, counts, asked } = makeFake({ open: Deferred.await(isOpen) });
+            yield* withSession(
+                folder,
+                provider,
+                Effect.gen(function* () {
+                    const session = yield* Session.Session;
+                    const starting = yield* Effect.forkChild(session.start);
+                    yield* until(() => counts.open === 1);
+                    yield* session.addOwnWords('hello');
+                    assert.strictEqual((yield* Effect.flip(session.ask({ text: 'one', source: 'typed' }))).message, 'No session is running.');
+                    yield* Deferred.succeed(isOpen, undefined);
+                    yield* Fiber.join(starting);
+                    yield* ask('two');
+                    assert.deepStrictEqual(asked, ['[I said]: hello\n\ntwo']);
+                })
+            );
+        })
+    )
+);
+
+it.effect(
+    'a question does not hide the reason why the session ends at the same time',
+    withFolder(folder => {
+        const { provider, fail } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                for (let steps = 0; steps < 40; steps++) {
+                    yield* session.start;
+                    yield* ask('one');
+                    // A step later each time, so that one of them hits every place.
+                    const asking = yield* Effect.forkChild(Effect.result(inSmallSteps(session.ask({ text: 'two', source: 'speech' }))));
+                    yield* Effect.repeat(Effect.yieldNow, { times: steps });
+                    yield* fail('signedOut');
+                    yield* Fiber.join(asking);
+                    yield* settle;
+                    assert.deepStrictEqual(statusOf(yield* currentState), ['idle', 'message for signedOut', true], `after ${steps} steps`);
+                }
+            })
+        );
+    })
+);
+
+it.effect(
+    'the first words of a new session are not held back by the last ones of the session before',
+    withFolder(folder => {
+        const { provider, say } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                yield* ask('one');
+                yield* say('a');
+                yield* TestClock.adjust('10 millis');
+                yield* say('b');
+                yield* session.stop;
+                yield* session.start;
+                const events = yield* follow;
+                yield* ask('two');
+                yield* TestClock.adjust('50 millis');
+                yield* say('c');
+                yield* TestClock.adjust('100 millis');
+                assert.deepStrictEqual(
+                    events.flatMap(({ at, event }) => (event.type === 'answer' ? [[at, event.answer.text]] : [])),
+                    [[60, 'c']]
+                );
+            })
+        );
+    })
+);
+
+it.effect(
+    'two stops at the same time both wait for the provider and close it once',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const isGone = yield* Deferred.make<void>();
+            const { provider, counts } = makeFake({ close: Deferred.await(isGone) });
+            yield* withSession(
+                folder,
+                provider,
+                Effect.gen(function* () {
+                    const session = yield* Session.Session;
+                    yield* session.start;
+                    const stops = [yield* Effect.forkChild(session.stop), yield* Effect.forkChild(session.stop)];
+                    yield* settle;
+                    assert.deepStrictEqual(
+                        stops.map(stop => stop.pollUnsafe()),
+                        [undefined, undefined]
+                    );
+                    yield* Deferred.succeed(isGone, undefined);
+                    yield* Fiber.joinAll(stops);
+                    assert.deepStrictEqual(counts, { open: 1, closed: 1 });
+                }).pipe(Effect.ensuring(Deferred.succeed(isGone, undefined)))
+            );
+        })
+    )
+);
+
+it.effect(
+    'a stop while another one is at any step returns only when the provider is closed',
+    withFolder(folder => {
+        const { provider, counts } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                for (let steps = 0; steps < 40; steps++) {
+                    yield* session.start;
+                    const other = yield* Effect.forkChild(inSmallSteps(session.stop));
+                    yield* Effect.repeat(Effect.yieldNow, { times: steps });
+                    yield* session.stop;
+                    assert.strictEqual(counts.closed, steps + 1, `after ${steps} steps`);
+                    yield* Fiber.join(other);
+                }
+            })
+        );
+    })
+);
+
+it.effect(
+    'erasing during a start ends it, and nothing is written',
+    withFolder(folder => {
+        const { provider, counts } = makeFake({ open: Effect.never });
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                const configs = yield* followRunning;
+                yield* (yield* Settings.Settings).update({ profile: 'exam' });
+                const starting = yield* Effect.forkChild(session.start);
+                yield* until(() => counts.open === 1);
+                yield* eraseAll;
+                yield* Fiber.join(starting);
+                assert.deepStrictEqual(counts, { open: 1, closed: 1 });
+                assert.isTrue(isIdle(yield* currentState));
+                assert.deepStrictEqual(configs, [null, null]);
+                assert.deepStrictEqual(readdirSync(folder), []);
+            })
+        );
+    })
+);

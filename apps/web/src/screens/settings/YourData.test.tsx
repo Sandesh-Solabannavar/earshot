@@ -1,0 +1,154 @@
+// @vitest-environment happy-dom
+import { act, fireEvent, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { button, click, field, open, quit, setUp, tearDown, type } from '../../../test/settings.tsx';
+import { summary } from '../../../test/state.ts';
+import { deleteHistory, eraseAll, restoreDefaults } from '../../client.ts';
+import { setState } from '../../store.ts';
+
+vi.mock('../../client.ts');
+
+const sessions = [summary('2', '2026-01-02T10:00', { messageCount: 12 }), summary('1', '2026-01-01T09:00', { messageCount: 3 })];
+const rows = () => screen.queryAllByRole('listitem').map(({ textContent }) => textContent);
+
+beforeEach(() => {
+    setUp();
+    setState({ history: sessions });
+});
+afterEach(tearDown);
+
+it('restores the defaults only after confirming, and Restore says that About you is emptied', async () => {
+    await open('Your data');
+    await click('Restore default settings');
+    expect(screen.getByText(/General.*Shortcuts.*listened to.*speech language.*kind of call.*empties About you.*keys.*stay/)).toBeTruthy();
+    expect(restoreDefaults).not.toHaveBeenCalled();
+    // The safe choice has the focus.
+    expect(document.activeElement).toBe(button('Keep'));
+    await click('Keep');
+    expect(document.activeElement).toBe(button('Restore default settings'));
+    expect(restoreDefaults).not.toHaveBeenCalled();
+    await click('Restore default settings');
+    await click('Yes, restore');
+    expect(restoreDefaults).toHaveBeenCalledOnce();
+    expect(screen.getByRole('status').textContent).toBe('The default settings are back.');
+});
+
+it.each([
+    ['Restore default settings', 'Yes, restore'],
+    ['Delete everything', 'Yes, delete'],
+])('"%s" also drops an unsaved context, but only when it worked', async (name, yes) => {
+    vi.stubGlobal('desktop', undefined);
+    vi.mocked(restoreDefaults).mockResolvedValueOnce(false);
+    vi.mocked(eraseAll).mockResolvedValueOnce(false);
+    await open('Context');
+    type('About you', 'Not saved');
+    await click('Your data');
+    await click(name);
+    await click(yes);
+    expect(button('Context (not saved)')).toBeTruthy();
+    await click(name);
+    await click(yes);
+    await click('Context');
+    expect(field('About you').value).toBe('');
+});
+
+it('on Windows names both sign-ins that go with the rest', async () => {
+    Object.assign(window.desktop!, { isWindows: true });
+    await open('Your data');
+    await click('Delete everything');
+    expect(screen.getByText(/About you and this app's Codex and Antigravity sign-ins\. Then the app closes/)).toBeTruthy();
+});
+
+it('deletes all data only after confirming, and then quits', async () => {
+    await open('Your data');
+    await click('Delete everything');
+    expect(screen.getByText(/past calls.*Codex sign-in.*Then the app closes/)).toBeTruthy();
+    const erased = Promise.withResolvers<boolean>();
+    vi.mocked(eraseAll).mockReturnValueOnce(erased.promise);
+    expect(eraseAll).not.toHaveBeenCalled();
+    await click('Yes, delete');
+    expect(eraseAll).toHaveBeenCalledOnce();
+    expect(quit).not.toHaveBeenCalled();
+    await act(async () => erased.resolve(true));
+    expect(quit).toHaveBeenCalledOnce();
+});
+
+it.each(['while everything is deleted', 'afterwards'])('%s nothing can be changed on any page, and the dialog stays', async when => {
+    const erased = Promise.withResolvers<boolean>();
+    vi.mocked(eraseAll).mockReturnValueOnce(erased.promise);
+    await open('Your data');
+    await click('Delete everything');
+    await click('Yes, delete');
+    if (when === 'afterwards') await act(async () => erased.resolve(true));
+    // A change now would write files again.
+    for (const page of ['General', 'Providers', 'Listening', 'Context', 'Shortcuts', 'Your data']) {
+        await click(page);
+        expect(screen.getByRole('heading', { level: 3, name: page }).closest('fieldset')!.disabled).toBe(true);
+    }
+    await click('Close');
+    await act(async () => void fireEvent.keyDown(document.body, { key: 'Escape' }));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+});
+
+it('does not quit when the data could not be deleted, and shows why', async () => {
+    vi.mocked(eraseAll).mockImplementationOnce(async () => (setState({ error: 'Could not delete the folder.' }), false));
+    await open('Your data');
+    await click('Delete everything');
+    await click('Yes, delete');
+    expect(quit).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe('Could not delete the folder.');
+    expect(screen.queryByText('All data is deleted.')).toBe(null);
+    expect(button('Restore default settings').closest('fieldset')!.disabled).toBe(false);
+});
+
+it('in a browser it says that the data is deleted', async () => {
+    vi.stubGlobal('desktop', undefined);
+    await open('Your data');
+    await click('Delete everything');
+    expect(screen.queryByText(/the app closes/)).toBe(null);
+    await click('Yes, delete');
+    expect(screen.getByText('All data is deleted.')).toBeTruthy();
+});
+
+it('deletes all past calls only after confirming, one time at a time', async () => {
+    const deleted = Promise.withResolvers<boolean>();
+    vi.mocked(deleteHistory).mockReturnValueOnce(deleted.promise);
+    await open('Your data');
+    await click('Delete past calls');
+    expect(screen.getByText(/deletes all past calls.*cannot be undone/)).toBeTruthy();
+    expect(deleteHistory).not.toHaveBeenCalled();
+    await click('Yes, delete');
+    await click('Delete past calls');
+    expect(screen.queryByRole('button', { name: 'Yes, delete' })).toBe(null);
+    await act(async () => {
+        setState({ history: [] });
+        deleted.resolve(true);
+    });
+    expect(deleteHistory).toHaveBeenCalledOnce();
+    expect(screen.getByRole('status').textContent).toBe('All past calls are deleted.');
+    await click('Close');
+    expect(rows()).toEqual([]);
+    expect(screen.getByText('Your calls will be listed here.')).toBeTruthy();
+});
+
+it('after a "delete all" that failed halfway only the sessions that are left are shown, with the reason', async () => {
+    const message = 'Could not delete history.';
+    vi.mocked(deleteHistory).mockImplementationOnce(async () => (setState({ error: message, history: [sessions[1]!] }), false));
+    await open('Your data');
+    await click('Delete past calls');
+    await click('Yes, delete');
+    expect(screen.getByRole('alert').textContent).toBe(message);
+    expect(screen.queryByText('All past calls are deleted.')).toBe(null);
+    await click('Close');
+    expect(rows()).toEqual(['Call09:00, 3 answers']);
+});
+
+it('keeps the list when nobody knows what is left', async () => {
+    vi.mocked(deleteHistory).mockResolvedValueOnce(false);
+    await open('Your data');
+    await click('Delete past calls');
+    await click('Yes, delete');
+    expect(screen.queryByText('All past calls are deleted.')).toBe(null);
+    await click('Close');
+    expect(rows()).toHaveLength(2);
+});

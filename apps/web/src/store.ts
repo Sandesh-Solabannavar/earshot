@@ -1,0 +1,93 @@
+import { useSyncExternalStore } from 'react';
+import type { UpdateState } from '@earshot/desktop';
+import type { ProviderId, ProviderInfo, SessionEvent, SessionState, SessionSummary, Settings } from '@earshot/contracts';
+
+interface State {
+    readonly isConnected: boolean;
+    readonly providers: ReadonlyArray<ProviderInfo>;
+    /** Null until the first connection. */
+    readonly settings: Settings | null;
+    readonly session: SessionState;
+    /** The past calls. Undefined while they are loaded, null when that failed. */
+    readonly history: ReadonlyArray<SessionSummary> | null | undefined;
+    /** Why `history` is null. Apart from `error`: the list is loaded by itself, and must not hide why a session ended. */
+    readonly historyError: string;
+    /** Why the last call failed, until the server says something newer, or that the session was lost. */
+    readonly error: string;
+    /** The provider whose sign-in waits for the user in the browser. */
+    readonly signingIn: ProviderId | null;
+    /** The screen shared for screenshots. `message` says why there is none, or what to do. */
+    readonly screen: { readonly status: 'off' | 'asking' | 'on' | 'taking'; readonly message: string };
+    /** Why the microphone is not heard, or empty. */
+    readonly microphone: string;
+    /** Why the call is not heard at the moment, or empty. Only on Windows, where the page records it. */
+    readonly callSound: string;
+    /** Of the desktop app itself. Undefined for the first moment. */
+    readonly update: UpdateState | undefined;
+}
+
+export const NOT_SHARED: State['screen'] = { status: 'off', message: 'The screen is not shared, so screenshots are off.' };
+
+let state: State = {
+    isConnected: false,
+    providers: [],
+    settings: null,
+    session: { status: 'idle', message: '', isError: false, startedAt: null, provider: null, model: null, answers: [] },
+    history: undefined,
+    historyError: '',
+    error: '',
+    signingIn: null,
+    screen: NOT_SHARED,
+    microphone: '',
+    callSound: '',
+    update: undefined,
+};
+const listeners = new Set<() => void>();
+
+export function setState(change: Partial<State>) {
+    state = { ...state, ...change };
+    for (const listener of listeners) listener();
+}
+
+function subscribe(listener: () => void) {
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
+}
+
+const asked = { settings: 0, providers: 0, history: 0 };
+/** For something that is about to be asked for or changed. The answer to it counts only while nothing newer was sent. */
+export function expectNewest<Key extends keyof typeof asked>(key: Key) {
+    const turn = ++asked[key];
+    return (value: State[Key], more?: Partial<State>) => {
+        if (turn === asked[key]) setState({ ...more, [key]: value });
+    };
+}
+
+export const getState = () => state;
+export const useStore = () => useSyncExternalStore(subscribe, getState);
+
+export function reduce(state: SessionState, event: SessionEvent): SessionState {
+    switch (event.type) {
+        case 'snapshot':
+            return event.state;
+        case 'status':
+            return { ...state, status: event.status, message: event.message, isError: event.isError };
+        case 'answer': {
+            const { answer } = event;
+            const isKnown = state.answers.some(({ id }) => id === answer.id);
+            return { ...state, answers: isKnown ? state.answers.map(old => (old.id === answer.id ? answer : old)) : [...state.answers, answer] };
+        }
+    }
+}
+
+/** Whether an open session is gone after a lost connection. One that ended in the meantime with a reason shows that instead. */
+const isLost = (before: State, now: SessionState) => !before.isConnected && before.session.status !== 'idle' && now.status === 'idle' && !now.isError;
+
+const LOST = "The app's server restarted, so the session ended. Finished answers are in your past calls.";
+
+/** What the page itself had to say goes with newer words of the server, which it would hide. An answer has none. */
+export function receive(event: SessionEvent) {
+    const session = reduce(state.session, event);
+    const mustStay = event.type === 'answer' || state.error === LOST;
+    setState({ session, isConnected: true, error: isLost(state, session) ? LOST : mustStay ? state.error : '' });
+}

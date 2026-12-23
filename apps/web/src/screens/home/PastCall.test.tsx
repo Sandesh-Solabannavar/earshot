@@ -1,0 +1,223 @@
+// @vitest-environment happy-dom
+import type { SessionRecord } from '@earshot/contracts';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { aMoment, button, click, setUp, tearDown } from '../../../test/settings.tsx';
+import { provider, settings, summary } from '../../../test/state.ts';
+import { App } from '../../App.tsx';
+import { deleteHistory, deleteSession, getSession } from '../../client.ts';
+import { getState, setState } from '../../store.ts';
+
+vi.mock('../../client.ts');
+
+const minutes = (count: number) => count * 60_000;
+const sessions = [
+    summary('3', '2026-03-09T10:05', { profile: 'sales', messageCount: 12, screenCount: 1 }),
+    summary('2', '2026-01-05T09:00', { profile: 'interview', messageCount: 1, screenCount: 1 }),
+    summary('1', '2025-12-24T18:30'),
+];
+const { createdAt } = sessions[1]!;
+/** As versions before 0.0.1 wrote it. */
+const record: SessionRecord = {
+    sessionId: '2',
+    createdAt,
+    lastUpdated: createdAt + minutes(24),
+    profile: 'interview',
+    customPrompt: null,
+    conversationHistory: [{ timestamp: createdAt + minutes(1), transcription: 'What is <b>a</b> **mutex**?', ai_response: 'A **lock**.' }],
+    screenAnalysisHistory: [{ timestamp: createdAt + minutes(2), prompt: 'The long prompt', response: 'Use `map`.', model: 'm' }],
+};
+
+const rows = () => screen.queryAllByRole('listitem').map(({ textContent }) => textContent);
+const heading = () => screen.getByRole('heading', { name: 'Job interview' });
+/** The line below the heading. */
+const line = () => heading().nextElementSibling!.textContent;
+const panel = () => screen.getByRole('tabpanel');
+const showTab = (name: string) => act(async () => void fireEvent.mouseDown(screen.getByRole('tab', { name })));
+const isHome = () => screen.queryByRole('button', { name: 'Start session' }) !== null;
+const open = async (change: Partial<SessionRecord> = {}) => {
+    vi.mocked(getSession).mockResolvedValue({ ...record, ...change });
+    render(<App />);
+    await click(/^Job interview/);
+};
+
+beforeEach(() => {
+    setUp();
+    vi.mocked(getSession).mockResolvedValue(record);
+    vi.mocked(deleteSession).mockImplementation(async id => {
+        setState({ history: getState().history?.filter(session => session.id !== id) });
+        return true;
+    });
+    setState({ history: sessions });
+});
+afterEach(tearDown);
+
+it('shows a call from before 0.0.1, with the questions as plain text, the answers as Markdown and no long prompt', async () => {
+    await open();
+    expect(getSession).toHaveBeenCalledWith('2');
+    expect(isHome()).toBe(false);
+    expect(button(/^Job interview/).getAttribute('aria-current')).toBe('page');
+    expect(button('New session').getAttribute('aria-current')).toBe(null);
+    expect(panel().textContent).toContain('What is <b>a</b> **mutex**?');
+    expect(panel().textContent).toContain('09:01');
+    expect(panel().querySelector('strong')?.textContent).toBe('lock');
+
+    await showTab('Screenshots, 1');
+    expect(panel().querySelector('code')?.textContent).toBe('map');
+    expect(panel().textContent).not.toContain('The long prompt');
+    expect(panel().textContent).not.toContain('mutex');
+    await click('New session');
+    expect(isHome()).toBe(true);
+    expect(rows()).toHaveLength(3);
+});
+
+it('a call from before 0.0.1 shows no provider', async () => {
+    await open();
+    expect(line()).toBe('Jan 5, 2026 at 09:00, 24 minutes');
+});
+
+it('names the provider and the model of a newer call, with the label when the list has one', async () => {
+    await open({ provider: 'claude', model: 'claude-sonnet-5-6' });
+    expect(line()).toBe('Jan 5, 2026 at 09:00, 24 minutes, answered by Claude claude-sonnet-5-6');
+    await act(async () => setState({ providers: [{ ...provider, models: [{ id: 'claude-sonnet-5-6', label: 'Sonnet 5.6' }] }] }));
+    expect(line()).toBe('Jan 5, 2026 at 09:00, 24 minutes, answered by Claude Sonnet 5.6');
+});
+
+it('marks the words to say only while the marker is on', async () => {
+    await open();
+    expect(panel().querySelector('.marked strong')?.textContent).toBe('lock');
+    await act(async () => setState({ settings: { ...settings, marker: false } }));
+    expect(panel().querySelector('.marked')).toBe(null);
+    expect(panel().querySelector('strong')?.textContent).toBe('lock');
+});
+
+it('an answer to a question without words has no empty heading', async () => {
+    await open({ conversationHistory: [{ timestamp: createdAt, transcription: ' ', ai_response: 'Only the answer.' }] });
+    expect(panel().textContent).toContain('Only the answer.');
+    expect(panel().querySelector('h3')).toBe(null);
+});
+
+it('an empty tab says that nothing was saved', async () => {
+    await open({ screenAnalysisHistory: [] });
+    await showTab('Screenshots, 0');
+    expect(panel().textContent).toBe('Nothing was saved here.');
+});
+
+it('a call that cannot be read shows why, Home stays and the others can be opened', async () => {
+    vi.mocked(getSession).mockImplementationOnce(async () => (setState({ error: 'This session could not be found or read.' }), undefined));
+    render(<App />);
+    await click(/^Sales call/);
+    expect(screen.getByRole('alert').textContent).toBe('This session could not be found or read.');
+    expect(isHome()).toBe(true);
+    expect(rows()).toHaveLength(3);
+    await click(/^Job interview/);
+    expect(heading()).toBeTruthy();
+});
+
+it('deletes a call only after confirming, and then shows Home', async () => {
+    await open();
+    await click('Delete');
+    expect(deleteSession).not.toHaveBeenCalled();
+    expect(screen.getByText(/deletes the call with all its answers.*cannot be undone/)).toBeTruthy();
+    // The safe choice has the focus.
+    expect(document.activeElement).toBe(button('Keep'));
+    await click('Keep');
+    expect(document.activeElement).toBe(button('Delete'));
+    expect(deleteSession).not.toHaveBeenCalled();
+
+    await click('Delete');
+    await click('Yes, delete');
+    expect(vi.mocked(deleteSession).mock.calls).toEqual([['2']]);
+    expect(isHome()).toBe(true);
+    expect(rows()).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: /^Job interview/ })).toBe(null);
+    expect(document.activeElement).toBe(screen.getByRole('main'));
+});
+
+it('goes to Home after a delete also when the list cannot be read any more', async () => {
+    vi.mocked(deleteSession).mockImplementation(async () => (setState({ history: null }), true));
+    await open();
+    await click('Delete');
+    await click('Yes, delete');
+    expect(isHome()).toBe(true);
+});
+
+it('keeps a call that could not be deleted, and shows why', async () => {
+    vi.mocked(deleteSession).mockImplementation(async () => (setState({ error: 'Could not delete the call.' }), false));
+    await open();
+    await click('Delete');
+    await click('Yes, delete');
+    expect(heading()).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('Could not delete the call.');
+    expect(rows()).toHaveLength(3);
+});
+
+it('while one delete runs there is no second one, and it does not close another call at its end', async () => {
+    vi.mocked(getSession).mockImplementation(async id => ({ ...record, sessionId: id, profile: id === '3' ? 'sales' : 'interview' }));
+    const deleted = Promise.withResolvers<boolean>();
+    vi.mocked(deleteSession).mockReturnValueOnce(deleted.promise);
+    render(<App />);
+    await click(/^Job interview/);
+    await click('Delete');
+    await click('Yes, delete');
+    const cannotDelete = async () => {
+        expect(button('Delete').getAttribute('aria-disabled')).toBe('true');
+        await click('Delete');
+        expect(screen.queryByRole('alertdialog')).toBe(null);
+    };
+    await cannotDelete();
+    await click(/^Sales call/);
+    await cannotDelete();
+
+    await act(async () => {
+        setState({ history: sessions.filter(({ id }) => id !== '2') });
+        deleted.resolve(true);
+    });
+    expect(screen.getByRole('heading', { name: 'Sales call' })).toBeTruthy();
+    expect(button('Delete').getAttribute('aria-disabled')).toBe('false');
+    expect(rows()).toHaveLength(2);
+});
+
+it('opens the call that was clicked last, also when the one before arrives later', async () => {
+    const first = Promise.withResolvers<SessionRecord>();
+    vi.mocked(getSession).mockReturnValueOnce(first.promise);
+    render(<App />);
+    await click(/^Sales call/);
+    await click(/^Job interview/);
+    await act(async () => first.resolve({ ...record, conversationHistory: [{ timestamp: 0, transcription: 'The older click', ai_response: '' }] }));
+    expect(panel().textContent).toContain('mutex');
+});
+
+it('a call that arrives after a click on "New session" is not opened any more', async () => {
+    const late = Promise.withResolvers<SessionRecord>();
+    vi.mocked(getSession).mockReturnValueOnce(late.promise);
+    render(<App />);
+    await click(/^Job interview/);
+    await click('New session');
+    await act(async () => late.resolve(record));
+    expect(isHome()).toBe(true);
+});
+
+it('another call begins at its conversation', async () => {
+    await open();
+    await showTab('Screenshots, 1');
+    vi.mocked(getSession).mockResolvedValue({ ...record, sessionId: '3' });
+    await click(/^Sales call/);
+    expect(screen.getByRole('tab', { name: 'Conversation' }).getAttribute('aria-selected')).toBe('true');
+});
+
+it('stays open behind the settings, and closes when all past calls are deleted there', async () => {
+    vi.mocked(deleteHistory).mockImplementation(async () => (setState({ history: [] }), true));
+    await open();
+    await click('Settings');
+    await click('Close');
+    await aMoment();
+    expect(heading()).toBeTruthy();
+
+    await click('Settings');
+    await click('Your data');
+    await click('Delete past calls');
+    await click('Yes, delete');
+    await click('Close');
+    expect(isHome()).toBe(true);
+});

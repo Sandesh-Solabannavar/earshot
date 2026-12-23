@@ -1,0 +1,27 @@
+{
+    "name": "@earshot/desktop",
+    "productName": "Earshot",
+    "version": "0.0.0",
+    "description": "Desktop assistant for live calls",
+    "license": "GPL-3.0",
+    "author": "Earshot",
+    "homepage": "https://github.com/Sandesh-Solabannavar/earshot",
+    "desktopName": "earshot.desktop",
+    "private": true,
+    "type": "module",
+    "main": "dist/main.cjs",
+    "exports": "./src/bridge.ts",
+    "scripts": {
+        "build": "vite build && vite build ../web",
+        "package": "npm run build && electron-builder --dir --config electron-builder.config.js",
+        "make": "npm run build && electron-builder --publish never --config electron-builder.config.js",
+        "typecheck": "tsc --noEmit"
+    },
+    "devDependencies": {
+        "@earshot/contracts": "0.0.0",
+        "effect": "4.2.0",
+        "electron": "^45.8.2",
+        "electron-builder": "26.18.0",
+        "electron-updater": "6.8.11"
+    }
+}

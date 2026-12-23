@@ -1,0 +1,141 @@
+import type { Settings } from '@earshot/contracts';
+import { EyeOff, Keyboard, ScanLine, X } from 'lucide-react';
+import { type ReactNode, type Ref, useEffect, useState } from 'react';
+import { Button } from '@/components/ui/button.tsx';
+import { takeScreenshot } from '../../capture/screenshot.ts';
+import { stopSession } from '../../client.ts';
+import { showKeys } from '../../keybind.ts';
+import { useStore } from '../../store.ts';
+import { elapsed } from '../../view.ts';
+
+const SCREEN_BUTTON = { off: 'Share screen', asking: 'Share screen', on: 'Screenshot', taking: 'Taking a screenshot...' };
+/** The server's own messages begin with these, unless they say more. */
+const STATES = { idle: '', starting: 'Starting', listening: 'Listening', answering: 'Answering' };
+const WAVE = [6, 13, 18, 10, 15, 7];
+
+function Timer({ startedAt }: { startedAt: number }) {
+    const [now, setNow] = useState(Date.now);
+    useEffect(() => {
+        const timer = setInterval(() => setNow(Date.now()), 1000);
+        return () => clearInterval(timer);
+    }, []);
+    return (
+        <span role="timer" aria-label="Session time" className="font-semibold tabular-nums">
+            {elapsed(startedAt, now)}
+        </span>
+    );
+}
+
+function Keys({ children }: { children: string }) {
+    return <kbd className="max-w-22 truncate rounded-md border border-input px-1.5 py-1 font-sans text-[13px] leading-none">{children}</kbd>;
+}
+
+function Line({ children }: { children: ReactNode }) {
+    return <div className="flex items-center gap-3 border-t px-4 py-1.5 text-sm wrap-anywhere text-soft">{children}</div>;
+}
+
+/** With the message as its key, it comes back when it says something else. */
+function ClosableLine({ message }: { message: string }) {
+    const [isClosed, setClosed] = useState(false);
+    if (isClosed || !message) return null;
+    return (
+        <Line>
+            <p role="status" className="flex-1">
+                {message}
+            </p>
+            <Button variant="ghost" size="icon-xs" aria-label="Close the message" onClick={() => setClosed(true)}>
+                <X />
+            </Button>
+        </Line>
+    );
+}
+
+export function Bar({
+    keybinds,
+    isClickThrough,
+    hasProblem,
+    typeButton,
+    onType,
+}: {
+    keybinds: Settings['keybinds'];
+    isClickThrough: boolean;
+    hasProblem: boolean;
+    typeButton: Ref<HTMLButtonElement>;
+    onType: () => void;
+}) {
+    const { isConnected, session, screen, microphone, callSound } = useStore();
+    const { status, message, startedAt, answers } = session;
+    const newest = answers.at(-1);
+    const isReading = screen.status === 'taking' || (newest?.kind === 'screen' && !newest.done && !newest.text);
+    const state = hasProblem ? 'Problem' : isReading ? 'Reading your screen' : STATES[status];
+    const { desktop } = window;
+
+    return (
+        <div className="shrink-0 rounded-[15px] bg-card inset-ring-1 inset-ring-input">
+            <header className="flex h-[50px] items-center gap-4 pr-2.5 pl-4 select-none [-webkit-app-region:drag]">
+                <span aria-hidden className="sound flex h-[18px] items-center gap-0.5" data-on={state === STATES.listening}>
+                    {WAVE.map((height, index) => (
+                        <span key={index} className="w-[3px] rounded-xs bg-record" style={{ height, animationDelay: `${index * -0.37}s` }} />
+                    ))}
+                </span>
+                {startedAt !== null && <Timer startedAt={startedAt} />}
+                <span role="status" className={`min-w-0 flex-1 truncate ${hasProblem ? 'text-warn' : 'text-soft'}`}>
+                    {state}
+                </span>
+                <div className="flex shrink-0 items-center gap-1 text-soft [-webkit-app-region:no-drag]">
+                    <Button ref={typeButton} variant="ghost" size="sm" aria-label="Type a question" onClick={onType}>
+                        <Keyboard />
+                    </Button>
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        aria-label={SCREEN_BUTTON[screen.status]}
+                        title={showKeys(keybinds.nextStep)}
+                        disabled={status === 'starting' || screen.status === 'asking' || screen.status === 'taking'}
+                        onClick={takeScreenshot}
+                    >
+                        <ScanLine />
+                        <Keys>{showKeys(keybinds.nextStep)}</Keys>
+                    </Button>
+                    {desktop && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            aria-label="Hide"
+                            title={showKeys(keybinds.toggleVisibility)}
+                            onClick={() => desktop.hide()}
+                        >
+                            <EyeOff />
+                            <Keys>{showKeys(keybinds.toggleVisibility)}</Keys>
+                        </Button>
+                    )}
+                    <Button size="icon-sm" aria-label="End" className="ml-1.5 bg-record hover:bg-record/90" onClick={stopSession}>
+                        <span className="size-[11px] rounded-xs bg-record-foreground" />
+                    </Button>
+                </div>
+            </header>
+            {isClickThrough && (
+                <Line>
+                    <p role="status">Clicks pass through. {showKeys(keybinds.toggleClickThrough)} turns that off.</p>
+                </Line>
+            )}
+            {!isConnected && (
+                <Line>
+                    <p role="status">Connecting...</p>
+                </Line>
+            )}
+            {!session.isError && message && !message.startsWith(STATES[status]) && (
+                <Line>
+                    <p role="status">{message}</p>
+                </Line>
+            )}
+            {callSound && (
+                <Line>
+                    <p role="status">{callSound}</p>
+                </Line>
+            )}
+            <ClosableLine key={`screen ${screen.message}`} message={screen.message} />
+            <ClosableLine key={`microphone ${microphone}`} message={microphone} />
+        </div>
+    );
+}

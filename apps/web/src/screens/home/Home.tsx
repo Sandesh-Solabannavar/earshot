@@ -1,0 +1,144 @@
+import type { SessionRecord, Settings } from '@earshot/contracts';
+import { Check, CircleAlert } from 'lucide-react';
+import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useRef, useState } from 'react';
+import { Button } from '@/components/ui/button.tsx';
+import { deleteSession, getSession } from '../../client.ts';
+import { showKeys } from '../../keybind.ts';
+import { setState, useStore } from '../../store.ts';
+import { SERVICES } from '../../view.ts';
+import type { SettingsTarget } from '../settings/SettingsDialog.tsx';
+import { WindowStrip } from '../WindowStrip.tsx';
+import { PastCall } from './PastCall.tsx';
+import { Sentence } from './Sentence.tsx';
+import { Sidebar } from './Sidebar.tsx';
+
+type OnSettings = (target: SettingsTarget) => void;
+
+const Ready = ({ children }: { children: ReactNode }) => (
+    <p className="flex items-center gap-2.5">
+        <Check aria-hidden className="size-4.5 shrink-0 text-ok" />
+        {children}
+    </p>
+);
+
+const Missing = ({ label, onClick }: { label: string; onClick: () => void }) => (
+    <div className="flex items-center gap-2.5">
+        <CircleAlert aria-hidden className="size-4.5 shrink-0 text-warn" />
+        <Button variant="link" className="h-auto p-0 text-base underline" onClick={onClick}>
+            {label}
+        </Button>
+    </div>
+);
+
+/** What a start needs, or what went wrong. */
+function Readiness({ settings, onSettings }: { settings: Settings; onSettings: OnSettings }) {
+    const { isConnected, providers, session, error } = useStore();
+    const provider = providers.find(({ id }) => id === settings.provider);
+    const service = SERVICES[settings.transcriptionProvider];
+    const hasKey = settings.hasKey[settings.transcriptionProvider];
+    const problem = error || (session.isError ? session.message : '');
+
+    return (
+        <div className="mt-7 flex flex-col items-start gap-1.5 wrap-anywhere text-soft">
+            {problem && (
+                <p role="alert" className="text-destructive">
+                    {problem}
+                </p>
+            )}
+            {!isConnected && <p role="status">Connecting...</p>}
+            {provider?.state === 'checking' && <p role="status">Checking {provider.name}...</p>}
+            {/* What was ready can be the reason of the problem. */}
+            {!problem && provider?.state === 'ready' && <Ready>{provider.name} is signed in</Ready>}
+            {!problem && hasKey && <Ready>{service.name} key saved for listening</Ready>}
+            {provider && provider.state !== 'ready' && provider.state !== 'checking' && (
+                <>
+                    {/* The message of the other states says what is wrong. */}
+                    {provider.state !== 'signedOut' && <p role="status">{provider.message}</p>}
+                    <Missing
+                        label={`${provider.state === 'signedOut' ? 'Sign in to' : 'Set up'} ${provider.name}`}
+                        onClick={() => onSettings({ page: 'providers', provider: provider.id })}
+                    />
+                </>
+            )}
+            {!hasKey && <Missing label={`Add ${service.key}`} onClick={() => onSettings({ page: 'listening' })} />}
+        </div>
+    );
+}
+
+export function Home({
+    settings,
+    pastCall,
+    onPastCall,
+    canStart,
+    onStart,
+    onSettings,
+}: {
+    settings: Settings;
+    /** Shown in place of the sentence. */
+    pastCall: SessionRecord | null;
+    onPastCall: Dispatch<SetStateAction<SessionRecord | null>>;
+    canStart: boolean;
+    onStart: () => void;
+    onSettings: OnSettings;
+}) {
+    /** One at a time, also after a look at another call. */
+    const [isDeleting, setDeleting] = useState(false);
+    const lastClick = useRef(0);
+
+    // A call that is found only when a session runs must not be there after it.
+    useEffect(() => () => void lastClick.current++, []);
+
+    // The focus was in a call that is gone, or in the bar of a session.
+    useEffect(() => {
+        if (!pastCall && document.activeElement === document.body) document.querySelector('main')!.focus();
+    }, [pastCall]);
+
+    function showNew() {
+        lastClick.current++;
+        onPastCall(null);
+        setState({ error: '' });
+    }
+    async function open(id: string) {
+        const click = ++lastClick.current;
+        const found = await getSession(id);
+        if (click === lastClick.current) onPastCall(found ?? null);
+    }
+    async function remove(id: string) {
+        setDeleting(true);
+        // Another one can be open by now.
+        if (await deleteSession(id)) onPastCall(current => (current?.sessionId === id ? null : current));
+        setDeleting(false);
+    }
+
+    return (
+        <div className="flex h-full text-[15px]">
+            <Sidebar openId={pastCall?.sessionId} onNew={showNew} onOpen={open} onSettings={() => onSettings({ page: 'general' })} />
+            <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
+                <WindowStrip />
+                {pastCall ? (
+                    <PastCall
+                        key={pastCall.sessionId}
+                        call={pastCall}
+                        hasMarker={settings.marker}
+                        isDeleting={isDeleting}
+                        onDelete={() => remove(pastCall.sessionId)}
+                    />
+                ) : (
+                    <div className="pt-17.5 pr-13.5 pb-6 pl-14.5 max-md:px-6 max-md:pt-6">
+                        <Sentence settings={settings} onSettings={onSettings} />
+                        <Button
+                            className="mt-8 h-auto gap-3.5 rounded-[14px] px-5.5 py-3.5 text-lg font-semibold"
+                            aria-label="Start session"
+                            disabled={!canStart}
+                            onClick={onStart}
+                        >
+                            Start session
+                            <span className="text-sm font-medium">{showKeys(settings.keybinds.nextStep)}</span>
+                        </Button>
+                        <Readiness settings={settings} onSettings={onSettings} />
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}

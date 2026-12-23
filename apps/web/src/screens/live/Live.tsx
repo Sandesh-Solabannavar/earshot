@@ -1,0 +1,129 @@
+import type { HotkeyAction, Settings } from '@earshot/contracts';
+import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { ask } from '../../client.ts';
+import { useStore } from '../../store.ts';
+import { answerIndex, type CardEvent, cardAfter, type CardState } from '../../view.ts';
+import { Bar } from './Bar.tsx';
+import { Card } from './Card.tsx';
+
+/** The desktop app keeps the window below this part of the screen's free area too. */
+const MAX_PART = 0.8;
+
+const heightOf = (element: Element) => element.getBoundingClientRect().height;
+
+/** The whole page during a session. The window is as high as this says. */
+export function Live({ settings, isClickThrough }: { settings: Settings; isClickThrough: boolean }) {
+    const { session, error } = useStore();
+    const { answers } = session;
+    const [card, setCard] = useState<CardState>({ isOpen: false, viewed: null });
+    /** Here, so that it is still there after the card was closed. */
+    const [text, setText] = useState('');
+    const root = useRef<HTMLDivElement>(null);
+    const cardElement = useRef<HTMLDivElement>(null);
+    /** Scrolls. */
+    const view = useRef<HTMLElement>(null);
+    /** What is in it, in full height. */
+    const content = useRef<HTMLDivElement>(null);
+    const box = useRef<HTMLInputElement>(null);
+    const typeButton = useRef<HTMLButtonElement>(null);
+    const { desktop } = window;
+
+    /** The newest state. Two events can come before the page is drawn again. */
+    const latest = useRef(card);
+
+    const index = answerIndex(answers, card.viewed);
+    const answer = answers[index];
+    const newest = answers.at(-1);
+    const problem = error || (session.isError ? session.message : '');
+
+    function change(event: CardEvent) {
+        const next = cardAfter(latest.current, event, answers);
+        latest.current = next;
+        // The focus would be lost with the card.
+        if (!next.isOpen && cardElement.current?.contains(document.activeElement)) typeButton.current!.focus();
+        setCard(next);
+    }
+
+    const onChange = useEffectEvent(change);
+    useEffect(() => {
+        if (newest) onChange('arrived');
+    }, [newest?.id]);
+    useEffect(() => {
+        if (problem) onChange('problem');
+    }, [problem]);
+
+    const onHotkey = useEffectEvent((action: HotkeyAction) => {
+        const { current } = view;
+        if (action === 'previousResponse') change('previous');
+        if (action === 'nextResponse') change('next');
+        if (action === 'scrollUp') current?.scrollBy(0, current.clientHeight * -0.3);
+        if (action === 'scrollDown') current?.scrollBy(0, current.clientHeight * 0.3);
+    });
+    useEffect(() => desktop?.onHotkey(action => onHotkey(action)), [desktop]);
+
+    /** The last height, and the running answer that was shown then. */
+    const told = useRef<{ runningId: string | undefined; height: number }>({ runningId: undefined, height: 0 });
+    const tellHeight = useEffectEvent(() => {
+        // The window can still be too small, or stay smaller than wanted. What is cut off or scrolled away counts too.
+        const hidden = view.current && content.current ? Math.max(0, heightOf(content.current) - heightOf(view.current)) : 0;
+        const shown = Math.max(heightOf(root.current!), root.current!.scrollHeight);
+        const wanted = Math.min(shown + hidden, MAX_PART * window.screen.availHeight);
+        const runningId = card.isOpen && answer && !answer.done ? answer.id : undefined;
+        const mustGrow = runningId !== undefined && runningId === told.current.runningId;
+        const height = mustGrow ? Math.max(told.current.height, wanted) : wanted;
+        told.current = { runningId, height };
+        desktop?.setLiveHeight(height);
+    });
+    const hasAnswer = card.isOpen && newest !== undefined;
+    // Calls back only after all effects, so after App has made the window a bar. Before that the height would be ignored.
+    useEffect(() => {
+        const observer = new ResizeObserver(() => tellHeight());
+        observer.observe(root.current!);
+        if (hasAnswer) observer.observe(content.current!);
+        return () => observer.disconnect();
+    }, [hasAnswer]);
+    // In a window that is as high as the page, nothing gets larger when something is added. The answer part only gets smaller.
+    useEffect(() => tellHeight());
+
+    async function send() {
+        const question = text.trim();
+        // The server takes no question before the session runs.
+        if (!question || session.status === 'starting') return;
+        // The text stays when it was refused, or when more was typed in the meantime.
+        if (await ask(question)) setText(current => (current === text ? '' : current));
+    }
+
+    return (
+        <div ref={root} className="flex max-h-screen flex-col gap-2.5">
+            <Bar
+                keybinds={settings.keybinds}
+                isClickThrough={isClickThrough}
+                hasProblem={problem !== ''}
+                typeButton={typeButton}
+                onType={() => {
+                    flushSync(() => change('typing'));
+                    box.current!.focus();
+                }}
+            />
+            {card.isOpen && (
+                <Card
+                    element={cardElement}
+                    view={view}
+                    content={content}
+                    box={box}
+                    answer={answer}
+                    index={index}
+                    count={answers.length}
+                    problem={problem}
+                    fontSize={settings.fontSize}
+                    hasMarker={settings.marker}
+                    text={text}
+                    onText={setText}
+                    onSend={send}
+                    onChange={change}
+                />
+            )}
+        </div>
+    );
+}

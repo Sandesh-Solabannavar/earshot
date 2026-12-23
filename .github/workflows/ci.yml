@@ -1,0 +1,101 @@
+name: CI
+
+on:
+    pull_request:
+    push:
+        branches: [master]
+    # The release runs the same jobs, and gets the app from them.
+    workflow_call:
+        inputs:
+            version:
+                description: Version of the app. With it the app is kept for the release.
+                type: string
+                required: true
+
+permissions:
+    contents: read
+
+# A new push to a pull request replaces its older run.
+concurrency:
+    group: ci-${{ github.event.pull_request.number || github.run_id }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    linux:
+        name: Types, tests and app (Linux)
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 24
+                  cache: npm
+            - run: npm ci
+            # Without these the tests of the sandbox are skipped. Ubuntu does not let bwrap work until the setting is changed.
+            - name: Install the sandbox
+              run: |
+                  sudo apt-get update
+                  sudo apt-get install -y --no-install-recommends bubblewrap xdg-dbus-proxy
+                  sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+            - run: npm run typecheck
+            - run: npm test
+            - name: Set the version
+              if: inputs.version
+              working-directory: apps/desktop
+              shell: bash
+              env:
+                  VERSION: ${{ inputs.version }}
+              run: npm pkg set "version=${VERSION#v}"
+            - name: Build the AppImage and the package
+              working-directory: apps/desktop
+              run: npm run make
+            # The yml files tell the installed apps about the new version, and with a blockmap they download only what has changed.
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              if: inputs.version
+              with:
+                  name: app-linux
+                  path: |
+                      apps/desktop/out/Earshot.AppImage
+                      apps/desktop/out/Earshot.deb
+                      apps/desktop/out/latest-linux.yml
+                  if-no-files-found: error
+                  compression-level: 0
+                  retention-days: 1
+
+    windows:
+        name: Tests and app (Windows)
+        runs-on: windows-2025
+        timeout-minutes: 20
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+            - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+              with:
+                  node-version: 24
+                  cache: npm
+            - run: npm ci
+            # GitHub gives the temporary folder by its short name (RUNNER~1), which the app never sees on a real computer.
+            - run: |
+                  $env:TEMP = $env:TMP = "$env:LOCALAPPDATA\Temp"
+                  npm test
+            - name: Set the version
+              if: inputs.version
+              working-directory: apps/desktop
+              shell: bash
+              env:
+                  VERSION: ${{ inputs.version }}
+              run: npm pkg set "version=${VERSION#v}"
+            - name: Build the app and its installer
+              working-directory: apps/desktop
+              run: npm run make
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              if: inputs.version
+              with:
+                  name: app-windows
+                  path: |
+                      apps/desktop/out/Earshot-Setup.exe
+                      apps/desktop/out/Earshot-Setup.exe.blockmap
+                      apps/desktop/out/latest.yml
+                  if-no-files-found: error
+                  compression-level: 0
+                  retention-days: 1

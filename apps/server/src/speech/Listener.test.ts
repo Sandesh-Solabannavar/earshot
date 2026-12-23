@@ -1,0 +1,732 @@
+import { createServer, type ServerResponse } from 'node:http';
+import { AppError, type SessionEvent, type SettingsPatch } from '@earshot/contracts';
+import { assert, it } from '@effect/vitest';
+import * as Cause from 'effect/Cause';
+import * as Deferred from 'effect/Deferred';
+import * as Effect from 'effect/Effect';
+import * as Fiber from 'effect/Fiber';
+import * as Layer from 'effect/Layer';
+import * as Queue from 'effect/Queue';
+import * as Scheduler from 'effect/Scheduler';
+import * as Stream from 'effect/Stream';
+import * as SubscriptionRef from 'effect/SubscriptionRef';
+import { settle, storage, until, withFolder } from '../../test/storage.ts';
+import { eraseAll } from '../handlers.ts';
+import type { Provider } from '../provider/Provider.ts';
+import * as Providers from '../provider/Providers.ts';
+import * as Session from '../session/Session.ts';
+import * as Settings from '../storage/Settings.ts';
+import * as Listener from './Listener.ts';
+import { SystemAudio } from './SystemAudio.ts';
+
+const sound = (value: number, count: number) =>
+    Array.from({ length: count }, () => {
+        const chunk = Buffer.alloc(4800);
+        for (let offset = 0; offset < 4800; offset += 2) chunk.writeInt16LE(value, offset);
+        return new Uint8Array(chunk);
+    });
+const silence = sound(0, 7);
+/** A sentence and the pause after it. The loudness tells in a request which one it is. */
+const sentence = (loudness = 5000) => [...sound(loudness, 5), ...silence];
+
+/** The transcription service. The test answers each request when it wants to. */
+const serve = Effect.gen(function* () {
+    const requests: { readonly samples: Int16Array; readonly auth: string | undefined; readonly reply: ServerResponse; isClosed: boolean }[] = [];
+    const server = createServer((req, reply) => {
+        const parts: Buffer[] = [];
+        req.on('data', part => parts.push(part));
+        req.on('end', () => {
+            const body = Buffer.concat(parts);
+            const start = body.indexOf('WAVEfmt ') + 36;
+            const pcm = Buffer.from(body.subarray(start, start + body.readUInt32LE(start - 4)));
+            const samples = new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2);
+            const request = { samples, auth: req.headers.authorization, reply, isClosed: false };
+            reply.on('close', () => void (request.isClosed = true));
+            requests.push(request);
+        });
+    });
+    yield* Effect.acquireRelease(
+        Effect.promise(() => new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))),
+        () => Effect.sync(() => (server.closeAllConnections(), server.close()))
+    );
+    const address = server.address();
+    return {
+        url: `http://127.0.0.1:${typeof address === 'object' ? address?.port : ''}/`,
+        requests,
+        /** Answers the request of the sentence with this loudness. */
+        reply: (loudness: number, text: string, status = 200) =>
+            Effect.gen(function* () {
+                const find = () => requests.find(({ samples, reply }) => !reply.writableEnded && samples.includes(loudness));
+                yield* until(() => find() !== undefined);
+                const { reply } = find()!;
+                reply.writeHead(status, { 'Content-Type': 'application/json' });
+                reply.end(JSON.stringify(status === 200 ? { text } : { error: { message: text } }));
+                yield* until(() => reply.writableFinished);
+            }),
+    };
+});
+
+/** Everything but the CLI, `parec` and the transcription service is the real thing. */
+const setUp = Effect.fnUntraced(function* (
+    options: { settings?: SettingsPatch; hasKey?: boolean; open?: Effect.Effect<void>; closeRecorder?: Effect.Effect<void> } = {}
+) {
+    const { url, requests, reply } = yield* serve;
+    const asked: string[] = [];
+    const counts = { opened: 0, recording: 0, recordings: 0 };
+    const provider: Provider = {
+        id: 'claude',
+        name: 'Fake',
+        defaultModel: 'default',
+        signInCommand: 'fake login',
+        remembersInterrupted: true,
+        check: Effect.succeed([]),
+        open: () =>
+            Effect.gen(function* () {
+                counts.opened++;
+                yield* options.open ?? Effect.void;
+                return {
+                    ask: ({ text }) => Stream.suspend(() => (asked.push(text), Stream.make('An answer.'))),
+                    interrupt: Effect.succeed(false),
+                };
+            }),
+    };
+    let recorder = yield* Queue.unbounded<Uint8Array, AppError | Cause.Done>();
+    const chunks = Stream.unwrap(
+        Effect.gen(function* () {
+            counts.recording++;
+            counts.recordings++;
+            recorder = yield* Queue.unbounded<Uint8Array, AppError | Cause.Done>();
+            yield* Effect.addFinalizer(() => Effect.map(options.closeRecorder ?? Effect.void, () => void counts.recording--));
+            return Stream.fromQueue(recorder);
+        })
+    );
+    const play = (...chunks: ReadonlyArray<Uint8Array>) => Effect.suspend(() => Effect.andThen(Queue.offerAll(recorder, chunks), settle));
+    return {
+        requests,
+        reply,
+        asked,
+        counts,
+        play,
+        /** Ends the recording with a reason. */
+        failRecording: (message: string) => Effect.suspend(() => Effect.andThen(Queue.fail(recorder, new AppError({ message })), settle)),
+        /** An exception nobody expects. */
+        dieRecording: Effect.suspend(() => Effect.andThen(Queue.failCause(recorder, Cause.die(new Error('a private detail'))), settle)),
+        run: <A, E>(
+            folder: string,
+            test: Effect.Effect<A, E, Listener.Listener | Session.Session | Providers.Providers | Layer.Success<ReturnType<typeof storage>>>
+        ) =>
+            Effect.gen(function* () {
+                const settings = yield* Settings.Settings;
+                yield* settings.update({ audioMode: 'speaker_only', ...options.settings });
+                if (options.hasKey !== false) yield* settings.setKey('openai', 'secret-key');
+                return yield* test;
+            }).pipe(
+                Effect.provide(
+                    Layer.effect(Listener.Listener, Listener.make({ transcriptionUrl: url })).pipe(
+                        Layer.provide(Layer.succeed(SystemAudio, { chunks })),
+                        Layer.provideMerge(Session.layer),
+                        Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
+                        Layer.provideMerge(storage(folder))
+                    )
+                )
+            ),
+        /** Starts a session in which the call can be heard. */
+        start: Effect.gen(function* () {
+            const { start } = yield* Listener.Listener;
+            const count = counts.recordings;
+            const starting = yield* Effect.forkChild(start);
+            yield* until(() => counts.recordings === count + 1);
+            yield* play(silence[0]!);
+            yield* Fiber.join(starting);
+        }),
+    };
+});
+
+const currentState = Effect.gen(function* () {
+    const first = yield* Stream.runHead((yield* Session.Session).events);
+    return first._tag === 'Some' && first.value.type === 'snapshot' ? first.value.state : assert.fail('no snapshot');
+});
+const stop = Effect.flatMap(Session.Session, session => session.stop);
+/** Shows an error only in what follows, as a page would. */
+const follow = Effect.gen(function* () {
+    const errors: string[] = [];
+    const add = (event: SessionEvent) =>
+        Effect.sync(() => {
+            const { message, isError } = event.type === 'snapshot' ? event.state : event.type === 'status' ? event : { message: '', isError: false };
+            if (isError) errors.push(message);
+        });
+    yield* Effect.forkChild(Stream.runForEach((yield* Session.Session).events, add));
+    yield* settle;
+    return errors;
+});
+/** Lets the other fibers run after every step. */
+const inSmallSteps = Effect.provideService(Scheduler.MaxOpsBeforeYield, 1);
+
+it.effect(
+    'system speech becomes a question',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, requests, asked } = yield* setUp();
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    yield* play(...sentence());
+                    yield* reply(5000, 'What is a closure?');
+                    yield* until(() => asked.length === 1);
+                    assert.deepStrictEqual(asked, ['What is a closure?']);
+                    assert.strictEqual(requests[0]!.auth, 'Bearer secret-key');
+
+                    // Silence or invented words: nothing is asked.
+                    yield* play(...sentence(5001), ...sentence(5002));
+                    yield* reply(5001, '');
+                    yield* reply(5002, 'And a promise?');
+                    yield* until(() => asked.length === 2);
+                    assert.deepStrictEqual(asked, ['What is a closure?', 'And a promise?']);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'transcripts are used in the order spoken, also when the second returns first',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, requests, asked } = yield* setUp();
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    yield* play(...sentence(5001), ...sentence(5002), ...sentence(5003), ...sentence(5004), ...sentence(5005));
+                    yield* until(() => requests.length === 4);
+                    yield* reply(5002, 'two');
+                    yield* reply(5003, 'three');
+                    yield* settle;
+                    // The fifth one waits, because four are on their way until the first one is used.
+                    assert.lengthOf(requests, 4);
+                    assert.deepStrictEqual(asked, []);
+                    yield* reply(5001, 'one');
+                    yield* until(() => asked.join().includes('three'));
+                    yield* reply(5005, 'five');
+                    yield* reply(5004, 'four');
+                    yield* until(() => asked.join().includes('five'));
+                    // The session joins what comes while an answer is still running.
+                    assert.deepStrictEqual(asked.join('\n').split(/\s+/), ['one', 'two', 'three', 'four', 'five']);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'in "both" mode microphone words are own words, in "mic_only" they are questions',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const both = yield* setUp({ settings: { audioMode: 'both' } });
+            yield* both.run(
+                folder,
+                Effect.gen(function* () {
+                    yield* both.start;
+                    const { micAudio } = yield* Listener.Listener;
+                    yield* Effect.forEach(sentence(5001), micAudio);
+                    yield* both.reply(5001, 'I think so.');
+                    yield* settle;
+                    assert.deepStrictEqual(both.asked, []);
+                    yield* both.play(...sentence(5002));
+                    yield* both.reply(5002, 'Why?');
+                    yield* until(() => both.asked.length === 1);
+                    assert.deepStrictEqual(both.asked, ['[I said]: I think so.\n\nWhy?']);
+                })
+            );
+
+            const micOnly = yield* setUp({ settings: { audioMode: 'mic_only' } });
+            yield* micOnly.run(
+                folder,
+                Effect.gen(function* () {
+                    const { start, micAudio } = yield* Listener.Listener;
+                    yield* start;
+                    yield* Effect.forEach(sentence(5001), micAudio);
+                    yield* micOnly.reply(5001, 'What is a closure?');
+                    yield* until(() => micOnly.asked.length === 1);
+                    assert.deepStrictEqual(micOnly.asked, ['What is a closure?']);
+                    assert.strictEqual(micOnly.counts.recordings, 0);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'system audio and microphone never mix',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, requests } = yield* setUp({ settings: { audioMode: 'both' } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    const { micAudio } = yield* Listener.Listener;
+                    const own = sentence(-3000);
+                    for (const [index, chunk] of sentence(5000).entries()) {
+                        yield* play(chunk);
+                        yield* micAudio(own[index]!);
+                    }
+                    yield* until(() => requests.length === 2);
+                    assert.deepStrictEqual(requests.map(({ samples }) => [...new Set(samples)].sort((a, b) => a - b).join()).sort(), [
+                        '-3000,0',
+                        '0,5000',
+                    ]);
+                    yield* reply(5000, '');
+                    yield* reply(-3000, '');
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'microphone audio of any size keeps its samples and its pauses',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, requests, reply } = yield* setUp({ settings: { audioMode: 'mic_only' } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    const { start, micAudio } = yield* Listener.Listener;
+                    yield* start;
+                    // The half sample at the end of a message must not shift the next message by one byte.
+                    yield* micAudio(new Uint8Array([...sound(5000, 1)[0]!, 7]));
+                    yield* micAudio(new Uint8Array(1));
+                    yield* micAudio(new Uint8Array(0));
+                    yield* micAudio(Buffer.concat([...sound(5000, 4), ...sound(0, 5)]));
+                    assert.lengthOf(requests, 0);
+                    yield* micAudio(Buffer.concat(sound(0, 2)));
+                    yield* until(() => requests.length === 1);
+                    // 1.2 s at 16 kHz.
+                    assert.lengthOf(requests[0]!.samples, 19_200);
+                    assert.deepStrictEqual([...new Set(requests[0]!.samples)], [5000, 0]);
+                    yield* reply(5000, '');
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'a transcription error is reported and the next sentence still works',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, asked } = yield* setUp();
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    const errors = yield* follow;
+                    yield* play(...sentence(5001));
+                    yield* reply(5001, 'wrong', 401);
+                    yield* until(() => errors.length === 1);
+                    assert.deepStrictEqual(errors, ['OpenAI rejected the API key']);
+                    assert.strictEqual((yield* currentState).status, 'listening');
+                    yield* play(...sentence(5002));
+                    yield* reply(5002, 'Why?');
+                    yield* until(() => asked.length === 1);
+                    assert.isFalse((yield* currentState).isError);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'a missing key stops the session from starting, naming the provider',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            for (const audioMode of ['speaker_only', 'mic_only', 'both'] as const) {
+                const { run, counts } = yield* setUp({ hasKey: false, settings: { audioMode } });
+                yield* run(
+                    folder,
+                    Effect.gen(function* () {
+                        const { start } = yield* Listener.Listener;
+                        assert.strictEqual((yield* Effect.flip(start)).message, 'Listening needs an OpenAI key. Save one, then start again.');
+                        yield* (yield* Settings.Settings).update({ transcriptionProvider: 'groq' });
+                        assert.strictEqual((yield* Effect.flip(start)).message, 'Listening needs a Groq key. Save one, then start again.');
+                        yield* (yield* Settings.Settings).update({ transcriptionProvider: 'openai' });
+                        assert.strictEqual((yield* currentState).status, 'idle');
+                        assert.deepStrictEqual(counts, { opened: 0, recording: 0, recordings: 0 });
+                    })
+                );
+            }
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'a key that is removed while the provider opens ends the start as well',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const canOpen = Deferred.makeUnsafe<void>();
+            const { run, counts } = yield* setUp({ open: Deferred.await(canOpen) });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    const starting = yield* Effect.forkChild(Effect.flip((yield* Listener.Listener).start));
+                    yield* until(() => counts.opened === 1);
+                    yield* (yield* Settings.Settings).setKey('openai', '');
+                    yield* Deferred.succeed(canOpen, undefined);
+                    assert.include((yield* Fiber.join(starting)).message, 'an OpenAI key');
+                    assert.strictEqual((yield* currentState).status, 'idle');
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'a transcript that arrives after the session ended is dropped',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { audioMode: 'both' } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    const { micAudio } = yield* Listener.Listener;
+                    yield* start;
+                    yield* play(...sentence(5001));
+                    yield* Effect.forEach(sentence(5002), micAudio);
+                    yield* until(() => requests.length === 2);
+                    yield* stop;
+                    yield* until(() => requests.every(({ isClosed }) => isClosed));
+
+                    yield* start;
+                    const errors = yield* follow;
+                    yield* play(...sentence(5003));
+                    yield* reply(5003, 'Why?');
+                    yield* until(() => asked.length === 1);
+                    assert.deepStrictEqual(asked, ['Why?']);
+                    assert.deepStrictEqual(errors, []);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'while the old recorder is slow to end, the next session gets nothing of the one before and no second recorder',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const hasEnded = Deferred.makeUnsafe<void>();
+            const { run, start, play, requests, asked, counts, reply } = yield* setUp({
+                settings: { audioMode: 'both' },
+                closeRecorder: Deferred.await(hasEnded),
+            });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    const { start: startAgain, micAudio } = yield* Listener.Listener;
+                    yield* start;
+                    yield* play(...sentence(5001));
+                    yield* Effect.forEach(sentence(5002), micAudio);
+                    yield* until(() => requests.length === 2);
+                    yield* stop;
+                    const starting = yield* Effect.forkChild(startAgain);
+                    yield* until(() => counts.opened === 2);
+                    // The transcriptions do not wait for the recorder.
+                    yield* until(() => requests.every(({ isClosed }) => isClosed));
+                    yield* settle;
+                    assert.strictEqual((yield* currentState).status, 'listening');
+                    assert.isUndefined(starting.pollUnsafe());
+                    assert.deepStrictEqual(counts, { opened: 2, recording: 1, recordings: 1 });
+
+                    yield* Deferred.succeed(hasEnded, undefined);
+                    yield* until(() => counts.recordings === 2);
+                    yield* play(...sentence(5003));
+                    yield* Fiber.join(starting);
+                    yield* reply(5003, 'Why?');
+                    yield* until(() => asked.length === 1);
+                    assert.deepStrictEqual(asked, ['Why?']);
+                    assert.strictEqual(counts.recording, 1);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'ending the session ends parec',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, counts, asked, requests } = yield* setUp({ settings: { audioMode: 'both' } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    const { micAudio } = yield* Listener.Listener;
+                    yield* start;
+                    assert.strictEqual(counts.recording, 1);
+                    yield* stop;
+                    yield* settle;
+                    assert.strictEqual(counts.recording, 0);
+                    // Nobody listens to the microphone any more.
+                    yield* Effect.forEach(sentence(), micAudio);
+                    yield* settle;
+                    assert.lengthOf(requests, 0);
+                    assert.deepStrictEqual(asked, []);
+
+                    yield* start;
+                })
+            );
+            // The end of the server does the same.
+            assert.strictEqual(counts.recording, 0);
+
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    assert.strictEqual(counts.recording, 1);
+                    yield* eraseAll;
+                    assert.strictEqual(counts.recording, 0);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'a start without sound ends the session and gives the reason',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, failRecording, start, counts } = yield* setUp();
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    const starting = yield* Effect.forkChild(Effect.flip((yield* Listener.Listener).start));
+                    yield* until(() => counts.recordings === 1);
+                    yield* settle;
+                    assert.isUndefined(starting.pollUnsafe());
+                    yield* failRecording('no sound');
+                    assert.strictEqual((yield* Fiber.join(starting)).message, 'no sound');
+                    assert.strictEqual((yield* currentState).status, 'idle');
+                    // The page shows the reason of the call, and it must not stay after the next one.
+                    assert.isFalse((yield* currentState).isError);
+                    yield* start;
+                    assert.strictEqual((yield* currentState).status, 'listening');
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'a recording that fails later is reported, and the microphone still works',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, failRecording, reply, requests, counts } = yield* setUp({ settings: { audioMode: 'both' } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    yield* failRecording('no sound');
+                    const { status, message, isError } = yield* currentState;
+                    assert.deepStrictEqual([status, message, isError], ['listening', 'no sound', true]);
+                    yield* Effect.forEach(sentence(), (yield* Listener.Listener).micAudio);
+                    yield* until(() => requests.length === 1);
+                    yield* reply(5000, '');
+                    assert.strictEqual(counts.recordings, 1);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'a failure at any step of the end shows nothing after it',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, failRecording } = yield* setUp();
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    const session = yield* Session.Session;
+                    // Either one comes first, by a few steps.
+                    for (let steps = -60; steps < 60; steps++) {
+                        yield* start;
+                        const wait = (steps: number) => Effect.repeat(Effect.yieldNow, { times: Math.max(0, steps) });
+                        const failing = Effect.andThen(wait(-steps), failRecording('no sound'));
+                        yield* Effect.all([failing, Effect.andThen(wait(steps), session.stop)], { concurrency: 'unbounded' });
+                        yield* settle;
+                        const { status, message } = yield* currentState;
+                        assert.deepStrictEqual([status, message], ['idle', ''], `after ${steps} steps`);
+                    }
+                })
+            );
+        }).pipe(Effect.scoped, inSmallSteps)
+    ),
+    // Many sessions, each with its files. That takes almost 5 s on Windows beside the other tests.
+    20_000
+);
+
+it.effect(
+    'a start goes on when the caller goes away, and a second one leaves the session alone',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, play, reply, asked, counts } = yield* setUp();
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    const { start } = yield* Listener.Listener;
+                    const starting = yield* Effect.forkChild(start);
+                    yield* until(() => counts.recordings === 1);
+                    yield* Fiber.interrupt(starting);
+                    assert.strictEqual((yield* Effect.flip(start)).message, 'A session is already running');
+                    yield* play(...sentence());
+                    yield* reply(5000, 'Why?');
+                    yield* until(() => asked.length === 1);
+                    assert.strictEqual(counts.recording, 1);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'a stop during the start ends it without an error',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            // While the provider opens, and while the first sound is awaited.
+            const never = yield* setUp({ open: Effect.never });
+            yield* never.run(
+                folder,
+                Effect.gen(function* () {
+                    const starting = yield* Effect.forkChild((yield* Listener.Listener).start);
+                    yield* until(() => never.counts.opened === 1);
+                    yield* stop;
+                    yield* Fiber.join(starting);
+                    yield* settle;
+                    assert.strictEqual(never.counts.recordings, 0);
+                })
+            );
+            const { run, start, counts } = yield* setUp();
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    const starting = yield* Effect.forkChild((yield* Listener.Listener).start);
+                    yield* until(() => counts.recordings === 1);
+                    yield* stop;
+                    yield* Fiber.join(starting);
+                    yield* settle;
+                    assert.strictEqual(counts.recording, 0);
+                    assert.strictEqual((yield* currentState).message, '');
+                    yield* start;
+                    assert.strictEqual(counts.recording, 1);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'an unexpected exception before the first sound ends the start with a plain message',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, dieRecording, counts } = yield* setUp();
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    const starting = yield* Effect.forkChild(Effect.flip((yield* Listener.Listener).start));
+                    yield* until(() => counts.recordings === 1);
+                    yield* dieRecording;
+                    yield* until(() => starting.pollUnsafe() !== undefined);
+                    assert.strictEqual((yield* Fiber.join(starting)).message, 'Listening stopped unexpectedly. Start a new session.');
+                    assert.strictEqual((yield* currentState).status, 'idle');
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+/**
+ * A Listener on a session that opens and ends at once, so that a start and a stop can come before anything else has run.
+ * `steps` is how many steps a fiber of the Listener makes before the others run.
+ */
+const makeQuick = Effect.fnUntraced(function* (steps: number) {
+    const state = { key: 'secret-key' as string | null, keyReads: 0, recordings: 0 };
+    const canEnd = Deferred.makeUnsafe<void>();
+    const running = yield* SubscriptionRef.make<Session.SessionConfig | null>(null);
+    const stop = SubscriptionRef.set(running, null);
+    const session = {
+        running: SubscriptionRef.changes(running),
+        start: Effect.suspend(() =>
+            SubscriptionRef.set(running, { audioMode: 'speaker_only', language: 'en', transcriptionProvider: 'openai' } as Session.SessionConfig)
+        ),
+        stop,
+    } as Partial<Session.Session['Service']> as Session.Session['Service'];
+    const settings = {
+        get: Effect.succeed({ transcriptionProvider: 'openai' }),
+        key: () => Effect.sync(() => (state.keyReads++, state.key)),
+    } as Partial<Record<keyof Settings.Settings['Service'], unknown>> as Settings.Settings['Service'];
+    const chunks = Stream.unwrap(
+        Effect.gen(function* () {
+            state.recordings++;
+            yield* Effect.addFinalizer(() => Deferred.await(canEnd));
+            return Stream.concat(Stream.make(silence[0]!), Stream.never);
+        })
+    );
+    const { start } = yield* Listener.make().pipe(
+        Effect.provideService(Session.Session, session),
+        Effect.provideService(Settings.Settings, settings),
+        Effect.provideService(SystemAudio, { chunks }),
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, steps)
+    );
+    return { state, start, stop, endRecorder: Effect.andThen(Deferred.succeed(canEnd, undefined), Effect.repeat(settle, { times: 5 })) };
+});
+const STEPS = [1, 2, 3, 5, 8, 13, 21, 28, 34, 43, 55, 2048];
+/** `undefined` while it still waits. */
+const endOf = (starting: Fiber.Fiber<void, AppError>) => {
+    const exit = starting.pollUnsafe();
+    return exit && (exit._tag === 'Success' ? 'no error' : String(exit.cause));
+};
+
+it.effect('a session that starts and stops straight after the Listener is made ends the start', () =>
+    Effect.gen(function* () {
+        for (const steps of STEPS) {
+            const { start, stop, endRecorder } = yield* makeQuick(steps);
+            const starting = yield* Effect.forkChild(start, { startImmediately: true });
+            yield* stop;
+            yield* endRecorder;
+            assert.strictEqual(endOf(starting), 'no error', `with ${steps} steps`);
+        }
+    }).pipe(Effect.scoped)
+);
+
+it.effect.each(['a stop', 'an erase'])('a session that is over before the old recorder has ended is not listened to, after %s', how =>
+    Effect.gen(function* () {
+        for (const steps of STEPS) {
+            const { state, start, stop, endRecorder } = yield* makeQuick(steps);
+            yield* start;
+            yield* stop;
+            const starting = yield* Effect.forkChild(start, { startImmediately: true });
+            yield* settle;
+            assert.isUndefined(endOf(starting));
+            yield* stop;
+            if (how === 'an erase') state.key = null;
+            yield* endRecorder;
+            assert.strictEqual(endOf(starting), 'no error', `with ${steps} steps`);
+            // Two for each start that listens: one before the session opens, one when listening begins.
+            assert.deepStrictEqual([state.recordings, state.keyReads], [1, 3], `with ${steps} steps`);
+        }
+    }).pipe(Effect.scoped)
+);
+
+it.effect('an erase at any step of the beginning ends the start without an error', () =>
+    Effect.gen(function* () {
+        for (let wait = 0; wait < 60; wait++) {
+            const { state, start, stop, endRecorder } = yield* makeQuick(1);
+            const starting = yield* Effect.forkChild(start, { startImmediately: true });
+            yield* Effect.repeat(Effect.yieldNow, { times: wait });
+            yield* stop;
+            state.key = null;
+            yield* endRecorder;
+            assert.strictEqual(endOf(starting), 'no error', `after ${wait} steps`);
+        }
+    }).pipe(Effect.scoped)
+);

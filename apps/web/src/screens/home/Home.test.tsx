@@ -1,0 +1,84 @@
+// @vitest-environment happy-dom
+import { DEFAULT_KEYBINDS, type ProviderInfo } from '@earshot/contracts';
+import { act, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { button, click, minimize, quit, setUp, tearDown } from '../../../test/settings.tsx';
+import { idle, provider, settings } from '../../../test/state.ts';
+import { App } from '../../App.tsx';
+import { setState } from '../../store.ts';
+
+vi.mock('../../client.ts');
+beforeEach(setUp);
+afterEach(tearDown);
+
+const change = (state: Parameters<typeof setState>[0]) => act(async () => setState(state));
+const page = () => screen.getByRole('heading', { level: 3 }).textContent;
+
+it('says what is ready', () => {
+    render(<App />);
+    expect(screen.getByText('Claude is signed in')).toBeTruthy();
+    expect(screen.getByText('OpenAI key saved for listening')).toBeTruthy();
+    expect(button('Start session').disabled).toBe(false);
+});
+
+it('what is missing links to its page', async () => {
+    const codex: ProviderInfo = { ...provider, id: 'codex', name: 'Codex', state: 'signedOut', message: 'Run "codex login".' };
+    setState({ providers: [provider, codex], settings: { ...settings, provider: 'codex', transcriptionProvider: 'groq' } });
+    render(<App />);
+    expect(button('Start session').disabled).toBe(true);
+    await click('Add a Groq key');
+    expect(page()).toBe('Listening');
+    await click('Close');
+    await click('Sign in to Codex');
+    expect(page()).toBe('Providers');
+    expect(button(/^Codex/).getAttribute('aria-pressed')).toBe('true');
+});
+
+it('a provider that is still checked can start already', async () => {
+    setState({ providers: [{ ...provider, state: 'checking', message: 'Checking...' }] });
+    render(<App />);
+    expect(screen.getByText('Checking Claude...')).toBeTruthy();
+    expect(screen.queryByText('Claude is signed in')).toBe(null);
+    expect(button('Start session').disabled).toBe(false);
+});
+
+it('says so while there is no connection', async () => {
+    render(<App />);
+    await change({ isConnected: false });
+    expect(screen.getByText('Connecting...')).toBeTruthy();
+    expect(button('Start session').disabled).toBe(true);
+    await change({ settings: null });
+    expect(screen.getByText('Connecting...')).toBeTruthy();
+});
+
+it('an error stands in place of what is ready, and what is missing stays', async () => {
+    render(<App />);
+    await change({ session: { ...idle, message: 'Claude is signed out.', isError: true } });
+    expect(screen.getByRole('alert').textContent).toBe('Claude is signed out.');
+    expect(screen.queryByText('Claude is signed in')).toBe(null);
+    await change({ settings: { ...settings, hasKey: { openai: false, groq: false } }, error: 'Could not save.' });
+    expect(screen.getByRole('alert').textContent).toBe('Could not save.');
+    expect(button('Add an OpenAI key')).toBeTruthy();
+});
+
+it('Start shows the current key combination', async () => {
+    render(<App />);
+    expect(button('Start session').textContent).toBe('Start sessionCtrl ↵');
+    await change({ settings: { ...settings, keybinds: { ...DEFAULT_KEYBINDS, nextStep: 'Alt+S' } } });
+    expect(button('Start session').textContent).toBe('Start sessionAlt S');
+});
+
+it('has buttons for the window, but not in a browser', async () => {
+    const { unmount } = render(<App />);
+    await click('Minimise');
+    expect(minimize).toHaveBeenCalledOnce();
+    expect(quit).not.toHaveBeenCalled();
+    await click('Close');
+    expect(quit).toHaveBeenCalledOnce();
+    unmount();
+
+    vi.stubGlobal('desktop', undefined);
+    render(<App />);
+    expect(screen.queryByRole('button', { name: 'Minimise' })).toBe(null);
+    expect(screen.queryByRole('button', { name: 'Close' })).toBe(null);
+});

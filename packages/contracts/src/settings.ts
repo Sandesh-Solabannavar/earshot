@@ -1,0 +1,59 @@
+import * as Schema from 'effect/Schema';
+import * as Struct from 'effect/Struct';
+import { ProviderId } from './provider.ts';
+
+export const Profile = Schema.Literals(['interview', 'sales', 'meeting', 'presentation', 'negotiation', 'exam']);
+export type Profile = typeof Profile.Type;
+
+export const HotkeyAction = Schema.Literals([
+    'moveUp',
+    'moveDown',
+    'moveLeft',
+    'moveRight',
+    'toggleVisibility',
+    'toggleClickThrough',
+    'nextStep',
+    'previousResponse',
+    'nextResponse',
+    'scrollUp',
+    'scrollDown',
+    'emergencyErase',
+]);
+export type HotkeyAction = typeof HotkeyAction.Type;
+
+export const DEFAULT_KEYBINDS: Record<HotkeyAction, string> = {
+    moveUp: 'Ctrl+Up',
+    moveDown: 'Ctrl+Down',
+    moveLeft: 'Ctrl+Left',
+    moveRight: 'Ctrl+Right',
+    toggleVisibility: 'Ctrl+\\',
+    toggleClickThrough: 'Ctrl+M',
+    nextStep: 'Ctrl+Enter',
+    previousResponse: 'Ctrl+[',
+    nextResponse: 'Ctrl+]',
+    scrollUp: 'Ctrl+Shift+Up',
+    scrollDown: 'Ctrl+Shift+Down',
+    emergencyErase: 'Ctrl+Shift+E',
+};
+
+export const Settings = Schema.Struct({
+    onboarded: Schema.Boolean,
+    provider: ProviderId,
+    models: Schema.Record(ProviderId, Schema.String),
+    transcriptionProvider: Schema.Literals(['openai', 'groq']),
+    hasKey: Schema.Struct({ openai: Schema.Boolean, groq: Schema.Boolean }),
+    customPrompt: Schema.String,
+    profile: Profile,
+    language: Schema.String,
+    imageQuality: Schema.Literals(['high', 'medium', 'low']),
+    audioMode: Schema.Literals(['speaker_only', 'mic_only', 'both']),
+    fontSize: Schema.Finite,
+    opacity: Schema.Finite,
+    marker: Schema.Boolean,
+    theme: Schema.String,
+    keybinds: Schema.Record(HotkeyAction, Schema.String),
+});
+export type Settings = typeof Settings.Type;
+
+export const SettingsPatch = Schema.Struct(Struct.map(Struct.omit(Settings.fields, ['hasKey']), Schema.optionalKey));
+export type SettingsPatch = typeof SettingsPatch.Type;

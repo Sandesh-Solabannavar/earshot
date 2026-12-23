@@ -1,0 +1,294 @@
+import { type Answer, AppError, type SessionEvent, type SessionRecord, type SessionState, type Settings as AppSettings } from '@earshot/contracts';
+import * as Clock from 'effect/Clock';
+import * as Context from 'effect/Context';
+import * as Deferred from 'effect/Deferred';
+import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
+import * as FiberSet from 'effect/FiberSet';
+import * as Latch from 'effect/Latch';
+import * as Layer from 'effect/Layer';
+import * as PubSub from 'effect/PubSub';
+import * as Scheduler from 'effect/Scheduler';
+import * as Scope from 'effect/Scope';
+import * as Stream from 'effect/Stream';
+import * as SubscriptionRef from 'effect/SubscriptionRef';
+import { STOP_LIMIT } from '../process/lineProcess.ts';
+import * as Providers from '../provider/Providers.ts';
+import * as History from '../storage/History.ts';
+import { JsonFiles } from '../storage/jsonFile.ts';
+import * as Settings from '../storage/Settings.ts';
+import { type ConversationEvent, makeConversation } from './conversation.ts';
+import { systemPrompt } from './prompts.ts';
+
+const MAX_OWN_WORDS = 10;
+const IDLE: SessionState = { status: 'idle', message: '', isError: false, startedAt: null, provider: null, model: null, answers: [] };
+const MESSAGES = { idle: '', starting: '', listening: 'Listening...', answering: 'Answering...' };
+
+export type SessionConfig = Pick<AppSettings, 'audioMode' | 'language' | 'transcriptionProvider'>;
+
+export class Session extends Context.Service<
+    Session,
+    {
+        /** Goes on when the caller goes away. Ends without an error when `stop` ends it. Refused once an erase has begun. */
+        readonly start: Effect.Effect<void, AppError>;
+        /** Keeps the finished answers. Returns after 2.5 s even if the provider does not stop; that goes on in the background. */
+        readonly stop: Effect.Effect<void>;
+        readonly ask: (question: {
+            readonly text: string;
+            readonly jpeg?: Uint8Array | undefined;
+            /** Speech does not interrupt the answer to the others. */
+            readonly source: 'typed' | 'screen' | 'speech';
+        }) => Effect.Effect<void, AppError>;
+        /** Goes to the provider with the next question. */
+        readonly addOwnWords: (text: string) => Effect.Effect<void>;
+        /** Shows an error until the next question. The session goes on. */
+        readonly report: (message: string) => Effect.Effect<void>;
+        /** First the full state, then what changes. */
+        readonly events: Stream.Stream<SessionEvent>;
+        /** The settings of the open session, now and on every change. Null without one, also while it starts. */
+        readonly running: Stream.Stream<SessionConfig | null>;
+    }
+>()('earshot/session/Session') {}
+
+/** Effect can let other fibers run after any step. Not in here, so this is only for what never waits. */
+export const atomic = Effect.provideService(Scheduler.PreventSchedulerYield, true);
+
+/** The one session that is open or being opened. */
+interface Current {
+    /** Closing it ends the opening, the conversation and the provider. */
+    readonly scope: Scope.Closeable;
+    /** How the start ended. */
+    readonly started: Deferred.Deferred<void, AppError>;
+    conversation: Effect.Success<ReturnType<typeof makeConversation>> | undefined;
+    ownWords: ReadonlyArray<string>;
+    /** What is being answered now. */
+    question: Pick<Answer, 'question' | 'kind'>;
+    /** The id of the answer that still grows. */
+    answerId: string | undefined;
+    answerCount: number;
+    hasReportedSave: boolean;
+}
+
+const make = Effect.gen(function* () {
+    const settings = yield* Settings.Settings;
+    const history = yield* History.History;
+    const providers = yield* Providers.Providers;
+    const { refusal } = yield* JsonFiles;
+
+    // Changed without a pause between the check and the change, so that two calls cannot both start one.
+    let current: Current | undefined;
+    /** Sessions that have ended and still close their provider. */
+    const closing = yield* FiberSet.make<void>();
+    let state = IDLE;
+    const published = yield* PubSub.unbounded<SessionEvent>();
+    const running = yield* SubscriptionRef.make<SessionConfig | null>(null);
+    /** Answers with text that was not published yet. */
+    const changed = new Map<string, Answer>();
+    const hasChanged = yield* Latch.make();
+
+    const publish = (event: SessionEvent) => void PubSub.publishUnsafe(published, event);
+    const showState = (next: SessionState) => {
+        state = next;
+        changed.clear();
+        Latch.closeUnsafe(hasChanged);
+        publish({ type: 'snapshot', state });
+    };
+    const showStatus = (status: SessionState['status'], message: string, isError = false) => {
+        state = { ...state, status, message, isError };
+        publish({ type: 'status', status, message, isError });
+    };
+    /** An error stays until the next question. What comes right after it would hide it at once. */
+    const showProgress = (status: SessionState['status']) => showStatus(status, state.isError ? state.message : MESSAGES[status], state.isError);
+    const showAnswer = (answer: Answer) => {
+        const isKnown = state.answers.some(({ id }) => id === answer.id);
+        state = { ...state, answers: isKnown ? state.answers.map(old => (old.id === answer.id ? answer : old)) : [...state.answers, answer] };
+        changed.set(answer.id, answer);
+        Latch.openUnsafe(hasChanged);
+    };
+
+    // Text can come in hundreds of pieces a second. The first one goes out at once.
+    yield* hasChanged.await.pipe(
+        Effect.andThen(
+            Effect.sync(() => {
+                Latch.closeUnsafe(hasChanged);
+                for (const answer of changed.values()) publish({ type: 'answer', answer });
+                changed.clear();
+            })
+        ),
+        Effect.andThen(Effect.sleep('50 millis')),
+        Effect.forever,
+        Effect.forkScoped
+    );
+
+    /** Ends the session at once for everybody else. The provider is closed in the background. */
+    const end = Effect.fn('Session.end')(
+        function* (session: Current, reason?: AppError) {
+            if (current !== session) return;
+            current = undefined;
+            showState({ ...IDLE, message: reason?.message ?? '', isError: reason !== undefined });
+            yield* FiberSet.run(closing, Scope.close(session.scope, Exit.void), { startImmediately: true });
+            yield* SubscriptionRef.set(running, null);
+            yield* reason ? Deferred.fail(session.started, reason) : Deferred.succeed(session.started, undefined);
+        },
+        Effect.uninterruptible,
+        atomic
+    );
+
+    const open = Effect.fn('Session.open')(function* (session: Current) {
+        const { provider: id, models, profile, customPrompt, audioMode, language, transcriptionProvider } = yield* settings.get;
+        yield* Settings.checkPromptSize(customPrompt);
+        const provider = providers.get(id);
+        const model = models[id].trim() || provider.defaultModel;
+        const createdAt = yield* Clock.currentTimeMillis;
+        let record: SessionRecord = {
+            sessionId: createdAt.toString(),
+            createdAt,
+            lastUpdated: createdAt,
+            profile,
+            customPrompt: customPrompt || null,
+            provider: id,
+            model,
+            conversationHistory: [],
+            screenAnalysisHistory: [],
+        };
+        showState({ ...IDLE, status: 'starting', message: `Starting ${provider.name}...`, provider: id, model });
+
+        const save = Effect.fn('Session.save')(function* (question: string, answer: string, isScreen: boolean) {
+            const timestamp = yield* Clock.currentTimeMillis;
+            const response = answer.trim();
+            record = isScreen
+                ? { ...record, screenAnalysisHistory: [...record.screenAnalysisHistory, { timestamp, prompt: question, response, model }] }
+                : {
+                      ...record,
+                      conversationHistory: [...record.conversationHistory, { timestamp, transcription: question.trim(), ai_response: response }],
+                  };
+            record = { ...record, lastUpdated: timestamp };
+            yield* history.save(record).pipe(
+                Effect.andThen(Effect.sync(() => void (session.hasReportedSave = false))),
+                Effect.catch(({ message }) =>
+                    Effect.sync(() => {
+                        // The next save writes everything again, so one message is enough. After the end there is no next one, but the
+                        // reason why the session ended is more important. Another session has nothing to do with it.
+                        const mustTell = current ? current === session && !session.hasReportedSave : !state.isError;
+                        if (mustTell) showStatus(state.status, message, true);
+                        session.hasReportedSave = true;
+                    })
+                )
+            );
+            // `stop` waits for it, so that a finished answer is kept and an erase comes after it.
+        }, Effect.uninterruptible);
+
+        const showText = (text: string | undefined, done: boolean) => {
+            const old = state.answers.find(answer => answer.id === session.answerId);
+            if (!old && text === undefined) return;
+            session.answerId = old?.id ?? `${record.sessionId}-${++session.answerCount}`;
+            showAnswer({ id: session.answerId, ...(text === undefined ? old! : { ...session.question, text }), done });
+            if (done) session.answerId = undefined;
+        };
+
+        // Untraced, because it runs for every piece of text.
+        const handle = Effect.fnUntraced(function* (event: ConversationEvent) {
+            switch (event.type) {
+                case 'answering':
+                    session.question = { question: event.question, kind: event.isScreen ? 'screen' : 'question' };
+                    // A provider that opens at once would hide the message below before anybody can read it.
+                    return state.status === 'answering' ? undefined : showProgress('answering');
+                case 'listening':
+                    return showProgress('listening');
+                case 'restarting':
+                    return showStatus('answering', `${provider.name} stopped. Starting it again...`);
+                case 'text':
+                    if (!state.isError && state.message !== MESSAGES.answering) showProgress('answering');
+                    // A new text after an interrupted answer takes its place.
+                    return showText(event.text, false);
+                case 'answered':
+                    showText(event.answer, true);
+                    return yield* save(event.question, event.answer, event.isScreen);
+                case 'error':
+                    if (event.isFinal) return yield* end(session, new AppError({ message: event.message }));
+                    showText(undefined, true);
+                    return showStatus('listening', event.message, true);
+            }
+        });
+
+        const conversation = yield* makeConversation({ provider, model, systemPrompt: systemPrompt(profile, customPrompt), onEvent: handle }).pipe(
+            Scope.provide(session.scope),
+            Effect.mapError(({ message }) => new AppError({ message })),
+            // An unexpected exception. It could quote the prompt, so it is dropped.
+            Effect.catchDefect(() => new AppError({ message: `${provider.name} could not start. Try again.` }))
+        );
+        const startedAt = yield* Clock.currentTimeMillis;
+        yield* Effect.gen(function* () {
+            // A provider that is slow to close can still finish opening after its session has ended.
+            if (current !== session) return;
+            // Not before, or the new state would hide the answer to a question that came in between.
+            session.conversation = conversation;
+            showState({ ...IDLE, status: 'listening', message: MESSAGES.listening, startedAt, provider: id, model });
+            yield* SubscriptionRef.set(running, { audioMode, language, transcriptionProvider });
+            yield* Deferred.succeed(session.started, undefined);
+        }).pipe(Effect.uninterruptible, atomic);
+    });
+
+    const start = Effect.suspend(() => {
+        const refused = refusal();
+        if (refused) return Effect.fail(refused);
+        if (current) return Effect.fail(new AppError({ message: 'A session is already running' }));
+        const session: Current = {
+            scope: Scope.makeUnsafe(),
+            started: Deferred.makeUnsafe(),
+            conversation: undefined,
+            ownWords: [],
+            question: { question: '', kind: 'question' },
+            answerId: undefined,
+            answerCount: 0,
+            hasReportedSave: false,
+        };
+        current = session;
+        return open(session).pipe(
+            Effect.catch(error => end(session, error)),
+            Effect.forkIn(session.scope),
+            Effect.andThen(Effect.interruptible(Deferred.await(session.started)))
+        );
+    }).pipe(Effect.uninterruptible);
+
+    const stop = Effect.suspend(() => (current ? end(current) : Effect.void)).pipe(
+        // Also for those that were ended before and are still closing.
+        Effect.andThen(Effect.timeoutOption(FiberSet.awaitEmpty(closing), STOP_LIMIT)),
+        Effect.asVoid,
+        Effect.withSpan('Session.stop')
+    );
+    // The server scope closes this one too, and there without a limit.
+    yield* Effect.addFinalizer(() => Effect.suspend(() => (current ? Scope.close(current.scope, Exit.void) : Effect.void)));
+
+    const ask: Session['Service']['ask'] = Effect.fn('Session.ask')(function* ({ text, jpeg, source }) {
+        const noSession = new AppError({ message: 'No session is running.' });
+        // Words said while it starts are kept.
+        if (!current?.conversation) return yield* noSession;
+        const { conversation, ownWords } = current;
+        // Both before the question is sent. Afterwards there can be new words, a new error or no session any more.
+        current.ownWords = [];
+        if (state.isError) showStatus(state.status, MESSAGES[state.status]);
+        const lines = ownWords.map(words => `[I said]: ${words}`).join('\n');
+        if (!(yield* conversation.ask({ text: lines ? `${lines}\n\n${text}` : text, jpeg, manual: source !== 'speech' }))) return yield* noSession;
+    });
+
+    return Session.of({
+        start,
+        stop,
+        ask,
+        addOwnWords: text =>
+            Effect.sync(() => {
+                if (current) current.ownWords = [...current.ownWords, text].slice(-MAX_OWN_WORDS);
+            }),
+        report: message => Effect.sync(() => showStatus(state.status, message, true)),
+        events: PubSub.subscribe(published).pipe(
+            Effect.map(subscription => Stream.concat(Stream.succeed({ type: 'snapshot' as const, state }), Stream.fromSubscription(subscription))),
+            // Or something older than the state could come after it.
+            atomic,
+            Stream.unwrap
+        ),
+        running: SubscriptionRef.changes(running),
+    });
+});
+
+export const layer = Layer.effect(Session, make);
