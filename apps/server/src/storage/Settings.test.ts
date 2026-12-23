@@ -31,6 +31,7 @@ const DEFAULTS: SettingsContract = {
     fontSize: 20,
     opacity: 0.95,
     marker: true,
+    hearNames: false,
     theme: 'dark',
     keybinds: DEFAULT_KEYBINDS,
 };
@@ -243,6 +244,22 @@ it.effect(
 );
 
 it.effect(
+    'names from the notes are not sent until the user switches it on',
+    withSettings(folder =>
+        Effect.gen(function* () {
+            const settings = yield* Settings.Settings;
+            for (const preferences of ['{}', '{"hearNames":"yes"}']) {
+                save(folder, 'preferences.json', preferences);
+                assert.isFalse((yield* settings.get).hearNames);
+            }
+            yield* settings.update({ hearNames: true });
+            const afterRestart = Effect.flatMap(Settings.Settings, ({ get }) => get).pipe(Effect.provide(layerFor(folder)));
+            assert.isTrue((yield* afterRestart).hearNames);
+        })
+    )
+);
+
+it.effect(
     'a broken config.json is kept as config.json.broken and history and keys survive',
     withSettings(folder =>
         Effect.gen(function* () {
@@ -381,6 +398,7 @@ it.effect(
                 fontSize: 30,
                 opacity: 0.3,
                 marker: false,
+                hearNames: true,
                 theme: 'nord',
                 keybinds: { ...DEFAULT_KEYBINDS, moveUp: 'Alt+Up' },
             });

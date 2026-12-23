@@ -37,8 +37,8 @@ const serve = Effect.fnUntraced(function* (...replies: ReadonlyArray<Reply>) {
     );
     const address = server.address();
     const url = `http://127.0.0.1:${typeof address === 'object' ? address?.port : ''}/`;
-    const send = (provider: 'openai' | 'groq', language = 'en-US', key = 'secret-key') =>
-        transcribe(new Uint8Array(3200), { provider, key, language, url });
+    const send = (provider: 'openai' | 'groq', language = 'en-US', key = 'secret-key', names: ReadonlyArray<string> = []) =>
+        transcribe(new Uint8Array(3200), { provider, key, language, names, url });
     return { send, requests, received: Effect.promise(() => received.promise), closed: Effect.promise(() => closed.promise) };
 });
 
@@ -72,6 +72,58 @@ it.effect('Groq gets its own fields and invented text is dropped', () =>
         assert.strictEqual(field(text, 'language'), 'zh');
         assert.strictEqual(field(text, 'temperature'), '0');
         assert.strictEqual(field(text, 'response_format'), 'verbose_json');
+    })
+);
+
+const NAMES = ['Priya Raghunathan', 'Kafka'];
+const fields = (text: string | undefined, name: string) =>
+    (text ?? '')
+        .split(`name="${name}"\r\n\r\n`)
+        .slice(1)
+        .map(rest => rest.split('\r')[0]);
+
+it.effect('each service gets the names in its own way, and no field without names', () =>
+    Effect.gen(function* () {
+        const { send, requests } = yield* serve({ body: { text: 'ok' } });
+        yield* send('openai', 'en', 'secret-key', NAMES);
+        yield* send('groq', 'en', 'secret-key', NAMES);
+        // 224 tokens are the most that Groq takes.
+        yield* send(
+            'groq',
+            'en',
+            'secret-key',
+            Array.from({ length: 100 }, (_, index) => `Name${index}`)
+        );
+        yield* send('openai');
+        yield* send('groq');
+        const sent = requests.map(({ text }) => [fields(text, 'keywords[]'), fields(text, 'prompt')]);
+        assert.deepStrictEqual(sent[0], [NAMES, []]);
+        assert.deepStrictEqual(sent[1], [[], ['Priya Raghunathan, Kafka']]);
+        const [prompt = ''] = sent[2]![1]!;
+        assert.match(prompt, /^Name0, .*Name\d+$/);
+        assert.isAtMost(prompt.length, 400);
+        assert.deepStrictEqual(sent.slice(3), [
+            [[], []],
+            [[], []],
+        ]);
+    })
+);
+
+it.effect('a request that fails with names is repeated without them, and the error never shows them', () =>
+    Effect.gen(function* () {
+        for (const first of [{ status: 400, body: { error: { message: 'Bad word Kafka' } } }, { status: 500, body: {} }, 'drop'] as const) {
+            for (const provider of ['openai', 'groq'] as const) {
+                const { send, requests } = yield* serve(first, { body: { text: 'ok' } });
+                assert.strictEqual(yield* send(provider, 'en', 'secret-key', NAMES), 'ok');
+                assert.deepStrictEqual(
+                    requests.map(({ text }) => text.includes('Kafka')),
+                    [true, false]
+                );
+            }
+        }
+        const { send, requests } = yield* serve({ status: 401, body: {} });
+        assert.strictEqual((yield* Effect.flip(send('openai', 'en', 'secret-key', NAMES))).message, 'OpenAI rejected the API key');
+        assert.strictEqual(requests.length, 1);
     })
 );
 

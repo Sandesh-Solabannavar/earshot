@@ -105,7 +105,7 @@ const followRunning = Effect.gen(function* () {
     yield* settle;
     return configs;
 });
-const CONFIG = { audioMode: 'speaker_only', language: 'en-US', transcriptionProvider: 'openai' };
+const CONFIG = { audioMode: 'speaker_only', language: 'en-US', transcriptionProvider: 'openai', names: [] };
 const statusOf = ({ status, message, isError }: SessionState) => [status, message, isError];
 
 /** Lets the other fibers run after every step. Effect does the same by itself after 2048 steps, at any place. */
@@ -784,7 +784,7 @@ it.effect(
                 assert.isTrue(isIdle(state));
                 assert.deepStrictEqual([state.message, state.isError], ['message for signedOut', true]);
                 assert.strictEqual(counts.closed, 1);
-                assert.deepStrictEqual(running, [null, { audioMode: 'speaker_only', language: 'en-US', transcriptionProvider: 'openai' }, null]);
+                assert.deepStrictEqual(running, [null, CONFIG, null]);
                 yield* session.start;
                 assert.strictEqual(counts.open, 2);
             })

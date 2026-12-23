@@ -66,7 +66,7 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
 
         /** Listens until it is interrupted. */
         const listen = Effect.fn('Listener.listen')(function* (config: SessionConfig) {
-            const { audioMode, language, transcriptionProvider: provider } = config;
+            const { audioMode, language, names, transcriptionProvider: provider } = config;
             const key = yield* keyOf(provider);
             const askSpoken = (text: string) => session.ask({ text, source: 'speech' });
             // Ended together, so that nothing is transcribed any more while the recorder still ends.
@@ -89,7 +89,7 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                 const sentences = yield* Queue.sliding<Uint8Array>(MAX_WAITING);
                 tasks.push(
                     Stream.fromQueue(sentences).pipe(
-                        Stream.mapEffect(pcm => Effect.result(transcribe(pcm, { provider, key, language, url: transcriptionUrl })), {
+                        Stream.mapEffect(pcm => Effect.result(transcribe(pcm, { provider, key, language, names, url: transcriptionUrl })), {
                             concurrency: MAX_TRANSCRIPTIONS,
                         }),
                         Stream.runForEach(result => {

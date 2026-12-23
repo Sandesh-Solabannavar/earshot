@@ -36,6 +36,7 @@ const DEFAULT_PREFERENCES = {
     fontSize: 20,
     opacity: 0.95,
     marker: true,
+    hearNames: false,
     theme: 'dark',
 } as const satisfies Contracts.SettingsPatch;
 
@@ -92,6 +93,7 @@ function toSettings(config: FileContent, preferences: FileContent, credentials: 
         fontSize: validOr(fields.fontSize, preferences?.fontSize, DEFAULT_PREFERENCES.fontSize),
         opacity: validOr(fields.opacity, preferences?.backgroundTransparency, DEFAULT_PREFERENCES.opacity),
         marker: validOr(fields.marker, preferences?.marker, DEFAULT_PREFERENCES.marker),
+        hearNames: validOr(fields.hearNames, preferences?.hearNames, DEFAULT_PREFERENCES.hearNames),
         theme: validOr(fields.theme, preferences?.theme, DEFAULT_PREFERENCES.theme),
         keybinds: Record.map(Contracts.DEFAULT_KEYBINDS, (keys, action) => validOr(Schema.String, keybinds?.[action], keys)),
     };
