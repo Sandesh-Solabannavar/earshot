@@ -2,8 +2,8 @@
 import type { SessionState } from '@earshot/contracts';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { aMoment, button, click, open, openMenu, pick, setUp, tearDown } from '../../../test/settings.tsx';
-import { idle, settings } from '../../../test/state.ts';
+import { aMoment, button, click, open, setUp, tearDown } from '../../../test/settings.tsx';
+import { idle, provider, settings } from '../../../test/state.ts';
 import { App } from '../../App.tsx';
 import { setState } from '../../store.ts';
 
@@ -40,11 +40,13 @@ it.each([
     expect(document.activeElement).toBe(opener);
 });
 
-it('opened from a menu, the focus goes back to the button of that menu', async () => {
+it('opened from the list of models, the focus goes back to the button of that list', async () => {
+    setState({ providers: [provider, { ...provider, id: 'codex', name: 'Codex', state: 'signedOut' }] });
     render(<App />);
     const opener = button('Claude m');
-    await openMenu('Claude m');
-    await pick('Models and sign-in');
+    await click('Claude m');
+    await click('Codex Not signed in');
+    await click('Set up Codex');
     await aMoment();
     expect(page()).toBe('Providers');
     expect(document.activeElement).toBe(button('Providers'));

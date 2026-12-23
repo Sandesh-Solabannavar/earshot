@@ -137,10 +137,28 @@ const run = (id, text) => {
     complete('completed');
 };
 
-const model = (id, isDefault) => ({ id, displayName: id.toUpperCase(), isDefault });
+const model = (id, isDefault, efforts = ['low', 'medium', 'high'], defaultReasoningEffort = 'medium') => ({
+    id,
+    displayName: id.toUpperCase(),
+    isDefault,
+    supportedReasoningEfforts: efforts.map(reasoningEffort => ({ reasoningEffort, description: '' })),
+    defaultReasoningEffort,
+});
+const limit = (usedPercent, resetsAt) => ({ usedPercent, windowDurationMins: 300, resetsAt });
 const answers = {
     initialize: () => ({ userAgent: 'fake' }),
-    'model/list': () => ({ data: [...(isNamed('no-luna') ? [] : [model('gpt-6-luna', false)]), model('gpt-old', false), model('gpt-main', true)] }),
+    'model/list': () => ({
+        data: [
+            ...(isNamed('no-luna') ? [] : [model('gpt-6-luna', false)]),
+            model('gpt-old', false, []),
+            model('gpt-main', true, ['medium', 'high'], 'high'),
+        ],
+    }),
+    'account/rateLimits/read': () => ({
+        accountId: 'secret words',
+        rateLimits: { limitId: isNamed('special') ? 'codex_special' : 'codex', primary: limit(100, 4102444800), secondary: null },
+        ...(!isNamed('used-up') && { rateLimitsByLimitId: { codex: { primary: limit(99, 4102444800), secondary: limit(100, 1577836800) } } }),
+    }),
     'thread/start': () => ({ thread: { id: threadId } }),
 };
 

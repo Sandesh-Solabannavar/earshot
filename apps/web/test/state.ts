@@ -3,8 +3,8 @@ import { DEFAULT_KEYBINDS, type SessionState, type SessionSummary, type Settings
 /** With everything a start needs. */
 export const settings: Settings = {
     onboarded: true,
-    provider: 'claude',
-    models: { claude: '', codex: '', antigravity: '' },
+    defaultModel: { provider: 'claude', model: 'm', effort: null },
+    fallbackModel: null,
     transcriptionProvider: 'openai',
     hasKey: { openai: true, groq: false },
     customPrompt: '',
@@ -26,7 +26,6 @@ export const provider = {
     message: '',
     signInCommand: 'claude auth login',
     models: [],
-    selectedModel: 'm',
 } as const;
 /** A saved call, at a local time. */
 export const summary = (id: string, date: string, change: Partial<SessionSummary> = {}): SessionSummary => {

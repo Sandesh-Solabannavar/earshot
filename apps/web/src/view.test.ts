@@ -1,13 +1,37 @@
 import type { Answer, ProviderInfo } from '@earshot/contracts';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { summary } from '../test/state.ts';
-import { answerIndex, canStart, type CardEvent, cardAfter, describeSession, elapsed, formatLength, groupByDay, stepAnswer, themeOf } from './view.ts';
+import { provider, summary } from '../test/state.ts';
+import {
+    answerIndex,
+    canStart,
+    type CardEvent,
+    cardAfter,
+    choiceName,
+    describeSession,
+    elapsed,
+    formatLength,
+    groupByDay,
+    stepAnswer,
+    themeOf,
+} from './view.ts';
 
 // With summer time, from 29 March to 25 October 2026.
 beforeEach(() => vi.stubEnv('TZ', 'Europe/Berlin'));
 afterEach(() => vi.unstubAllEnvs());
 
 const answers = (...ids: string[]): Answer[] => ids.map(id => ({ id, kind: 'question', question: '', text: id, done: true }));
+
+it('names the effort of a model, but not for one without levels', () => {
+    const model = (id: string, efforts: string[]) => ({ id, label: id.toUpperCase(), efforts, defaultEffort: null });
+    const providers = [{ ...provider, models: [model('a', ['low']), model('b', [])] }];
+    const nameOf = (model: string, effort: string | null) => choiceName(providers, { provider: 'claude', model, effort });
+    expect([nameOf('a', 'low'), nameOf('b', 'low'), nameOf('c', 'xhigh'), nameOf('c', null)]).toEqual([
+        'Claude A (Low)',
+        'Claude B',
+        'Claude c (Extra High)',
+        'Claude c',
+    ]);
+});
 
 it('shows a new answer at once only when the newest one was being viewed', () => {
     expect(answerIndex([], null)).toBe(-1);

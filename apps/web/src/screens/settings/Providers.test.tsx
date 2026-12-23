@@ -1,16 +1,16 @@
 // @vitest-environment happy-dom
-import type { ProviderInfo } from '@earshot/contracts';
+import { DEFAULT_MODELS, type ProviderInfo } from '@earshot/contracts';
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { button, choose, click, field, open, setUp, tearDown, type } from '../../../test/settings.tsx';
+import { button, click, field, open, setUp, tearDown, type } from '../../../test/settings.tsx';
 import { provider, settings } from '../../../test/state.ts';
 import { cancelSignIn, refreshProviders, signIn, updateSettings } from '../../client.ts';
-import { getState, setState } from '../../store.ts';
+import { setState } from '../../store.ts';
 
 vi.mock('../../client.ts');
 
 const COMMAND = 'CODEX_HOME="/home/me/x" codex login';
-const claude: ProviderInfo = { ...provider, message: 'Ready', models: [{ id: 'm', label: 'Model M' }] };
+const claude: ProviderInfo = { ...provider, message: 'Ready', models: [{ id: 'm', label: 'Model M', efforts: [], defaultEffort: null }] };
 const codex: ProviderInfo = {
     ...provider,
     id: 'codex',
@@ -18,7 +18,6 @@ const codex: ProviderInfo = {
     state: 'signedOut',
     message: 'Codex is not signed in for this app.',
     signInCommand: COMMAND,
-    selectedModel: 'gpt',
 };
 const antigravity: ProviderInfo = { ...claude, id: 'antigravity', name: 'Antigravity' };
 /** Shows the page with this Codex on it. */
@@ -27,7 +26,6 @@ const openCodex = async (change: Partial<ProviderInfo> = {}) => {
     await open('Providers');
     await click(/^Codex/);
 };
-const radios = () => screen.queryAllByRole('radio').map(radio => [radio.closest('label')!.textContent, radio.getAttribute('aria-checked')]);
 const writeText = vi.fn<(text: string) => Promise<void>>();
 
 beforeEach(() => {
@@ -50,7 +48,7 @@ it('looking at a provider does not choose it', async () => {
     expect(updateSettings).not.toHaveBeenCalled();
 
     await click('Use');
-    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ provider: 'codex' }]]);
+    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ defaultModel: DEFAULT_MODELS.codex }]]);
     // The keyboard goes on where it was.
     expect(document.activeElement).toBe(button('In use'));
     await click('In use');
@@ -66,7 +64,7 @@ it.each<[ProviderInfo['state'], string]>([
     ['noSandbox', 'No sandbox'],
     ['failed', 'Not ready'],
 ])('says the state "%s" in words, also of the one in use when it cannot be used', async (state, word) => {
-    setState({ settings: { ...settings, provider: 'codex' } });
+    setState({ settings: { ...settings, defaultModel: DEFAULT_MODELS.codex } });
     await openCodex({ state });
     expect(button(`Codex ${state === 'ready' ? 'In use' : word}`)).toBeTruthy();
     expect(button('Claude Ready')).toBeTruthy();
@@ -171,34 +169,17 @@ it('a provider that is ready offers to sign in again', async () => {
     expect(screen.getByText('claude auth login')).toBeTruthy();
 });
 
-it('saves a model of the list at once, and only for that provider', async () => {
-    const models = [
-        { id: 'gpt', label: 'GPT' },
-        { id: 'mini', label: 'GPT mini' },
-    ];
-    await openCodex({ state: 'ready', models });
-    expect(radios()).toEqual([
-        ['GPT', 'true'],
-        ['GPT mini', 'false'],
-    ]);
-    await choose('GPT mini');
-    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ models: { ...settings.models, codex: 'mini' } }]]);
-    // Before the server has sent its new list of providers.
-    expect(radios()[1]).toEqual(['GPT mini', 'true']);
-    expect(getState().settings!.provider).toBe('claude');
+it('only Claude takes the name of a model that is not in its list', async () => {
+    await open('Providers');
+    expect(field('Another model')).toBeTruthy();
+    await click('Antigravity Ready');
     expect(screen.queryByLabelText('Another model')).toBe(null);
-});
-
-it('without a list it shows the chosen model and says when the others appear', async () => {
-    await openCodex();
-    expect(radios()).toEqual([['gpt', 'true']]);
-    expect(screen.getByText('The models appear after you sign in.')).toBeTruthy();
 });
 
 it('saves the name of another model only when it was changed, and an empty one goes back to the default', async () => {
     await open('Providers');
     const submit = () => act(async () => void fireEvent.submit(field('Another model').form!));
-    expect(button('Add').disabled).toBe(true);
+    expect(button('Use model').disabled).toBe(true);
     // Leaving the field saves nothing: the emergency erase hides the window, and with it the focus goes.
     type('Another model', 'mi');
     await act(async () => void fireEvent.blur(field('Another model')));
@@ -209,32 +190,26 @@ it('saves the name of another model only when it was changed, and an empty one g
 
     type('Another model', ' mine ');
     await submit();
-    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ models: { ...settings.models, claude: 'mine' } }]]);
-    // It is a choice of its own.
-    expect(radios()).toEqual([
-        ['Model M', 'false'],
-        ['mine', 'true'],
-    ]);
-    await act(async () => setState({ providers: [{ ...claude, selectedModel: 'mine' }] }));
+    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ defaultModel: { provider: 'claude', model: 'mine', effort: null } }]]);
     expect(field('Another model').value).toBe('mine');
     await submit();
     expect(updateSettings).toHaveBeenCalledOnce();
     type('Another model', '');
-    await click('Add');
-    expect(updateSettings).toHaveBeenLastCalledWith({ models: { ...settings.models, claude: '' } });
+    await click('Use model');
+    expect(updateSettings).toHaveBeenLastCalledWith({ defaultModel: DEFAULT_MODELS.claude });
 });
 
 it('a refused model name stays in its field, and a late answer leaves what is typed by then', async () => {
     await open('Providers');
     vi.mocked(updateSettings).mockImplementationOnce(async () => (setState({ error: 'Could not write.' }), false));
     type('Another model', 'mine');
-    await click('Add');
+    await click('Use model');
     expect(field('Another model').value).toBe('mine');
     expect(screen.getByRole('alert').textContent).toBe('Could not write.');
 
     const saved = Promise.withResolvers<boolean>();
     vi.mocked(updateSettings).mockReturnValueOnce(saved.promise);
-    await click('Add');
+    await click('Use model');
     type('Another model', 'mine too');
     await act(async () => saved.resolve(true));
     expect(field('Another model').value).toBe('mine too');

@@ -1,4 +1,12 @@
-import { type Answer, AppError, type SessionEvent, type SessionRecord, type SessionState, type Settings as AppSettings } from '@earshot/contracts';
+import {
+    type Answer,
+    AppError,
+    type ModelChoice,
+    type SessionEvent,
+    type SessionRecord,
+    type SessionState,
+    type Settings as AppSettings,
+} from '@earshot/contracts';
 import * as Clock from 'effect/Clock';
 import * as Context from 'effect/Context';
 import * as Deferred from 'effect/Deferred';
@@ -13,6 +21,7 @@ import * as Scope from 'effect/Scope';
 import * as Stream from 'effect/Stream';
 import * as SubscriptionRef from 'effect/SubscriptionRef';
 import { STOP_LIMIT } from '../process/lineProcess.ts';
+import type { OutOfUsage, ProviderError } from '../provider/Provider.ts';
 import * as Providers from '../provider/Providers.ts';
 import * as History from '../storage/History.ts';
 import { JsonFiles } from '../storage/jsonFile.ts';
@@ -22,7 +31,19 @@ import { systemPrompt } from './prompts.ts';
 
 const MAX_OWN_WORDS = 10;
 const IDLE: SessionState = { status: 'idle', message: '', isError: false, startedAt: null, provider: null, model: null, answers: [] };
+const NOT_READY: ReadonlyArray<ProviderError['kind']> = ['notInstalled', 'signedOut', 'noSandbox'];
 const MESSAGES = { idle: '', starting: '', listening: 'Listening...', answering: 'Answering...' };
+
+/** "14:05", or "Jan 5, 14:05" on another day. */
+function timeText(time: number, now: number) {
+    const isToday = new Date(time).toDateString() === new Date(now).toDateString();
+    return new Date(time).toLocaleString('en-US', {
+        ...(!isToday && { month: 'short', day: 'numeric' }),
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+    });
+}
 
 export type SessionConfig = Pick<AppSettings, 'audioMode' | 'language' | 'transcriptionProvider'>;
 
@@ -134,11 +155,36 @@ const make = Effect.gen(function* () {
         atomic
     );
 
+    /**
+     * When this cannot be found out, the model counts as usable: a start must not fail because of it.
+     * `notReady` is the result for a provider that could not start at all.
+     */
+    const outOfUsage = ({ provider, model }: ModelChoice, notReady: OutOfUsage | null) =>
+        Effect.suspend(() => providers.get(provider).outOfUsage(model)).pipe(
+            Effect.timeout('15 seconds'),
+            Effect.catch(error => Effect.succeed('kind' in error && NOT_READY.includes(error.kind) ? notReady : null)),
+            Effect.catchDefect(() => Effect.succeed(null))
+        );
+
+    /** The fallback, when the default model is out of usage and the fallback is not. `reason` is for the user then. */
+    const choose = Effect.fn('Session.choose')(function* (chosen: ModelChoice, fallback: ModelChoice | null) {
+        const asChosen = { choice: chosen, reason: undefined };
+        if (!fallback) return asChosen;
+        showState({ ...IDLE, status: 'starting', message: 'Checking your usage...', provider: chosen.provider, model: chosen.model });
+        const limit = yield* outOfUsage(chosen, null);
+        if (!limit) return asChosen;
+        const state = (yield* providers.list).find(({ id }) => id === fallback.provider)?.state;
+        if ((state !== 'ready' && state !== 'checking') || (yield* outOfUsage(fallback, { until: null }))) return asChosen;
+        const until = limit.until === null ? '' : ` until ${timeText(limit.until, yield* Clock.currentTimeMillis)}`;
+        return { choice: fallback, reason: `Your default model is out of usage${until}.` };
+    });
+
     const open = Effect.fn('Session.open')(function* (session: Current) {
-        const { provider: id, models, profile, customPrompt, audioMode, language, transcriptionProvider } = yield* settings.get;
+        const { defaultModel, fallbackModel, profile, customPrompt, audioMode, language, transcriptionProvider } = yield* settings.get;
         yield* Settings.checkPromptSize(customPrompt);
+        const { choice, reason } = yield* choose(defaultModel, fallbackModel);
+        const { provider: id, model, effort } = choice;
         const provider = providers.get(id);
-        const model = models[id].trim() || provider.defaultModel;
         const createdAt = yield* Clock.currentTimeMillis;
         let record: SessionRecord = {
             sessionId: createdAt.toString(),
@@ -151,7 +197,8 @@ const make = Effect.gen(function* () {
             conversationHistory: [],
             screenAnalysisHistory: [],
         };
-        showState({ ...IDLE, status: 'starting', message: `Starting ${provider.name}...`, provider: id, model });
+        const starting = `Starting ${provider.name}...`;
+        showState({ ...IDLE, status: 'starting', message: reason ? `${reason} ${starting}` : starting, provider: id, model });
 
         const save = Effect.fn('Session.save')(function* (question: string, answer: string, isScreen: boolean) {
             const timestamp = yield* Clock.currentTimeMillis;
@@ -211,7 +258,13 @@ const make = Effect.gen(function* () {
             }
         });
 
-        const conversation = yield* makeConversation({ provider, model, systemPrompt: systemPrompt(profile, customPrompt), onEvent: handle }).pipe(
+        const conversation = yield* makeConversation({
+            provider,
+            model,
+            effort,
+            systemPrompt: systemPrompt(profile, customPrompt),
+            onEvent: handle,
+        }).pipe(
             Scope.provide(session.scope),
             Effect.mapError(({ message }) => new AppError({ message })),
             // An unexpected exception. It could quote the prompt, so it is dropped.
@@ -223,7 +276,9 @@ const make = Effect.gen(function* () {
             if (current !== session) return;
             // Not before, or the new state would hide the answer to a question that came in between.
             session.conversation = conversation;
-            showState({ ...IDLE, status: 'listening', message: MESSAGES.listening, startedAt, provider: id, model });
+            // It stays until the first question.
+            const message = reason ? `${reason} The fallback model answers.` : MESSAGES.listening;
+            showState({ ...IDLE, status: 'listening', message, startedAt, provider: id, model });
             yield* SubscriptionRef.set(running, { audioMode, language, transcriptionProvider });
             yield* Deferred.succeed(session.started, undefined);
         }).pipe(Effect.uninterruptible, atomic);

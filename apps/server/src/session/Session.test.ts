@@ -24,22 +24,24 @@ const jpeg = new Uint8Array([1]);
 const errorOf = (kind: ProviderError['kind']) => new ProviderError({ kind, message: `message for ${kind}` });
 
 /** A provider whose answers the test gives piece by piece. */
-function makeFake(options: { open?: Effect.Effect<void, ProviderError>; close?: Effect.Effect<void> } = {}) {
+function makeFake(
+    options: { id?: Provider['id']; outOfUsage?: Provider['outOfUsage']; open?: Effect.Effect<void, ProviderError>; close?: Effect.Effect<void> } = {}
+) {
     const asked: string[] = [];
     const prompts: string[] = [];
     const counts = { open: 0, closed: 0 };
     let answer: Queue.Queue<string, ProviderError | Cause.Done>;
     const provider: Provider = {
-        id: 'claude',
-        name: 'Fake',
-        defaultModel: 'default',
+        id: options.id ?? 'claude',
+        name: options.id ?? 'Fake',
+        outOfUsage: options.outOfUsage ?? (() => Effect.succeed(null)),
         signInCommand: 'fake login',
         remembersInterrupted: false,
         check: Effect.succeed([]),
-        open: ({ model, systemPrompt }) =>
+        open: ({ model, effort, systemPrompt }) =>
             Effect.gen(function* () {
                 counts.open++;
-                prompts.push(`${model}: ${systemPrompt}`);
+                prompts.push(`${model} ${effort}: ${systemPrompt}`);
                 yield* Effect.addFinalizer(() => Effect.map(options.close ?? Effect.void, () => void counts.closed++));
                 yield* options.open ?? Effect.void;
                 return {
@@ -142,7 +144,7 @@ it.effect(
                     ['started', 'A session is already running']
                 );
                 assert.strictEqual(counts.open, 1);
-                assert.include(prompts[0], 'claude-sonnet-5-6: The user is in a job interview');
+                assert.include(prompts[0], 'claude-sonnet-5-6 medium: The user is in a job interview');
 
                 const { status, message, isError, startedAt, provider: id, model } = yield* currentState;
                 assert.deepStrictEqual(
@@ -221,6 +223,106 @@ it.effect(
         })
     )
 );
+
+const CODEX = { provider: 'codex', model: 'gpt-x', effort: 'high' } as const;
+/** Both out of usage until a time, not at all, or with a reading that goes wrong. Gives the models that were opened, and what was shown. */
+const startWithFallback = (first: ReturnType<Provider['outOfUsage']>, second: ReturnType<Provider['outOfUsage']>, check = Effect.succeed([])) =>
+    withFolder(folder => {
+        const read: string[] = [];
+        const reading = (result: typeof first) => (model: string) => Effect.suspend(() => (read.push(model), result));
+        const claude = makeFake({ outOfUsage: reading(first) });
+        const codex = makeFake({ id: 'codex', outOfUsage: reading(second) });
+        return Effect.gen(function* () {
+            yield* (yield* Settings.Settings).update({ fallbackModel: CODEX });
+            yield* (yield* Providers.Providers).refresh;
+            const events = yield* follow;
+            const starting = yield* Effect.forkChild((yield* Session.Session).start);
+            yield* until(() => read.length > 0);
+            yield* TestClock.adjust('15 seconds');
+            yield* Fiber.join(starting);
+            yield* settle;
+            const { provider, model, message } = yield* currentState;
+            const messages = events.flatMap(({ event }) => (event.type === 'snapshot' ? [event.state.message] : []));
+            return { read, opened: [...claude.prompts, ...codex.prompts].map(prompt => prompt.split(':')[0]), provider, model, message, messages };
+        }).pipe(
+            Effect.provide(
+                Session.layer.pipe(
+                    Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([claude.provider, { ...codex.provider, check }]))),
+                    Layer.provideMerge(storage(folder))
+                )
+            )
+        );
+    })();
+
+it.effect('starts with the fallback model while the default one is out of usage, and says so until the first question', () =>
+    Effect.gen(function* () {
+        const started = yield* startWithFallback(Effect.succeed({ until: new Date(1970, 5, 1, 14, 5).getTime() }), Effect.succeed(null));
+        const reason = 'Your default model is out of usage until Jun 1, 14:05.';
+        assert.deepStrictEqual(started, {
+            read: ['claude-sonnet-5-6', 'gpt-x'],
+            opened: ['gpt-x high'],
+            provider: 'codex',
+            model: 'gpt-x',
+            message: `${reason} The fallback model answers.`,
+            messages: ['', 'Checking your usage...', `${reason} Starting codex...`, `${reason} The fallback model answers.`],
+        });
+        // Nobody knows until when.
+        const { message } = yield* startWithFallback(Effect.succeed({ until: null }), Effect.succeed(null));
+        assert.strictEqual(message, 'Your default model is out of usage. The fallback model answers.');
+    })
+);
+
+const usedUp = Effect.succeed({ until: null });
+const unreadable = Effect.fail(errorOf('failed'));
+it.effect.each<[string, ...Parameters<typeof startWithFallback>]>([
+    ['it has usage left', Effect.succeed(null), Effect.succeed(null)],
+    ['the fallback is out of usage too', usedUp, usedUp],
+    ['the usage cannot be read', unreadable, Effect.succeed(null)],
+    ['reading the usage breaks', Effect.die('a private detail'), Effect.succeed(null)],
+    ['reading the usage takes too long', Effect.never, Effect.succeed(null)],
+    ['the fallback turns out to be signed out', usedUp, Effect.fail(errorOf('signedOut'))],
+    ['the fallback is not signed in', usedUp, Effect.succeed(null), Effect.fail(errorOf('signedOut')) as never],
+])('starts with the default model when %s', ([, ...how]) =>
+    Effect.gen(function* () {
+        const { opened, provider, message } = yield* startWithFallback(...how);
+        assert.deepStrictEqual([opened, provider, message], [['claude-sonnet-5-6 medium'], 'claude', 'Listening...']);
+    })
+);
+
+it.effect('stop ends the start while it still looks at the usage', () => {
+    let isReading = false;
+    const { provider, counts } = makeFake({ outOfUsage: () => Effect.suspend(() => ((isReading = true), Effect.never)) });
+    return withFolder(folder =>
+        withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                yield* (yield* Settings.Settings).update({ fallbackModel: CODEX });
+                const session = yield* Session.Session;
+                const starting = yield* Effect.forkChild(session.start);
+                yield* until(() => isReading);
+                yield* session.stop;
+                yield* Fiber.join(starting);
+                assert.isTrue(isIdle(yield* currentState));
+                assert.strictEqual(counts.open, 0);
+            })
+        )
+    )();
+});
+
+it.effect('does not look at the usage without a fallback model', () => {
+    const { provider, counts } = makeFake({ outOfUsage: () => Effect.die('not asked in this test') });
+    return withFolder(folder =>
+        withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                yield* (yield* Session.Session).start;
+                assert.strictEqual(counts.open, 1);
+            })
+        )
+    )();
+});
 
 it.effect(
     'refuses to start with a custom context over the limit from an old file',

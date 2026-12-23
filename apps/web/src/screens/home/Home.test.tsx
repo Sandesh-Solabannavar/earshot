@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { DEFAULT_KEYBINDS, type ProviderInfo } from '@earshot/contracts';
+import { DEFAULT_KEYBINDS, DEFAULT_MODELS, type ProviderInfo } from '@earshot/contracts';
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { button, click, minimize, quit, setUp, tearDown } from '../../../test/settings.tsx';
@@ -23,7 +23,7 @@ it('says what is ready', () => {
 
 it('what is missing links to its page', async () => {
     const codex: ProviderInfo = { ...provider, id: 'codex', name: 'Codex', state: 'signedOut', message: 'Run "codex login".' };
-    setState({ providers: [provider, codex], settings: { ...settings, provider: 'codex', transcriptionProvider: 'groq' } });
+    setState({ providers: [provider, codex], settings: { ...settings, defaultModel: DEFAULT_MODELS.codex, transcriptionProvider: 'groq' } });
     render(<App />);
     expect(button('Start session').disabled).toBe(true);
     await click('Add a Groq key');

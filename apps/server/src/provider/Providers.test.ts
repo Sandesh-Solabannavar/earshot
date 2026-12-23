@@ -8,7 +8,6 @@ import * as Fiber from 'effect/Fiber';
 import * as Layer from 'effect/Layer';
 import * as TestClock from 'effect/testing/TestClock';
 import { settle, storage, withFolder } from '../../test/storage.ts';
-import * as Settings from '../storage/Settings.ts';
 import { type Provider, ProviderError } from './Provider.ts';
 import * as Providers from './Providers.ts';
 
@@ -17,13 +16,15 @@ const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
 const fake = (id: ProviderId, check: Provider['check']): Provider => ({
     id,
     name: NAMES[id],
-    defaultModel: `${id}-default`,
+    outOfUsage: () => Effect.succeed(null),
     signInCommand: `${id} login`,
     remembersInterrupted: true,
     check,
     open: () => Effect.die('not opened in this test'),
 });
-const modelsOf = (id: ProviderId) => [{ id: `${id}-1`, label: `${id} one` }];
+/** Of version 0.0.4, which did not know the efforts. */
+const OLD = '{"models":{"claude":[{"id":"opus","label":"Opus"}],"codex":[],"antigravity":[]}}';
+const modelsOf = (id: ProviderId) => [{ id: `${id}-1`, label: `${id} one`, efforts: ['low'], defaultEffort: 'low' }];
 const ready = (id: ProviderId) => fake(id, Effect.succeed(modelsOf(id)));
 
 const withProviders = <A, E, R>(folder: string, providers: ReadonlyArray<Provider>, test: Effect.Effect<A, E, R>) =>
@@ -65,7 +66,6 @@ it.effect(
                         message: 'Ready',
                         signInCommand: 'claude login',
                         models: modelsOf('claude'),
-                        selectedModel: 'claude-sonnet-5-6',
                     });
                     assert.deepStrictEqual(
                         first.map(({ state }) => state),
@@ -128,30 +128,12 @@ it.effect(
 );
 
 it.effect(
-    'shows the chosen model, else the default one',
-    withFolder(folder =>
-        withProviders(
-            folder,
-            [ready('claude'), ready('codex')],
-            Effect.gen(function* () {
-                const settings = yield* Settings.Settings;
-                yield* settings.update({ models: { claude: 'my-model', codex: ' ', antigravity: '' } });
-                assert.deepStrictEqual(
-                    (yield* list).map(({ selectedModel }) => selectedModel),
-                    ['my-model', 'codex-default']
-                );
-            })
-        )
-    )
-);
-
-it.effect(
     'ignores a cache that is broken, outdated or unreadable',
     withFolder(folder =>
         Effect.gen(function* () {
             const path = join(folder, 'providers.json');
             mkdirSync(folder);
-            for (const text of ['{"models":', '[]', '{"claude":"ready"}', '{"models":{"claude":"x"}}', '{"models":{"other":[]}}']) {
+            for (const text of ['{"models":', '[]', '{"claude":"ready"}', '{"models":{"claude":"x"}}', '{"models":{"other":[]}}', OLD]) {
                 writeFileSync(path, text);
                 const [claude] = yield* withProviders(folder, [ready('claude')], Effect.andThen(list, refresh));
                 assert.strictEqual(claude!.state, 'ready');

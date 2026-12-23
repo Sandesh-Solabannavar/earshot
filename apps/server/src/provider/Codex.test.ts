@@ -48,7 +48,7 @@ const named = (name: string) => copyProgram(FAKE, folder, name);
 const signInCommand = (home: string) => (isWindows ? null : `CODEX_HOME="${home}" codex login`);
 const signInMessage = (home: string) =>
     `Codex is not signed in for this app. ${isWindows ? 'Sign in under Settings, Providers' : `Run ${signInCommand(home)} in a terminal`}.`;
-const input = { model: 'gpt-6-luna', systemPrompt: 'prompt' };
+const input = { model: 'gpt-6-luna', effort: 'low', systemPrompt: 'prompt' };
 const open = Effect.suspend(() => codex().open(input));
 
 interface Entry {
@@ -150,6 +150,28 @@ it.live('falls back to the default model when gpt-6-luna is not listed', () =>
         assert.strictEqual(paramsOf('thread/start')?.model, 'gpt-main');
         yield* codex(command).open({ ...input, model: 'gpt-old' });
         assert.strictEqual(paramsOf('thread/start')?.model, 'gpt-old');
+    })
+);
+
+it.live.each<readonly [string, string, string | undefined]>([
+    ['gpt-6-luna', 'high', 'high'],
+    // Not one of its levels.
+    ['gpt-6-luna', 'ultra', 'low'],
+    ['gpt-main', 'low', 'high'],
+    ['gpt-old', 'low', undefined],
+])('asks a model with one of its levels: %s', ([model, effort, asked]) =>
+    Effect.gen(function* () {
+        yield* answersNext(yield* codex().open({ ...input, model, effort }));
+        assert.strictEqual(paramsOf('turn/start')?.effort, asked);
+    })
+);
+
+it.live('knows when the subscription is used up', () =>
+    Effect.gen(function* () {
+        assert.isNull(yield* codex().outOfUsage('gpt-6-luna'));
+        assert.deepStrictEqual(yield* codex(named('used-up')).outOfUsage('gpt-6-luna'), { until: Date.parse('2100-01-01') });
+        // Only the limit of one special model.
+        assert.isNull(yield* codex(named('used-up-special')).outOfUsage('gpt-6-luna'));
     })
 );
 
@@ -334,9 +356,9 @@ it.live('closing the scope ends the process', () =>
 it.live('check gives the models', () =>
     Effect.gen(function* () {
         assert.deepStrictEqual(yield* codex().check, [
-            { id: 'gpt-6-luna', label: 'GPT-6-LUNA' },
-            { id: 'gpt-old', label: 'GPT-OLD' },
-            { id: 'gpt-main', label: 'GPT-MAIN' },
+            { id: 'gpt-6-luna', label: 'GPT-6-LUNA', efforts: ['low', 'medium', 'high'], defaultEffort: 'low' },
+            { id: 'gpt-old', label: 'GPT-OLD', efforts: [], defaultEffort: null },
+            { id: 'gpt-main', label: 'GPT-MAIN', efforts: ['medium', 'high'], defaultEffort: 'high' },
         ]);
         assert.isUndefined(paramsOf('turn/start'));
     })

@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import type { Model } from '@earshot/contracts';
 import type * as Cause from 'effect/Cause';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
+import * as Option from 'effect/Option';
 import * as Queue from 'effect/Queue';
 import * as Schema from 'effect/Schema';
 import * as Stream from 'effect/Stream';
 import { claudeEnvironment } from '../process/environment.ts';
 import { runCommand, startLineProcess } from '../process/lineProcess.ts';
 import { findProgram } from '../process/sandbox.ts';
-import { type Provider, ProviderError, type ProviderSession, TERMINAL } from './Provider.ts';
+import { describeModel, type Provider, ProviderError, type ProviderSession, TERMINAL, usedUp } from './Provider.ts';
 
 // Call audio is untrusted, so everything that could act on the computer is off.
 const SAFE_ARGS = [
@@ -24,16 +26,16 @@ const SAFE_ARGS = [
     ...['--setting-sources', ''],
     '--disable-slash-commands',
     '--no-session-persistence',
-    ...['--effort', 'medium'],
 ];
 
 const SIGN_IN_COMMAND = 'claude auth login';
 
+/** For a Claude Code that does not tell its models. */
 const MODELS = [
     { id: 'claude-sonnet-5-6', label: 'Sonnet 5.6' },
-    { id: 'haiku', label: 'Haiku' },
-    { id: 'opus', label: 'Opus' },
-];
+    { id: 'claude-opus-5-6', label: 'Opus 5.6' },
+    { id: 'claude-haiku-5-5', label: 'Haiku 5.5' },
+].map(model => describeModel({ ...model, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }, 'medium'));
 
 /** Everything else, also what a later CLI adds, counts as a tool. */
 const SAFE_BLOCKS = ['text', 'thinking', 'redacted_thinking'];
@@ -59,6 +61,41 @@ const Result = Schema.Struct({
     terminal_reason: Schema.optional(Schema.NullOr(Schema.String)),
 });
 const parseResult = Schema.decodeUnknownEffect(Result);
+
+const decodeControl = Schema.decodeUnknownOption(
+    Schema.fromJsonString(
+        Schema.Struct({ type: Schema.Literal('control_response'), response: Schema.Struct({ response: Schema.optional(Schema.Unknown) }) })
+    )
+);
+const parseModels = Schema.decodeUnknownEffect(
+    Schema.Struct({
+        models: Schema.Array(
+            Schema.Struct({
+                value: Schema.String,
+                resolvedModel: Schema.optional(Schema.NullOr(Schema.String)),
+                displayName: Schema.String,
+                supportedEffortLevels: Schema.optional(Schema.NullOr(Schema.Array(Schema.String))),
+            })
+        ),
+    })
+);
+const Limit = Schema.Struct({
+    utilization: Schema.optional(Schema.NullOr(Schema.Finite)),
+    resets_at: Schema.optional(Schema.NullOr(Schema.String)),
+});
+const parseUsage = Schema.decodeUnknownEffect(
+    Schema.Struct({
+        rate_limits: Schema.optional(
+            Schema.NullOr(
+                Schema.Struct({
+                    five_hour: Schema.optional(Schema.NullOr(Limit)),
+                    seven_day: Schema.optional(Schema.NullOr(Limit)),
+                    model_scoped: Schema.optional(Schema.NullOr(Schema.Array(Schema.Struct({ ...Limit.fields, display_name: Schema.String })))),
+                })
+            )
+        ),
+    })
+);
 
 const loggedIn = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ loggedIn: Schema.Boolean })));
 
@@ -127,12 +164,57 @@ export const makeClaude = ({ command = 'claude', workDir }: { readonly command?:
         );
         if (!status.loggedIn)
             return yield* new ProviderError({ kind: 'signedOut', message: `Claude is signed out. Run "${SIGN_IN_COMMAND}" in ${TERMINAL}.` });
-        return MODELS;
+        return yield* Effect.orElseSucceed(listModels, () => MODELS);
     });
 
-    const open: Provider['open'] = Effect.fn('Claude.open')(function* ({ model, systemPrompt }) {
+    /** Asks Claude Code itself, not a model. */
+    const control = Effect.fnUntraced(
+        function* (subtype: string) {
+            const { lines, write } = yield* Effect.flatMap(input(SAFE_ARGS), startLineProcess);
+            yield* write(JSON.stringify({ type: 'control_request', request_id: subtype, request: { subtype } }));
+            const answer = yield* lines.pipe(
+                Stream.map(line => decodeControl(line)),
+                Stream.filter(Option.isSome),
+                Stream.runHead
+            );
+            return Option.getOrUndefined(Option.flatten(answer))?.response.response;
+        },
+        Effect.scoped,
+        // Its message can be raw stderr.
+        Effect.mapError(error => (error.kind === 'stopped' ? stopped : error)),
+        Effect.timeoutOrElse({ duration: '15 seconds', orElse: () => Effect.fail(stopped) })
+    );
+
+    const listModels = Effect.gen(function* () {
+        const { models } = yield* Effect.flatMap(control('initialize'), parseModels);
+        const listed = new Map<string, Model>();
+        // The first one only says which of the others Claude Code would take. Two names can mean the same model.
+        for (const { value, resolvedModel, displayName, supportedEffortLevels } of models) {
+            const id = resolvedModel ?? value;
+            if (value === 'default' || listed.has(id)) continue;
+            listed.set(id, describeModel({ id, label: displayName, efforts: supportedEffortLevels ?? [] }, 'medium'));
+        }
+        return listed.size > 0 ? [...listed.values()] : MODELS;
+    });
+
+    const outOfUsage: Provider['outOfUsage'] = Effect.fn('Claude.outOfUsage')(function* (model) {
+        const { rate_limits: limits } = yield* Effect.catchTag(Effect.flatMap(control('get_usage'), parseUsage), 'SchemaError', () => stopped);
+        // Some limits are only for one kind of model, such as "Opus" or "Opus 5.6".
+        const ofModel =
+            limits?.model_scoped?.filter(({ display_name }) => model.includes(display_name.toLowerCase().replace(/[^a-z0-9]+/g, '-'))) ?? [];
+        return yield* usedUp(
+            [limits?.five_hour, limits?.seven_day, ...ofModel].flatMap(limit =>
+                limit ? [{ usedPercent: limit.utilization ?? 0, resetsAt: limit.resets_at ? Date.parse(limit.resets_at) : null }] : []
+            )
+        );
+    });
+
+    const open: Provider['open'] = Effect.fn('Claude.open')(function* ({ model, effort, systemPrompt }) {
         const prompt = yield* promptArgs(systemPrompt);
-        const { lines, write } = yield* Effect.flatMap(input([...SAFE_ARGS, '--model', model, ...prompt]), startLineProcess);
+        const { lines, write } = yield* Effect.flatMap(
+            input([...SAFE_ARGS, '--model', model, ...(effort ? ['--effort', effort] : []), ...prompt]),
+            startLineProcess
+        );
         let active: Turn | undefined;
         let isGone = false;
         let interruptId = 0;
@@ -248,10 +330,10 @@ export const makeClaude = ({ command = 'claude', workDir }: { readonly command?:
     return {
         id: 'claude',
         name: 'Claude',
-        defaultModel: 'claude-sonnet-5-6',
         signInCommand: SIGN_IN_COMMAND,
         remembersInterrupted: true,
         check,
+        outOfUsage,
         open,
     };
 };

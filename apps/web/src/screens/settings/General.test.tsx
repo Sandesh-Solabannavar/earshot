@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
+import { DEFAULT_MODELS, type ProviderInfo } from '@earshot/contracts';
 import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { settings } from '../../../test/state.ts';
-import { click, field, open, select, setUp, tearDown } from '../../../test/settings.tsx';
+import { provider, settings } from '../../../test/state.ts';
+import { aMoment, button, choose, click, field, open, select, setUp, tearDown } from '../../../test/settings.tsx';
 import { updateSettings } from '../../client.ts';
 import { getState, setState } from '../../store.ts';
 
@@ -17,6 +18,56 @@ const moveSlider = (slider: HTMLInputElement, value: string) =>
         slider.dispatchEvent(new Event('input', { bubbles: true }));
     });
 const letGo = (slider: HTMLInputElement) => act(async () => void slider.dispatchEvent(new Event('change', { bubbles: true })));
+
+const codex: ProviderInfo = {
+    ...provider,
+    id: 'codex',
+    name: 'Codex',
+    models: [{ id: 'luna', label: 'GPT-6 Luna', efforts: ['low', 'high'], defaultEffort: 'low' }],
+};
+
+it('saves a fallback model with its effort, and takes it away again', async () => {
+    setState({ providers: [provider, codex] });
+    await open('General');
+    expect(screen.queryByRole('button', { name: 'Reset fallback model' })).toBe(null);
+    await click('Fallback model: None');
+    await click('Codex');
+    await choose('GPT-6 Luna');
+    await choose('High');
+    expect(vi.mocked(updateSettings).mock.calls).toEqual([
+        [{ fallbackModel: { provider: 'codex', model: 'luna', effort: 'low' } }],
+        [{ fallbackModel: { provider: 'codex', model: 'luna', effort: 'high' } }],
+    ]);
+    await act(async () => void fireEvent.keyDown(document.activeElement!, { key: 'Escape' }));
+    await aMoment();
+    // Only the list of models is closed.
+    expect(button('Fallback model: Codex GPT-6 Luna (High)')).toBeTruthy();
+    await click('Reset fallback model');
+    expect(updateSettings).toHaveBeenLastCalledWith({ fallbackModel: null });
+    expect(document.activeElement).toBe(button('Fallback model: None'));
+});
+
+it('the model for new sessions goes back to the first one', async () => {
+    await open('General');
+    expect(button('Model: Claude m')).toBeTruthy();
+    await click('Reset model');
+    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ defaultModel: DEFAULT_MODELS.claude }]]);
+    expect(screen.queryByRole('button', { name: 'Reset model' })).toBe(null);
+});
+
+it('says when the provider of a model cannot be used, and leads to its page', async () => {
+    setState({
+        settings: { ...settings, fallbackModel: DEFAULT_MODELS.codex },
+        providers: [provider, { ...codex, state: 'signedOut', models: [] }],
+    });
+    await open('General');
+    expect(screen.getByText('. Codex: not signed in')).toBeTruthy();
+    await click('Fallback model: Codex gpt-6-luna (Low)');
+    await click('Set up Codex');
+    await aMoment();
+    expect(screen.getByRole('heading', { level: 4, name: 'Codex' })).toBeTruthy();
+    expect(document.activeElement).toBe(button('Providers'));
+});
 
 it('shows the opacity while the slider moves and saves it when it is let go', async () => {
     setState({ settings: { ...settings, opacity: 0 } });

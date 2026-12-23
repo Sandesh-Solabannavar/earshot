@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { hostname, tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_MODELS } from '@earshot/contracts';
 import * as Effect from 'effect/Effect';
 import * as Queue from 'effect/Queue';
 import * as Stream from 'effect/Stream';
@@ -58,8 +59,8 @@ const checkProvider = Effect.fn(function* (provider: Provider) {
             })),
     };
     const conversation = yield* makeConversation({
+        ...DEFAULT_MODELS[provider.id],
         provider: observed,
-        model: provider.defaultModel,
         systemPrompt: PROMPT,
         onEvent: event => Queue.offer(events, event),
     });

@@ -1,4 +1,4 @@
-import type { ProviderInfo, Settings } from '@earshot/contracts';
+import { DEFAULT_MODELS, type ProviderId, type ProviderInfo, type Settings } from '@earshot/contracts';
 import { Check } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
@@ -81,7 +81,7 @@ export function FirstStart({
     const [isSaving, setSaving] = useState(false);
     const keyRow = useRef<HTMLDivElement>(null);
     const ready = providers.filter(({ state }) => state === 'ready');
-    const isChosenReady = ready.some(({ id }) => id === settings.provider);
+    const isChosenReady = ready.some(({ id }) => id === settings.defaultModel.provider);
     const service = settings.transcriptionProvider;
     const hasKey = settings.hasKey[service];
     const aboutYou = draft ?? settings.customPrompt;
@@ -115,8 +115,8 @@ export function FirstStart({
                             <NativeSelect
                                 aria-label="Answer with"
                                 className="border-transparent bg-secondary font-semibold"
-                                value={isChosenReady ? settings.provider : ''}
-                                onChange={({ target }) => save({ provider: target.value as Settings['provider'] })}
+                                value={isChosenReady ? settings.defaultModel.provider : ''}
+                                onChange={({ target }) => save({ defaultModel: DEFAULT_MODELS[target.value as ProviderId] })}
                             >
                                 {!isChosenReady && (
                                     <NativeSelectOption value="" disabled>

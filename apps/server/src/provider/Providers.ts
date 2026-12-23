@@ -12,7 +12,6 @@ import * as Semaphore from 'effect/Semaphore';
 import { ServerConfig } from '../config.ts';
 import { STOP_LIMIT } from '../process/lineProcess.ts';
 import { JsonFiles } from '../storage/jsonFile.ts';
-import * as Settings from '../storage/Settings.ts';
 import { makeAntigravity } from './Antigravity.ts';
 import { makeClaude } from './Claude.ts';
 import { makeCodex } from './Codex.ts';
@@ -45,7 +44,6 @@ interface Check {
 
 export const make = Effect.fn('Providers.make')(function* (providers: ReadonlyArray<Provider>) {
     const path = join((yield* ServerConfig).configDir, 'providers.json');
-    const settings = yield* Settings.Settings;
     const { readJson, writeJson, keepConfigVersion, exclusive, refusal } = yield* JsonFiles;
     const running = yield* FiberHandle.make<void, never>();
     const signingIn = yield* FiberHandle.make<void, AppError>();
@@ -89,15 +87,7 @@ export const make = Effect.fn('Providers.make')(function* (providers: ReadonlyAr
         { onlyIfMissing: true }
     );
 
-    const list = Effect.map(settings.get, ({ models }) =>
-        providers.map(({ id, name, defaultModel, signInCommand }) => ({
-            id,
-            name,
-            signInCommand,
-            ...checks.get(id)!,
-            selectedModel: models[id].trim() || defaultModel,
-        }))
-    );
+    const list = Effect.sync(() => providers.map(({ id, name, signInCommand }) => ({ id, name, signInCommand, ...checks.get(id)! })));
 
     const signIn = Effect.fn('Providers.signIn')(function* (id: ProviderId) {
         const { name, signIn = Effect.void } = get(id);

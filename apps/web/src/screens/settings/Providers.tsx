@@ -1,9 +1,8 @@
-import type { ProviderId, ProviderInfo, Settings } from '@earshot/contracts';
+import { DEFAULT_MODELS, type ProviderId, type ProviderInfo, type Settings } from '@earshot/contracts';
 import { Check } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { Input } from '@/components/ui/input.tsx';
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group.tsx';
 import { cancelSignIn, refreshProviders, signIn, updateSettings } from '../../client.ts';
 import { useStore } from '../../store.ts';
 import { PROVIDER_STATES } from '../../view.ts';
@@ -64,21 +63,28 @@ function SignIn({ id }: { id: ProviderId }) {
     );
 }
 
-/** `custom` is the chosen model when it is not in the list, or empty. */
-function OtherModel({ custom, onSave }: { custom: string; onSave: (model: string) => Promise<boolean> }) {
+/** For a Claude model that is not in the list. */
+function OtherModel({ provider, chosen }: { provider: ProviderInfo; chosen: Settings['defaultModel'] }) {
+    // Without a list yet, nobody knows whether the name is one of it.
+    const isListed = provider.models.length === 0 || provider.models.some(({ id }) => id === chosen.model);
+    const custom = chosen.provider === 'claude' && !isListed ? chosen.model : '';
     const id = useId();
     /** The text that is not saved yet, or null. */
     const [draft, setDraft] = useState<string | null>(null);
 
+    function saveModel(model: string) {
+        // Nobody knows the levels of a model that is not in the list.
+        return updateSettings({ defaultModel: model ? { provider: 'claude', model, effort: null } : DEFAULT_MODELS.claude });
+    }
     async function submit(event: FormEvent) {
         event.preventDefault();
         if (draft === null) return;
-        if (draft.trim() === custom || (await onSave(draft.trim()))) setDraft(current => (current === draft ? null : current));
+        if (draft.trim() === custom || (await saveModel(draft.trim()))) setDraft(current => (current === draft ? null : current));
     }
 
     return (
         <form onSubmit={submit}>
-            <Row label="Another model" hint="Type a model name Claude knows. Empty is the default one." controlId={id}>
+            <Row label="Another model" hint="Answers with any model name that Claude knows. Empty is the default one." controlId={id}>
                 <Input
                     id={id}
                     className="w-45"
@@ -87,45 +93,16 @@ function OtherModel({ custom, onSave }: { custom: string; onSave: (model: string
                     onChange={({ target }) => setDraft(target.value === custom ? null : target.value)}
                 />
                 <Button type="submit" variant="secondary" size="sm" disabled={draft === null}>
-                    Add
+                    Use model
                 </Button>
             </Row>
         </form>
     );
 }
 
-function Models({ provider, models }: { provider: ProviderInfo; models: Settings['models'] }) {
-    const { id, name, state } = provider;
-    // The saved choice is known before the server has sent its new list of providers.
-    const chosen = models[id].trim() || provider.selectedModel;
-    const isListed = provider.models.some(model => model.id === chosen);
-    const choices = isListed ? provider.models : [...provider.models, { id: chosen, label: chosen }];
-    const saveModel = (model: string) => updateSettings({ models: { ...models, [id]: model } });
-
-    return (
-        <Section title="Model">
-            {provider.models.length === 0 && (
-                <p className="mb-1 text-soft">
-                    {state === 'signedOut' ? 'The models appear after you sign in.' : `The other models appear when ${name} is ready.`}
-                </p>
-            )}
-            <RadioGroup aria-label="Model" className="gap-0" value={chosen} onValueChange={saveModel}>
-                {choices.map(({ id, label }) => (
-                    <label key={id} className="flex items-center gap-3 border-t py-2.5 font-semibold wrap-anywhere first:border-t-0">
-                        <RadioGroupItem value={id} />
-                        {label}
-                    </label>
-                ))}
-            </RadioGroup>
-            {/* Without a list yet, nobody knows whether the name is one of it. */}
-            {id === 'claude' && <OtherModel custom={isListed || provider.models.length === 0 ? '' : chosen} onSave={saveModel} />}
-        </Section>
-    );
-}
-
 function Provider({ provider, settings, isChecking }: { provider: ProviderInfo; settings: Settings; isChecking: boolean }) {
     const { id, name, state, message, signInCommand } = provider;
-    const isUsed = id === settings.provider;
+    const isUsed = id === settings.defaultModel.provider;
     const isKnown = state === 'ready' || state === 'checking';
     const canSignIn = state !== 'notInstalled' && state !== 'noSandbox';
     /** Then the part below says it already. */
@@ -161,7 +138,7 @@ function Provider({ provider, settings, isChecking }: { provider: ProviderInfo; 
                         size="sm"
                         className={isUsed ? 'text-ok hover:bg-transparent hover:text-ok' : undefined}
                         aria-disabled={isUsed}
-                        onClick={() => !isUsed && save({ provider: id })}
+                        onClick={() => !isUsed && save({ defaultModel: DEFAULT_MODELS[id] })}
                     >
                         {isUsed && <Check />}
                         {isUsed ? 'In use' : 'Use'}
@@ -180,7 +157,11 @@ function Provider({ provider, settings, isChecking }: { provider: ProviderInfo; 
                     {signInCommand === null ? <SignIn id={id} /> : <Command command={signInCommand} />}
                 </Section>
             )}
-            <Models provider={provider} models={settings.models} />
+            {id === 'claude' && (
+                <Section title="Model">
+                    <OtherModel provider={provider} chosen={settings.defaultModel} />
+                </Section>
+            )}
         </>
     );
 }
@@ -207,7 +188,7 @@ export function Providers({ settings, shown, onShow }: { settings: Settings; sho
                         {name}{' '}
                         <span className="flex items-center gap-1.5 text-sm font-normal text-soft">
                             <span className={`size-2 shrink-0 rounded-full ${dotOf(state)}`} />
-                            {id === settings.provider && state === 'ready' ? 'In use' : PROVIDER_STATES[state]}
+                            {id === settings.defaultModel.provider && state === 'ready' ? 'In use' : PROVIDER_STATES[state]}
                         </span>
                     </button>
                 ))}

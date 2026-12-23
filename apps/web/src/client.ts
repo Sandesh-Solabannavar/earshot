@@ -75,7 +75,7 @@ function run(use: Use, showError: (error: string) => void): Promise<boolean> {
 /** The server starts a check only when none is running. */
 function waitForCheck() {
     return call(client => {
-        // Asked for after the check, also a failed one. The check's own result can be older than a change of model.
+        // Asked for after the check, also after a failed one.
         const list = Effect.suspend(() => Effect.map(client['providers.list'](), expectNewest('providers')));
         return client['providers.refresh']().pipe(
             Effect.tapError(() => Effect.ignore(list)),
@@ -127,14 +127,7 @@ function changeSettings(change: (client: Client) => Effect.Effect<Settings, AppE
     );
 }
 
-export async function updateSettings(patch: SettingsPatch) {
-    const isSaved = await changeSettings(client => client['settings.update'](patch));
-    // The providers show the chosen models. A list that cannot be read does not undo the save.
-    if (isSaved && client && (patch.provider || patch.models)) {
-        Effect.runFork(client['providers.list']().pipe(Effect.map(expectNewest('providers')), Effect.ignoreCause));
-    }
-    return isSaved;
-}
+export const updateSettings = (patch: SettingsPatch) => changeSettings(client => client['settings.update'](patch));
 export const restoreDefaults = () => changeSettings(client => client['settings.restoreDefaults']());
 /** An empty key clears it. */
 export const setKey = (provider: Settings['transcriptionProvider'], key: string) =>

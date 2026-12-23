@@ -27,7 +27,7 @@ afterEach(() => {
 });
 
 const claude = (command = FAKE) => makeClaude({ command, workDir: join(folder, 'providers', 'claude') });
-const open = Effect.suspend(() => claude().open({ model: 'sonnet', systemPrompt: 'prompt' }));
+const open = Effect.suspend(() => claude().open({ model: 'sonnet', effort: 'high', systemPrompt: 'prompt' }));
 const started = () => JSON.parse(readFileSync(join(folder, 'log'), 'utf8')) as { args: string[]; env: string[]; pid: number };
 const isRunning = (pid: number) => {
     try {
@@ -92,7 +92,7 @@ it.live('starts without tools, settings, saved sessions or billable keys', () =>
         const after = (flag: string) => args[args.indexOf(flag) + 1];
         assert.strictEqual(after('--tools'), '');
         assert.strictEqual(after('--setting-sources'), '');
-        assert.strictEqual(after('--effort'), 'medium');
+        assert.strictEqual(after('--effort'), 'high');
         assert.strictEqual(after('--model'), 'sonnet');
         if (!isWindows) assert.strictEqual(after('--system-prompt'), 'prompt');
         for (const flag of ['--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence']) assert.include(args, flag);
@@ -110,7 +110,7 @@ it.live.skipIf(!isWindows)('gives a prompt that is too long for the command line
         const systemPrompt = '"é" & %PATH%\n'.repeat(5000);
         const file = yield* Effect.scoped(
             Effect.gen(function* () {
-                yield* claude().open({ model: 'sonnet', systemPrompt });
+                yield* claude().open({ model: 'sonnet', effort: 'high', systemPrompt });
                 while (!existsSync(join(folder, 'log'))) yield* Effect.sleep(5);
                 const { args } = started();
                 const path = args[args.indexOf('--system-prompt-file') + 1] ?? '';
@@ -131,9 +131,13 @@ it('keeps the account folder but drops everything else that could bill or switch
 
 it.live('check gives the models, or explains a missing or signed-out CLI', () =>
     Effect.gen(function* () {
+        assert.deepStrictEqual(yield* claude().check, [
+            { id: 'claude-opus-5-6', label: 'Opus 5.6', efforts: ['low', 'medium', 'high'], defaultEffort: 'medium' },
+            { id: 'claude-haiku-4-5', label: 'Haiku 4.5', efforts: [], defaultEffort: null },
+        ]);
         assert.deepStrictEqual(
-            (yield* claude().check).map(({ id }) => id),
-            ['claude-sonnet-5-6', 'haiku', 'opus']
+            (yield* claude(copyProgram(FAKE, folder, 'old-version')).check).map(({ id }) => id),
+            ['claude-sonnet-5-6', 'claude-opus-5-6', 'claude-haiku-5-5']
         );
         assert.strictEqual((yield* Effect.flip(claude('/nonexistent/claude').check)).kind, 'notInstalled');
 
@@ -143,6 +147,25 @@ it.live('check gives the models, or explains a missing or signed-out CLI', () =>
         assert.strictEqual(claude().signInCommand, 'claude auth login');
 
         assert.strictEqual((yield* Effect.flip(claude(writeProgram(folder, 'silent', '')).check)).kind, 'failed');
+    })
+);
+
+it.live('knows when the subscription is used up, also only for one kind of model', () =>
+    Effect.gen(function* () {
+        const usedUp = claude(copyProgram(FAKE, folder, 'used-up'));
+        // Both limits have to be over.
+        assert.deepStrictEqual(yield* usedUp.outOfUsage('claude-haiku-5-5'), { until: Date.parse('2100-01-02') });
+        assert.deepStrictEqual(yield* claude().outOfUsage('claude-opus-5-6'), { until: null });
+        // The end of the full week has passed.
+        assert.isNull(yield* claude().outOfUsage('claude-haiku-5-5'));
+        assert.strictEqual((yield* Effect.flip(claude(copyProgram(FAKE, folder, 'old-version')).outOfUsage('opus'))).kind, 'stopped');
+    })
+);
+
+it.live('leaves the level out for a model without one', () =>
+    Effect.gen(function* () {
+        yield* Stream.runDrain((yield* claude().open({ model: 'claude-haiku-4-5', effort: null, systemPrompt: 'prompt' })).ask({ text: 'hi' }));
+        assert.notInclude(started().args, '--effort');
     })
 );
 

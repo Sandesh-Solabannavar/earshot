@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import type { ProviderInfo, Settings } from '@earshot/contracts';
+import { DEFAULT_MODELS, type ProviderInfo, type Settings } from '@earshot/contracts';
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { aMoment, button, menuItems, openMenu, pick, setUp, tearDown } from '../../../test/settings.tsx';
+import { aMoment, button, choose, click, menuItems, openMenu, pick, setUp, tearDown } from '../../../test/settings.tsx';
 import { provider, settings } from '../../../test/state.ts';
 import { App } from '../../App.tsx';
 import { updateSettings } from '../../client.ts';
@@ -10,14 +10,13 @@ import { setState } from '../../store.ts';
 
 vi.mock('../../client.ts');
 
-const claude: ProviderInfo = { ...provider, models: [{ id: 'm', label: 'Sonnet 5.6' }] };
+const claude: ProviderInfo = { ...provider, models: [{ id: 'm', label: 'Sonnet 5.6', efforts: ['low', 'high'], defaultEffort: 'low' }] };
 const codex: ProviderInfo = {
     ...provider,
     id: 'codex',
     name: 'Codex',
     state: 'signedOut',
     message: 'Codex is not signed in.',
-    selectedModel: 'luna',
 };
 const antigravity: ProviderInfo = { ...provider, id: 'antigravity', name: 'Antigravity', state: 'checking', message: 'Checking...' };
 
@@ -52,8 +51,8 @@ it.each<[Settings['audioMode'], string]>([
 });
 
 it('names the chosen model, by its id when the list does not have it', async () => {
-    show({ models: { ...settings.models, claude: 'my-own-model' } });
-    expect(sentence()).toContain('answer with Claude my-own-model and');
+    show({ defaultModel: { provider: 'claude', model: 'my-own-model', effort: 'xhigh' } });
+    expect(sentence()).toContain('answer with Claude my-own-model (Extra High) and');
     await act(async () => setState({ settings, providers: [{ ...claude, models: [] }] }));
     expect(sentence()).toContain('answer with Claude m and');
 });
@@ -78,37 +77,25 @@ it.each<[string, string, string[], string, Partial<Settings>]>([
     expect(menuItems()).toEqual([]);
 });
 
-it('another provider that is ready is used at once', async () => {
+it('a model of another provider that is ready is used at once', async () => {
     show();
-    await act(async () => setState({ providers: [claude, { ...codex, state: 'ready', models: [{ id: 'luna', label: 'GPT-6 Luna' }] }] }));
-    await openMenu('Claude Sonnet 5.6');
-    await pick('Codex GPT-6 Luna');
-    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ provider: 'codex' }]]);
-    expect(sentence()).toContain('answer with Codex GPT-6 Luna and');
-    expect(screen.queryByRole('dialog')).toBe(null);
+    const models = [{ id: 'luna', label: 'GPT-6 Luna', efforts: ['low', 'high'], defaultEffort: 'low' }];
+    await act(async () => setState({ providers: [claude, { ...codex, state: 'ready', models }] }));
+    await click('Claude Sonnet 5.6');
+    await click('Codex');
+    await choose('GPT-6 Luna');
+    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ defaultModel: { provider: 'codex', model: 'luna', effort: 'low' } }]]);
+    expect(sentence()).toContain('answer with Codex GPT-6 Luna (Low) and');
 });
 
 it('a provider that is not signed in opens its page', async () => {
-    show();
-    await openMenu('Claude Sonnet 5.6');
-    expect(menuItems().map(({ textContent }) => textContent)).toEqual([
-        'Claude Sonnet 5.6',
-        'CodexNot signed in',
-        'AntigravityChecking',
-        'Models and sign-in',
-    ]);
-    await pick('CodexNot signed in');
+    show({ defaultModel: DEFAULT_MODELS.claude });
+    await click('Claude claude-sonnet-5-6 (Medium)');
+    await click('Codex Not signed in');
+    await click('Set up Codex');
     await aMoment();
     expect(updateSettings).not.toHaveBeenCalled();
     expect(screen.getByRole('heading', { level: 4, name: 'Codex' })).toBeTruthy();
-});
-
-it('"Models and sign-in" opens the page of the provider in use', async () => {
-    show({ provider: 'codex' });
-    await openMenu('Codex luna');
-    await pick('Models and sign-in');
-    await aMoment();
-    expect(button('Codex Not signed in').getAttribute('aria-pressed')).toBe('true');
 });
 
 it('the opacity of the window counts for an open menu too', async () => {

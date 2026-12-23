@@ -1,12 +1,16 @@
-import type { Settings } from '@earshot/contracts';
+import { DEFAULT_MODELS, type ModelChoice, type Settings } from '@earshot/contracts';
 import type { UpdateState } from '@earshot/desktop';
-import { useEffect, useId } from 'react';
+import { ChevronDown, RotateCcw } from 'lucide-react';
+import { useEffect, useId, useRef } from 'react';
+import { Button } from '@/components/ui/button.tsx';
 import { Switch } from '@/components/ui/switch.tsx';
 import { updateSettings } from '../../client.ts';
 import { useStore } from '../../store.ts';
-import { THEMES, themeOf } from '../../view.ts';
+import { choiceName, PROVIDER_STATES, THEMES, themeOf } from '../../view.ts';
+import { ModelPicker } from '../ModelPicker.tsx';
 import { UpdateButton } from '../UpdateButton.tsx';
 import { Page, Row, save, Section, SelectRow } from './rows.tsx';
+import type { SettingsTarget } from './SettingsDialog.tsx';
 
 /** Below this nobody could find the slider again. */
 export const MIN_OPACITY = 0.1;
@@ -76,6 +80,67 @@ function SliderRow({
     );
 }
 
+function ModelRow({
+    label,
+    hint,
+    choice,
+    onChoose,
+    onReset,
+    onNavigate,
+}: {
+    label: string;
+    hint: string;
+    choice: ModelChoice | null;
+    onChoose: (choice: ModelChoice) => void;
+    /** Undefined when there is nothing to reset. */
+    onReset: (() => void) | undefined;
+    onNavigate: (target: SettingsTarget) => void;
+}) {
+    const { providers } = useStore();
+    const provider = providers.find(({ id }) => id === choice?.provider);
+    const isUsable = !provider || provider.state === 'ready' || provider.state === 'checking';
+    const name = choice ? choiceName(providers, choice) : 'None';
+    const button = useRef<HTMLButtonElement>(null);
+
+    return (
+        <Row
+            label={label}
+            hint={
+                <>
+                    {hint}
+                    {!isUsable && (
+                        <span className="text-warn">
+                            . {provider.name}: {PROVIDER_STATES[provider.state].toLowerCase()}
+                        </span>
+                    )}
+                </>
+            }
+        >
+            {onReset && (
+                <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={`Reset ${label.toLowerCase()}`}
+                    title="Reset"
+                    onClick={() => {
+                        // This one goes away.
+                        button.current?.focus();
+                        onReset();
+                    }}
+                >
+                    <RotateCcw />
+                </Button>
+            )}
+            <ModelPicker choice={choice} onChoose={onChoose} onSetUp={provider => onNavigate({ page: 'providers', provider })}>
+                <Button ref={button} variant="secondary" aria-label={`${label}: ${name}`} className="h-auto min-h-9 max-w-full whitespace-normal">
+                    {name}
+                    <ChevronDown />
+                </Button>
+            </ModelPicker>
+        </Row>
+    );
+}
+
 const UPDATE_HINTS: Record<UpdateState['status'], string> = {
     off: 'This copy of the app cannot update itself',
     idle: 'Looks for a new version every hour',
@@ -102,7 +167,20 @@ function UpdateRow({ update }: { update: UpdateState }) {
     );
 }
 
-export function General({ settings, dragged, onDrag }: { settings: Settings; dragged: Dragged; onDrag: OnDrag }) {
+export function General({
+    settings,
+    dragged,
+    onDrag,
+    onNavigate,
+}: {
+    settings: Settings;
+    dragged: Dragged;
+    onDrag: OnDrag;
+    onNavigate: (target: SettingsTarget) => void;
+}) {
+    const { defaultModel, fallbackModel } = settings;
+    const { provider, model, effort } = DEFAULT_MODELS.claude;
+    const isDefault = defaultModel.provider === provider && defaultModel.model === model && defaultModel.effort === effort;
     const markerId = useId();
     const { update } = useStore();
     const slider = { settings, dragged, onDrag };
@@ -112,6 +190,24 @@ export function General({ settings, dragged, onDrag }: { settings: Settings; dra
 
     return (
         <Page title="General">
+            <Section title="New sessions">
+                <ModelRow
+                    label="Model"
+                    hint="Answers in new sessions, with the chosen effort"
+                    choice={defaultModel}
+                    onChoose={defaultModel => save({ defaultModel })}
+                    onReset={isDefault ? undefined : () => save({ defaultModel: DEFAULT_MODELS.claude })}
+                    onNavigate={onNavigate}
+                />
+                <ModelRow
+                    label="Fallback model"
+                    hint="Used for new sessions while the model above is out of usage"
+                    choice={fallbackModel}
+                    onChoose={fallbackModel => save({ fallbackModel })}
+                    onReset={fallbackModel ? () => save({ fallbackModel: null }) : undefined}
+                    onNavigate={onNavigate}
+                />
+            </Section>
             <Section title="Answers">
                 <Row
                     label="Mark the words to say"

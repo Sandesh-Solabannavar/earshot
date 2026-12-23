@@ -77,7 +77,7 @@ const KEPT = isWindows ? [TOKEN] : [];
 const agy = (command = FAKE, sandbox = false) => makeAntigravity({ command, dataDir: dataDir(), sandbox });
 /** The fake behaves differently under another name. */
 const named = (name: string) => copyProgram(FAKE, folder, name);
-const input = { model: 'gemini-4-hydrogen-low', systemPrompt: 'prompt' };
+const input = { model: 'gemini-4-hydrogen', effort: 'low', systemPrompt: 'prompt' };
 const open = Effect.suspend(() => agy().open(input));
 const signedOutMessage = () =>
     isWindows
@@ -579,8 +579,9 @@ it.live('closing the scope ends the process', () =>
 it.live('check gives the models and asks nothing', () =>
     Effect.gen(function* () {
         assert.deepStrictEqual(yield* agy().check, [
-            { id: 'gemini-4-neon-high', label: 'Gemini Neon (High)' },
-            { id: 'gemini-4-hydrogen-low', label: 'Gemini Hydrogen (Low)' },
+            { id: 'gemini-4-neon', label: 'Gemini Neon', efforts: ['low', 'high'], defaultEffort: 'low' },
+            { id: 'gemini-4-hydrogen', label: 'Gemini Hydrogen', efforts: ['medium'], defaultEffort: 'medium' },
+            { id: 'gemini-orchestrator', label: 'Orchestrator (Neon)', efforts: [], defaultEffort: null },
         ]);
         assert.deepStrictEqual(
             logged().map(({ args }) => args),
@@ -617,9 +618,22 @@ it.live('signed out, not installed and other failures are told apart', () =>
     })
 );
 
+it.live('knows when the subscription is used up, for its own models and for those of others', () =>
+    Effect.gen(function* () {
+        assert.isNull(yield* agy().outOfUsage('gemini-4-neon'));
+        assert.deepStrictEqual(yield* agy().outOfUsage('claude-opus-5-5'), { until: Date.parse('2100-01-01') });
+        // A reset time of 0 means that nobody knows it.
+        assert.deepStrictEqual(yield* agy(named('used-up')).outOfUsage('gemini-4-neon'), { until: null });
+        const broken = yield* Effect.flip(agy(named('broken')).outOfUsage('gemini-4-neon'));
+        assert.strictEqual(broken.kind, 'failed');
+        assert.notInclude(broken.message, 'secret');
+        assert.strictEqual((yield* Effect.flip(agy(named('signed-out')).outOfUsage('gemini-4-neon'))).kind, 'signedOut');
+    })
+);
+
 it.live('names a model that agy does not know', () =>
     Effect.gen(function* () {
-        const { kind, message } = yield* Effect.flip(agy().open({ ...input, model: 'unknown' }));
+        const { kind, message } = yield* Effect.flip(agy().open({ ...input, model: 'unknown', effort: null }));
         assert.deepStrictEqual([kind, message], ['failed', 'Antigravity does not know the model "unknown". Choose another one.']);
     })
 );

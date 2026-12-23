@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_KEYBINDS, type Settings as SettingsContract } from '@earshot/contracts';
+import { DEFAULT_KEYBINDS, type ModelChoice, type Settings as SettingsContract } from '@earshot/contracts';
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
 import { assert, it } from '@effect/vitest';
 import * as ConfigProvider from 'effect/ConfigProvider';
@@ -19,8 +19,8 @@ import * as Settings from './Settings.ts';
 
 const DEFAULTS: SettingsContract = {
     onboarded: false,
-    provider: 'claude',
-    models: { claude: 'claude-sonnet-5-6', codex: 'gpt-6-luna', antigravity: 'gemini-4-hydrogen-low' },
+    defaultModel: { provider: 'claude', model: 'claude-sonnet-5-6', effort: 'medium' },
+    fallbackModel: null,
     transcriptionProvider: 'openai',
     hasKey: { openai: false, groq: false },
     customPrompt: '',
@@ -96,6 +96,7 @@ const OLD_FILES = {
     },
 };
 
+const CODEX: ModelChoice = { provider: 'codex', model: 'gpt-x', effort: 'high' };
 const load = (path: string): unknown => JSON.parse(readFileSync(path, 'utf8'));
 const save = (folder: string, name: string, text: string) => {
     mkdirSync(folder, { recursive: true });
@@ -125,7 +126,7 @@ it.effect(
             assert.deepStrictEqual(yield* settings.get, {
                 ...DEFAULTS,
                 onboarded: true,
-                models: { ...DEFAULTS.models, claude: 'opus' },
+                defaultModel: { provider: 'claude', model: 'claude-opus-5-6', effort: 'medium' },
                 transcriptionProvider: 'groq',
                 hasKey: { openai: false, groq: true },
                 customPrompt: 'About me',
@@ -143,12 +144,12 @@ it.effect(
                 before
             );
 
-            yield* settings.update({ provider: 'codex', fontSize: 24 });
+            yield* settings.update({ defaultModel: CODEX, fontSize: 24 });
             assert.deepInclude(load(join(folder, 'config.json')), {
                 configVersion: 1,
                 groqModel: 'qwen/qwen3.6-27b',
                 claudeModel: 'opus',
-                provider: 'codex',
+                defaultModel: CODEX,
             });
             assert.deepInclude(load(join(folder, 'preferences.json')), { whisperModel: 'tiny.en', selectedProfile: 'sales', fontSize: 24 });
             yield* settings.setKey('openai', 'sk-new');
@@ -166,8 +167,41 @@ it.effect(
             const settings = yield* Settings.Settings;
             assert.deepStrictEqual(yield* settings.get, DEFAULTS);
             assert.deepStrictEqual(readdirSync(folder), ['config.json', 'keybinds.json']);
-            yield* settings.update({ models: { ...DEFAULTS.models, claude: 'haiku' } });
-            assert.strictEqual((yield* settings.get).models.claude, 'haiku');
+        })
+    )
+);
+
+it.effect.each<[string, ModelChoice]>([
+    ['{"claudeModel":"haiku"}', { provider: 'claude', model: 'claude-haiku-5-5', effort: 'medium' }],
+    ['{"claudeModel":"opus","models":{"claude":"my-own"}}', { provider: 'claude', model: 'my-own', effort: 'medium' }],
+    ['{"provider":"codex","models":{"claude":"opus","codex":"gpt-x"}}', { provider: 'codex', model: 'gpt-x', effort: 'low' }],
+    ['{"provider":"codex","models":{"codex":" "}}', { provider: 'codex', model: 'gpt-6-luna', effort: 'low' }],
+    ['{"provider":"antigravity","models":{"antigravity":"gemini-4-neon-high"}}', { provider: 'antigravity', model: 'gemini-4-neon', effort: 'high' }],
+    [
+        '{"provider":"antigravity","models":{"antigravity":"gemini-orchestrator"}}',
+        { provider: 'antigravity', model: 'gemini-orchestrator', effort: null },
+    ],
+])('goes on with the model that version 0.0.4 saved: %s', ([config, choice]) =>
+    withSettings(folder =>
+        Effect.gen(function* () {
+            save(folder, 'config.json', config);
+            const settings = yield* Settings.Settings;
+            assert.deepStrictEqual((yield* settings.get).defaultModel, choice);
+            yield* settings.update({ defaultModel: CODEX });
+            assert.deepStrictEqual((yield* settings.get).defaultModel, CODEX);
+        })
+    )()
+);
+
+it.effect(
+    'keeps a fallback model until it is taken away',
+    withSettings(() =>
+        Effect.gen(function* () {
+            const settings = yield* Settings.Settings;
+            assert.deepStrictEqual((yield* settings.update({ fallbackModel: CODEX })).fallbackModel, CODEX);
+            yield* settings.update({ theme: 'nord' });
+            assert.deepStrictEqual((yield* settings.get).fallbackModel, CODEX);
+            assert.isNull((yield* settings.update({ fallbackModel: null })).fallbackModel);
         })
     )
 );
@@ -176,14 +210,13 @@ it.effect(
     'replaces only an invalid value by its default',
     withSettings(folder =>
         Effect.gen(function* () {
-            const config = '{"onboarded":true,"provider":"gemini","models":{"claude":5,"codex":"gpt-x"}}';
+            const config = '{"onboarded":true,"provider":"gemini","models":{"claude":5},"defaultModel":{"provider":"codex"},"fallbackModel":"opus"}';
             save(folder, 'config.json', config);
             save(folder, 'preferences.json', '{"fontSize":"medium","selectedProfile":"pirate","theme":"nord"}');
             save(folder, 'keybinds.json', '{"moveUp":7,"moveDown":"Alt+Down"}');
             assert.deepStrictEqual(yield* (yield* Settings.Settings).get, {
                 ...DEFAULTS,
                 onboarded: true,
-                models: { ...DEFAULTS.models, codex: 'gpt-x' },
                 theme: 'nord',
                 keybinds: { ...DEFAULT_KEYBINDS, moveDown: 'Alt+Down' },
             });
@@ -272,7 +305,7 @@ it.effect.skipIf(isWindows)(
             const names = ['config.json', 'preferences.json', 'keybinds.json'];
             const modes = () => names.map(name => mode(join(folder, name)));
             const settings = yield* Settings.Settings;
-            const patch = { provider: 'codex', customPrompt: 'About me', keybinds: DEFAULT_KEYBINDS } as const;
+            const patch = { defaultModel: CODEX, customPrompt: 'About me', keybinds: DEFAULT_KEYBINDS } as const;
             yield* settings.update(patch);
             assert.deepStrictEqual(modes(), [0o600, 0o600, 0o600]);
 
@@ -327,14 +360,14 @@ it.effect(
 );
 
 it.effect(
-    'restoreDefaults keeps keys, history, provider and models',
+    'restoreDefaults keeps keys, history and the models',
     withSettings(folder =>
         Effect.gen(function* () {
             const settings = yield* Settings.Settings;
             const kept = {
                 onboarded: true,
-                provider: 'codex',
-                models: { ...DEFAULTS.models, codex: 'gpt-x' },
+                defaultModel: CODEX,
+                fallbackModel: CODEX,
                 transcriptionProvider: 'groq',
             } as const;
             yield* settings.setKey('groq', 'sk-test');

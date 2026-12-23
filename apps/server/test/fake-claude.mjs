@@ -97,10 +97,35 @@ const answer = text => {
     }, 20);
 };
 
+const isNamed = name => import.meta.filename.includes(name);
+const efforts = ['low', 'medium', 'high'];
+const window = (utilization, resets_at) => ({ utilization, resets_at });
+/** What the CLI answers itself. An older one does not know these. */
+const controls = {
+    initialize: () => ({
+        models: [
+            { value: 'default', resolvedModel: 'claude-opus-5-6', displayName: 'Default', supportedEffortLevels: efforts },
+            { value: 'opus', resolvedModel: 'claude-opus-5-6', displayName: 'Opus 5.6', supportedEffortLevels: efforts },
+            { value: 'claude-opus-5-6', displayName: 'Opus again', supportedEffortLevels: efforts },
+            { value: 'claude-haiku-4-5', displayName: 'Haiku 4.5' },
+        ],
+    }),
+    get_usage: () => ({
+        rate_limits: isNamed('used-up')
+            ? { five_hour: window(100, '2100-01-01T00:00:00Z'), seven_day: window(100, '2100-01-02T00:00:00Z') }
+            : {
+                  five_hour: null,
+                  seven_day: window(100, '2020-01-01T00:00:00Z'),
+                  model_scoped: [{ display_name: 'Opus 5.6', ...window(100, null) }],
+              },
+    }),
+};
+
 createInterface({ input: process.stdin }).on('line', line => {
     const message = JSON.parse(line);
     if (message.type === 'control_request') {
-        send({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id } });
+        const response = isNamed('old-version') ? undefined : controls[message.request.subtype]?.();
+        send({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response } });
         onInterrupt?.();
         onInterrupt = null;
         return;
