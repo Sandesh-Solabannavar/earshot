@@ -62,8 +62,9 @@ interface Entry {
 }
 const logged = () =>
     readFileSync(join(privateDir(), 'log'), 'utf8')
-        .trim()
         .split('\n')
+        // The end of the last line can still be on its way.
+        .slice(0, -1)
         .map(line => JSON.parse(line) as Entry);
 const paramsOf = (method: string) => logged().findLast(entry => entry.method === method)?.params;
 const pidOf = () => logged()[0]?.pid ?? 0;

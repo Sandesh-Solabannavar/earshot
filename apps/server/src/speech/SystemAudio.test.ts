@@ -32,8 +32,9 @@ const does = (...runs: ReadonlyArray<{ readonly warnings?: number; readonly piec
 const starts = (): ReadonlyArray<{ readonly args: ReadonlyArray<string>; readonly pid: number; readonly env: ReadonlyArray<string> }> =>
     existsSync(join(folder, 'log'))
         ? readFileSync(join(folder, 'log'), 'utf8')
-              .trim()
               .split('\n')
+              // The end of the last line can still be on its way.
+              .slice(0, -1)
               .map(line => JSON.parse(line))
         : [];
 const isGone = (pid: number) => {
