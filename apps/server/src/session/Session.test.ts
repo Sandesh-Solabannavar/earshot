@@ -289,6 +289,61 @@ it.effect.each<[string, ...Parameters<typeof startWithFallback>]>([
     })
 );
 
+it.effect(
+    'switches to the fallback model when the usage runs out in a session, says so until the next question, and saves it',
+    withFolder(folder => {
+        const claude = makeFake();
+        const codex = makeFake({ id: 'codex' });
+        return Effect.gen(function* () {
+            yield* (yield* Settings.Settings).update({ fallbackModel: CODEX });
+            const session = yield* Session.Session;
+            yield* session.start;
+            yield* ask('one');
+            yield* claude.say('first');
+            yield* claude.end;
+            yield* until(() => savedAnswers(folder).length === 1);
+            assert.notProperty(yield* readRecord(folder), 'fallback');
+            const { startedAt } = yield* currentState;
+            const events = yield* follow;
+
+            yield* ask('two', { jpeg, source: 'screen' });
+            yield* until(() => claude.asked.length === 2);
+            yield* claude.fail('usageLimit');
+            yield* until(() => codex.asked.length === 1);
+            yield* settle;
+            const reason = 'Your default model is out of usage.';
+            const messages = events.flatMap(({ event }) => (event.type === 'status' ? [event.message] : []));
+            assert.include(messages, `${reason} Starting codex...`);
+            const switched = yield* currentState;
+            assert.deepStrictEqual(statusOf(switched), ['answering', `${reason} The fallback model answers.`, false]);
+            assert.deepStrictEqual([switched.provider, switched.model, switched.startedAt], ['codex', 'gpt-x', startedAt]);
+            assert.lengthOf(switched.answers, 1);
+            assert.strictEqual(switched.asked?.kind, 'screen');
+
+            yield* codex.say('second');
+            yield* codex.end;
+            yield* until(() => events.some(({ event }) => event.type === 'status' && event.status === 'listening'));
+            assert.deepStrictEqual(statusOf(yield* currentState), ['listening', `${reason} The fallback model answers.`, false]);
+            const record = yield* readRecord(folder);
+            assert.deepStrictEqual([record.provider, record.model], ['claude', 'claude-sonnet-5-6']);
+            assert.deepStrictEqual(record.fallback, { provider: 'codex', model: 'gpt-x' });
+            assert.strictEqual(record.screenAnalysisHistory[0]?.model, 'gpt-x');
+
+            yield* ask('three');
+            assert.deepStrictEqual(statusOf(yield* currentState), ['answering', 'Answering...', false]);
+            yield* codex.say('third');
+            assert.strictEqual((yield* currentState).message, 'Answering...');
+        }).pipe(
+            Effect.provide(
+                Session.layer.pipe(
+                    Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([claude.provider, codex.provider]))),
+                    Layer.provideMerge(storage(folder))
+                )
+            )
+        );
+    })
+);
+
 it.effect('stop ends the start while it still looks at the usage', () => {
     let isReading = false;
     const { provider, counts } = makeFake({ outOfUsage: () => Effect.suspend(() => ((isReading = true), Effect.never)) });

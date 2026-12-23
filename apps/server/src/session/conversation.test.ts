@@ -37,6 +37,7 @@ const start = Effect.fnUntraced(function* (
         open?: (count: number) => Effect.Effect<void, ProviderError>;
         /** An unexpected exception in the answer with this number, from 1: at once, or after its first text. */
         defect?: { readonly answer: number; readonly isLate: boolean };
+        hasFallback?: boolean;
     } = {}
 ) {
     const events: string[] = [];
@@ -89,6 +90,7 @@ const start = Effect.fnUntraced(function* (
         provider,
         model: 'model',
         effort: 'low',
+        fallback: options.hasFallback ? { provider: { ...provider, id: 'codex', name: 'Other' }, model: 'other', effort: null } : undefined,
         systemPrompt: options.systemPrompt ?? 'prompt',
         onEvent: event => Effect.sync(() => void events.push(describeEvent(event))),
     }).pipe(Scope.provide(scope));
@@ -497,6 +499,89 @@ it.effect('usageLimit, toolAttempt and failed are reported and the next question
             ]);
             assert.deepStrictEqual(calls, ['ask bad again', 'ask waiting']);
         }
+    })
+);
+
+it.effect('at a usage limit the fallback goes on with the same question, once', () =>
+    Effect.gen(function* () {
+        const { ask, say, end, fail, events, calls, prompts, screens, clear } = yield* start({ hasFallback: true, remembersInterrupted: true });
+        yield* ask('one');
+        yield* say('first');
+        yield* end;
+        yield* ask('two', { manual: true, jpeg: newScreen });
+        yield* say('unfinished');
+        yield* clear;
+
+        yield* fail('usageLimit');
+        // The first one is closed only when the other one is there.
+        assert.deepStrictEqual(calls, ['open other', 'close', 'ask two']);
+        assert.include(prompts[1], '[Interviewer]: one\n[Your answer]: first');
+        assert.strictEqual(screens.at(-1), newScreen);
+        yield* say('second');
+        yield* end;
+        assert.deepStrictEqual(events, ['switching', 'answering', 'switched', 'replace second', 'screen two -> second', 'listening']);
+
+        // From here on it is like any other provider, also when it has to start again.
+        yield* clear;
+        yield* ask('three');
+        yield* fail('stopped');
+        assert.deepStrictEqual(calls, ['ask three', 'close', 'open other', 'ask three']);
+        yield* clear;
+        yield* fail('usageLimit');
+        assert.deepStrictEqual(events, ['error message for usageLimit']);
+        assert.deepStrictEqual(calls, []);
+    })
+);
+
+it.effect('questions asked while the fallback opens are sent together with the repeated one', () =>
+    Effect.gen(function* () {
+        const { ask, fail, calls } = yield* start({ hasFallback: true, open: count => (count === 2 ? Effect.sleep('2 seconds') : Effect.void) });
+        yield* ask('one');
+        yield* fail('usageLimit');
+        yield* ask('two');
+        yield* wait('2 seconds');
+        assert.deepStrictEqual(calls, ['open model', 'ask one', 'open other', 'close', 'ask one\ntwo']);
+    })
+);
+
+it.effect('when the fallback cannot open, the conversation goes on without it', () =>
+    Effect.gen(function* () {
+        const before = 'error Your default model is out of usage, and the fallback model could not take over:';
+        for (const [opening, reason] of [
+            [Effect.fail(errorOf('signedOut')), 'message for signedOut'],
+            // What a process wrote before it stopped could contain a question.
+            [Effect.fail(errorOf('stopped')), 'Other could not start.'],
+            [Effect.die(new Error('a private detail')), 'Other could not start.'],
+            [Effect.never, 'Other could not start.'],
+        ] as const) {
+            const { ask, say, end, fail, events, calls, clear } = yield* start({
+                hasFallback: true,
+                open: count => (count === 2 ? opening : Effect.void),
+            });
+            yield* ask('one');
+            yield* fail('usageLimit');
+            yield* ask('two');
+            if (opening === Effect.never) yield* wait('30 seconds');
+            assert.deepStrictEqual(events, ['answering', 'switching', `${before} ${reason}`, 'answering']);
+            assert.deepStrictEqual(calls, ['open model', 'ask one', 'open other', 'close', 'ask two']);
+            yield* say('answer');
+            yield* end;
+            // It is not tried again.
+            yield* clear;
+            yield* ask('three');
+            yield* fail('usageLimit');
+            assert.deepStrictEqual(events, ['answering', 'error message for usageLimit']);
+        }
+    })
+);
+
+it.effect('closing the scope while the fallback opens leaves no provider session open', () =>
+    Effect.gen(function* () {
+        const { ask, fail, close, calls } = yield* start({ hasFallback: true, open: count => (count === 2 ? Effect.never : Effect.void) });
+        yield* ask('one');
+        yield* fail('usageLimit');
+        yield* close;
+        assert.deepStrictEqual(calls, ['open model', 'ask one', 'open other', 'close', 'close']);
     })
 );
 

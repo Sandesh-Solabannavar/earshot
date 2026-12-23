@@ -201,7 +201,7 @@ export function General({
                 />
                 <ModelRow
                     label="Fallback model"
-                    hint="Used for new sessions while the model above is out of usage"
+                    hint="Takes over when the model above is out of usage, also during a call"
                     choice={fallbackModel}
                     onChoose={fallbackModel => save({ fallbackModel })}
                     onReset={fallbackModel ? () => save({ fallbackModel: null }) : undefined}

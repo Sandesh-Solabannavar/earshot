@@ -29,11 +29,21 @@ export type ConversationEvent =
     | { readonly type: 'answering'; readonly question: string; readonly isScreen: boolean }
     | { readonly type: 'listening' }
     | { readonly type: 'restarting' }
+    /** The usage has run out, and the fallback opens. An error says when it could not. */
+    | { readonly type: 'switching' }
+    /** The fallback has the question now. It answers until the end. */
+    | { readonly type: 'switched' }
     /** `text` is the full text so far. `replaces` is true once, when it takes the place of an unfinished answer. */
     | { readonly type: 'text'; readonly text: string; readonly replaces: boolean }
     | { readonly type: 'answered'; readonly question: string; readonly answer: string; readonly isScreen: boolean }
     /** Unless it is final, the conversation goes on listening. */
     | { readonly type: 'error'; readonly message: string; readonly isFinal: boolean };
+
+export interface Answerer {
+    readonly provider: Provider;
+    readonly model: string;
+    readonly effort: string | null;
+}
 
 /** One request to the provider and its answer. */
 interface Turn {
@@ -73,15 +83,21 @@ const restartPrompt = (systemPrompt: string, turns: ReadonlyArray<FinishedTurn>)
     return systemPrompt;
 };
 
-/** Answers questions through one provider. One fiber handles all messages in order, so questions and answers cannot race. */
-export const makeConversation = Effect.fn('Conversation.make')(function* (options: {
-    readonly provider: Provider;
-    readonly model: string;
-    readonly effort: string | null;
-    readonly systemPrompt: string;
-    readonly onEvent: (event: ConversationEvent) => Effect.Effect<void>;
-}) {
-    const { provider, model, effort, systemPrompt, onEvent } = options;
+const noStart = ({ name }: Provider) => `${name} did not start within 30 seconds. Try again.`;
+const noAnswer = ({ name }: Provider) => `${name} stopped answering. Check your internet connection, then start a new session.`;
+
+/** Answers questions through one provider, and through the fallback once the usage of that one has run out. One fiber handles all messages in order, so questions and answers cannot race. */
+export const makeConversation = Effect.fn('Conversation.make')(function* (
+    options: Answerer & {
+        readonly fallback?: Answerer | undefined;
+        readonly systemPrompt: string;
+        readonly onEvent: (event: ConversationEvent) => Effect.Effect<void>;
+    }
+) {
+    const { systemPrompt, onEvent } = options;
+    let answerer: Answerer = options;
+    /** Undefined without one, and after it was tried. */
+    let fallback = options.fallback;
     const messages = yield* Queue.unbounded<Message>();
     // Made before the fiber below, so that closing the conversation ends the fiber first and it cannot restart anything.
     const sessions = yield* Effect.flatMap(Effect.scope, Scope.fork);
@@ -89,25 +105,24 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (option
     let scope = yield* Scope.fork(sessions);
     /** An unexpected exception. It could quote a question, so it is dropped. */
     const catchUnexpected = (message: string) => Effect.catchDefect(() => new ProviderError({ kind: 'stopped', message }));
-    const noStart = new ProviderError({ kind: 'stopped', message: `${provider.name} did not start within 30 seconds. Try again.` });
-    const noAnswer = new ProviderError({
-        kind: 'stopped',
-        message: `${provider.name} stopped answering. Check your internet connection, then start a new session.`,
-    });
-    const open = (prompt: string) =>
+    const open = ({ provider, model, effort }: Answerer, prompt: string, scope: Scope.Scope) =>
         Effect.suspend(() => provider.open({ model, effort, systemPrompt: prompt })).pipe(
             catchUnexpected(`${provider.name} could not start. Try again.`),
             Scope.provide(scope),
-            Effect.timeoutOrElse({ duration: OPEN_LIMIT, orElse: () => Effect.fail(noStart) })
+            Effect.timeoutOrElse({
+                duration: OPEN_LIMIT,
+                orElse: () => Effect.fail(new ProviderError({ kind: 'stopped', message: noStart(provider) })),
+            })
         );
-    let session = yield* open(systemPrompt).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
+    let session = yield* open(answerer, systemPrompt, scope).pipe(Effect.onError(() => Scope.close(scope, Exit.void)));
     let active: Turn | undefined;
     let answering: Fiber.Fiber<unknown> | undefined;
     let waiting: ReadonlyArray<Question> = [];
     let finished: ReadonlyArray<FinishedTurn> = [];
     let hasRestarted = false;
 
-    const stopped = (turn: Turn) => Queue.offer(messages, { type: 'failed', turn, error: noAnswer });
+    const stopped = (turn: Turn) =>
+        Queue.offer(messages, { type: 'failed', turn, error: new ProviderError({ kind: 'stopped', message: noAnswer(answerer.provider) }) });
 
     // The untraced functions below run for every question or piece of text.
     const watchText = Effect.fnUntraced(function* (turn: Turn) {
@@ -128,7 +143,7 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (option
                     yield* Queue.offer(messages, { type: 'text', turn, text });
                 })
             ),
-            catchUnexpected(`${provider.name} stopped.`),
+            catchUnexpected(`${answerer.provider.name} stopped.`),
             Effect.matchEffect({
                 onSuccess: () => Queue.offer(messages, { type: 'ended', turn }),
                 onFailure: error => Queue.offer(messages, { type: 'failed', turn, error }),
@@ -173,12 +188,22 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (option
 
     const stop = Effect.fn('Conversation.stop')(function* (error: ProviderError) {
         yield* Queue.shutdown(messages);
-        const isSilent = error === noAnswer || error === noStart;
+        const { provider } = answerer;
+        const isSilent = error.message === noAnswer(provider) || error.message === noStart(provider);
         // What a process wrote before it stopped is not made for the user and could contain a question.
-        const stoppedAgain = isSilent ? noAnswer.message : `${provider.name} stopped again. Start a new session.`;
+        const stoppedAgain = isSilent ? noAnswer(provider) : `${provider.name} stopped again. Start a new session.`;
         const message = error.kind === 'stopped' ? stoppedAgain : error.message;
         yield* onEvent({ type: 'error', message, isFinal: true });
         yield* Scope.close(scope, Exit.void);
+    });
+
+    /** Goes on in another session, which does not know the turn. */
+    const resume = Effect.fnUntraced(function* (opened: ProviderSession, turn: Turn) {
+        session = opened;
+        // Everything else in the queue came from the old session.
+        const missed = yield* Queue.clear(messages);
+        waiting = [...waiting, ...missed.flatMap(message => (message.type === 'question' ? [message.question] : []))];
+        yield* send(turn, true);
     });
 
     const restart = Effect.fn('Conversation.restart')(function* (turn: Turn) {
@@ -188,26 +213,45 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (option
         yield* Effect.timeoutOption(Fiber.await(closing), CLOSE_LIMIT);
 
         scope = yield* Scope.fork(sessions);
-        const opened = yield* Effect.result(open(restartPrompt(systemPrompt, finished)));
+        const opened = yield* Effect.result(open(answerer, restartPrompt(systemPrompt, finished), scope));
         if (Result.isFailure(opened)) return yield* stop(opened.failure);
-        session = opened.success;
-        // Everything else in the queue came from the old session.
-        const missed = yield* Queue.clear(messages);
-        waiting = [...waiting, ...missed.flatMap(message => (message.type === 'question' ? [message.question] : []))];
-        yield* send(turn, true);
+        yield* resume(opened.success, turn);
+    });
+
+    const switchTo = Effect.fn('Conversation.switchTo')(function* (next: Answerer, turn: Turn) {
+        fallback = undefined;
+        yield* onEvent({ type: 'switching' });
+        const nextScope = yield* Scope.fork(sessions);
+        const opened = yield* Effect.result(open(next, restartPrompt(systemPrompt, finished), nextScope));
+        const unused = Result.isFailure(opened) ? nextScope : scope;
+        yield* Effect.forkIn(Scope.close(unused, Exit.void), sessions, { startImmediately: true });
+        if (Result.isFailure(opened)) {
+            const { kind, message } = opened.failure;
+            // The words of a process are not made for the user here either.
+            const reason = kind === 'stopped' ? `${next.provider.name} could not start.` : message;
+            const failure = `Your default model is out of usage, and the fallback model could not take over: ${reason}`;
+            yield* onEvent({ type: 'error', message: failure, isFinal: false });
+            return yield* send();
+        }
+        scope = nextScope;
+        answerer = next;
+        hasRestarted = false;
+        yield* resume(opened.success, turn);
+        yield* onEvent({ type: 'switched' });
     });
 
     const finish = Effect.fnUntraced(function* (turn: Turn, error?: ProviderError, wasCutShort = false) {
         active = undefined;
         if (error) {
             if (error.kind === 'stopped' && !hasRestarted) return yield* restart(turn);
+            if (error.kind === 'usageLimit' && fallback) return yield* switchTo(fallback, turn);
             if (error.kind !== 'usageLimit' && error.kind !== 'toolAttempt' && error.kind !== 'failed') return yield* stop(error);
             yield* onEvent({ type: 'error', message: error.message, isFinal: false });
             return yield* send();
         }
-        if (wasCutShort) return yield* send(turn, !provider.remembersInterrupted);
+        if (wasCutShort) return yield* send(turn, !answerer.provider.remembersInterrupted);
         if (!turn.answer.trim()) {
-            yield* onEvent({ type: 'error', message: `${provider.name} gave no answer.`, isFinal: false });
+            yield* onEvent({ type: 'error', message: `${answerer.provider.name} gave no answer.`, isFinal: false });
             return yield* send();
         }
         hasRestarted = false;

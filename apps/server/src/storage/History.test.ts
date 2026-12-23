@@ -119,6 +119,35 @@ it.effect(
     )
 );
 
+it.effect(
+    'keeps which model took over, also in a database from before that',
+    withHistory(folder =>
+        Effect.gen(function* () {
+            const old = record('1700000000000');
+            yield* Effect.provide(
+                Effect.flatMap(History.History, history => history.save(old)),
+                historyLayer(folder),
+                // With a connection of its own, which is closed before the database is changed.
+                { local: true }
+            );
+            const database = new DatabaseSync(join(folder, 'sessions.sqlite'));
+            database.exec(`
+                ALTER TABLE sessions DROP COLUMN fallback_provider;
+                ALTER TABLE sessions DROP COLUMN fallback_model;
+                DELETE FROM effect_sql_migrations WHERE migration_id = 2;
+            `);
+            database.close();
+
+            const history = yield* History.History;
+            assert.deepStrictEqual(yield* history.get('1700000000000'), old);
+            // It takes over in the middle of a session that was saved before.
+            const switched = { ...old, fallback: { provider: 'codex', model: 'gpt-x' } };
+            yield* history.save(switched);
+            assert.deepStrictEqual(yield* history.get('1700000000000'), switched);
+        })
+    )
+);
+
 it.effect.skipIf(isWindows)(
     'only the owner of the account can read the sessions',
     withHistory(folder =>

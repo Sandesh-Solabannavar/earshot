@@ -42,6 +42,8 @@ const IDLE: SessionState = {
     answers: [],
 };
 const NOT_READY: ReadonlyArray<ProviderError['kind']> = ['notInstalled', 'signedOut', 'noSandbox'];
+const OUT_OF_USAGE = 'Your default model is out of usage';
+const FALLBACK_ANSWERS = 'The fallback model answers.';
 const MESSAGES = { idle: '', starting: '', listening: 'Listening...', answering: 'Answering...' };
 
 /** "14:05", or "Jan 5, 14:05" on another day. */
@@ -99,6 +101,8 @@ interface Current {
     /** The id of the answer that still grows. */
     answerId: string | undefined;
     answerCount: number;
+    /** Stands in place of the usual message until the next question. Empty without one. */
+    note: string;
     hasReportedSave: boolean;
 }
 
@@ -131,7 +135,8 @@ const make = Effect.gen(function* () {
         publish({ type: 'status', status, message, isError, asked: state.asked });
     };
     /** An error stays until the next question. What comes right after it would hide it at once. */
-    const showProgress = (status: SessionState['status']) => showStatus(status, state.isError ? state.message : MESSAGES[status], state.isError);
+    const showProgress = (status: SessionState['status']) =>
+        showStatus(status, state.isError ? state.message : current?.note || MESSAGES[status], state.isError);
     const showAnswer = (answer: Answer) => {
         const isKnown = state.answers.some(({ id }) => id === answer.id);
         state = {
@@ -192,7 +197,7 @@ const make = Effect.gen(function* () {
         const state = (yield* providers.list).find(({ id }) => id === fallback.provider)?.state;
         if ((state !== 'ready' && state !== 'checking') || (yield* outOfUsage(fallback, { until: null }))) return asChosen;
         const until = limit.until === null ? '' : ` until ${timeText(limit.until, yield* Clock.currentTimeMillis)}`;
-        return { choice: fallback, reason: `Your default model is out of usage${until}.` };
+        return { choice: fallback, reason: `${OUT_OF_USAGE}${until}.` };
     });
 
     const open = Effect.fn('Session.open')(function* (session: Current) {
@@ -201,6 +206,9 @@ const make = Effect.gen(function* () {
         const { choice, reason } = yield* choose(defaultModel, fallbackModel);
         const { provider: id, model, effort } = choice;
         const provider = providers.get(id);
+        const fallback = choice === defaultModel && fallbackModel ? { ...fallbackModel, provider: providers.get(fallbackModel.provider) } : undefined;
+        /** What answers now. */
+        let answerer = { provider, model };
         const createdAt = yield* Clock.currentTimeMillis;
         let record: SessionRecord = {
             sessionId: createdAt.toString(),
@@ -220,7 +228,10 @@ const make = Effect.gen(function* () {
             const timestamp = yield* Clock.currentTimeMillis;
             const response = answer.trim();
             record = isScreen
-                ? { ...record, screenAnalysisHistory: [...record.screenAnalysisHistory, { timestamp, prompt: question, response, model }] }
+                ? {
+                      ...record,
+                      screenAnalysisHistory: [...record.screenAnalysisHistory, { timestamp, prompt: question, response, model: answerer.model }],
+                  }
                 : {
                       ...record,
                       conversationHistory: [...record.conversationHistory, { timestamp, transcription: question.trim(), ai_response: response }],
@@ -256,14 +267,26 @@ const make = Effect.gen(function* () {
                     session.question = { question: event.question, kind: event.isScreen ? 'screen' : 'question' };
                     // The interrupted questions and the user's own words stand before it, each in a line.
                     state = { ...state, asked: { ...session.question, question: event.question.trimEnd().split('\n').at(-1)! } };
+                    const hadNote = session.note !== '';
+                    session.note = '';
                     // A provider that opens at once would hide the message below before anybody can read it.
-                    return state.status === 'answering' ? showStatus('answering', state.message, state.isError) : showProgress('answering');
+                    return state.status === 'answering' && !hadNote
+                        ? showStatus('answering', state.message, state.isError)
+                        : showProgress('answering');
                 case 'listening':
                     return showProgress('listening');
                 case 'restarting':
-                    return showStatus('answering', `${provider.name} stopped. Starting it again...`);
+                    session.note = '';
+                    return showStatus('answering', `${answerer.provider.name} stopped. Starting it again...`);
+                case 'switching':
+                    return showStatus('answering', `${OUT_OF_USAGE}. Starting ${fallback!.provider.name}...`);
+                case 'switched':
+                    answerer = fallback!;
+                    record = { ...record, fallback: { provider: answerer.provider.id, model: answerer.model } };
+                    session.note = `${OUT_OF_USAGE}. ${FALLBACK_ANSWERS}`;
+                    return showState({ ...state, message: session.note, provider: answerer.provider.id, model: answerer.model });
                 case 'text':
-                    if (!state.isError && state.message !== MESSAGES.answering) showProgress('answering');
+                    if (!state.isError && state.message !== (session.note || MESSAGES.answering)) showProgress('answering');
                     // A new text after an interrupted answer takes its place.
                     return showText(event.text, false);
                 case 'answered':
@@ -281,6 +304,7 @@ const make = Effect.gen(function* () {
             provider,
             model,
             effort,
+            fallback,
             systemPrompt: systemPrompt(profile, customPrompt),
             onEvent: handle,
         }).pipe(
@@ -296,7 +320,7 @@ const make = Effect.gen(function* () {
             // Not before, or the new state would hide the answer to a question that came in between.
             session.conversation = conversation;
             // It stays until the first question.
-            const message = reason ? `${reason} The fallback model answers.` : MESSAGES.listening;
+            const message = reason ? `${reason} ${FALLBACK_ANSWERS}` : MESSAGES.listening;
             showState({ ...IDLE, status: 'listening', message, startedAt, provider: id, model });
             yield* SubscriptionRef.set(running, { audioMode, language, transcriptionProvider });
             yield* Deferred.succeed(session.started, undefined);
@@ -315,6 +339,7 @@ const make = Effect.gen(function* () {
             question: { question: '', kind: 'question' },
             answerId: undefined,
             answerCount: 0,
+            note: '',
             hasReportedSave: false,
         };
         current = session;
