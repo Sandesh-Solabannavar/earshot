@@ -536,6 +536,8 @@ it.effect(
                 yield* say('Today');
                 assert.isNull(yield* asked);
                 yield* end;
+                // The next question waits until the answer is saved.
+                yield* until(() => events.some(({ event }) => event.type === 'status' && event.status === 'listening'));
                 assert.isNull(yield* asked);
 
                 yield* ask('Solve this', { jpeg, source: 'screen' });
