@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button.tsx';
 import { takeScreenshot } from '../../capture/screenshot.ts';
 import { stopAnswer, stopSession } from '../../client.ts';
 import { showKeys } from '../../keybind.ts';
+import { Keys } from '../../Keys.tsx';
 import { useStore } from '../../store.ts';
 import { elapsed } from '../../view.ts';
 import { EraseAgain } from '../EraseAgain.tsx';
@@ -27,9 +28,9 @@ function Timer({ startedAt }: { startedAt: number }) {
     );
 }
 
-function Keys({ children }: { children: string }) {
-    return <kbd className="max-w-22 truncate rounded-md border border-input px-1.5 py-1 font-sans text-[13px] leading-none">{children}</kbd>;
-}
+/** The bar has little room: closer together, and very long keys are cut. */
+const NARROW_BUTTON = 'has-[>svg]:px-1.5';
+const NARROW_KEYS = 'max-w-26 gap-0.5 overflow-hidden';
 
 function Line({ children }: { children: ReactNode }) {
     return <div className="flex items-center gap-3 border-t px-4 py-1.5 text-sm wrap-anywhere text-soft">{children}</div>;
@@ -44,7 +45,7 @@ function ClosableLine({ message }: { message: string }) {
             <p role="status" className="flex-1">
                 {message}
             </p>
-            <Button variant="ghost" size="icon-xs" aria-label="Close the message" onClick={() => setClosed(true)}>
+            <Button variant="ghost" size="icon-xs" aria-label="Close the message" title="Close the message" onClick={() => setClosed(true)}>
                 <X />
             </Button>
         </Line>
@@ -65,7 +66,7 @@ function StopButton({ typeButton }: { typeButton: RefObject<HTMLButtonElement | 
             ref={button}
             variant="ghost"
             size="sm"
-            className="text-foreground"
+            className={`${NARROW_BUTTON} text-foreground`}
             aria-label="Stop the answer"
             title="Stop the answer"
             onClick={stopAnswer}
@@ -119,33 +120,49 @@ export function Bar({
                 <div className="flex shrink-0 items-center gap-1 text-soft [-webkit-app-region:no-drag]">
                     {/* The first one, so that the others stay in their places. */}
                     {status === 'answering' && <StopButton typeButton={typeButton} />}
-                    <Button ref={typeButton} variant="ghost" size="sm" aria-label="Type a question" onClick={onType}>
+                    <Button
+                        ref={typeButton}
+                        variant="ghost"
+                        size="sm"
+                        className={NARROW_BUTTON}
+                        aria-label="Type a question"
+                        title="Type a question"
+                        onClick={onType}
+                    >
                         <Keyboard />
                     </Button>
                     <Button
                         variant="ghost"
                         size="sm"
+                        className={NARROW_BUTTON}
                         aria-label={SCREEN_BUTTON[screen.status]}
-                        title={showKeys(keybinds.nextStep)}
+                        title={`${SCREEN_BUTTON[screen.status]} (${showKeys(keybinds.nextStep)})`}
                         disabled={status === 'starting' || screen.status === 'asking' || screen.status === 'taking'}
                         onClick={takeScreenshot}
                     >
                         <ScanLine />
-                        <Keys>{showKeys(keybinds.nextStep)}</Keys>
+                        <Keys keybind={keybinds.nextStep} className={NARROW_KEYS} />
                     </Button>
                     {desktop && (
                         <Button
                             variant="ghost"
                             size="sm"
+                            className={NARROW_BUTTON}
                             aria-label="Hide"
-                            title={showKeys(keybinds.toggleVisibility)}
+                            title={`Hide (${showKeys(keybinds.toggleVisibility)})`}
                             onClick={() => desktop.hide()}
                         >
                             <EyeOff />
-                            <Keys>{showKeys(keybinds.toggleVisibility)}</Keys>
+                            <Keys keybind={keybinds.toggleVisibility} className={NARROW_KEYS} />
                         </Button>
                     )}
-                    <Button size="icon-sm" aria-label="End" className="ml-1.5 bg-record hover:bg-record/90" onClick={stopSession}>
+                    <Button
+                        size="icon-sm"
+                        aria-label="End"
+                        title="End the session"
+                        className="ml-1.5 bg-record hover:bg-record/90"
+                        onClick={stopSession}
+                    >
                         <span className="size-[11px] rounded-xs bg-record-foreground" />
                     </Button>
                 </div>
@@ -164,7 +181,9 @@ export function Bar({
             )}
             {isClickThrough && (
                 <Line>
-                    <p role="status">Clicks pass through. {showKeys(keybinds.toggleClickThrough)} turns that off.</p>
+                    <p role="status">
+                        Clicks pass through. <Keys keybind={keybinds.toggleClickThrough} /> turns that off.
+                    </p>
                 </Line>
             )}
             {!isConnected && (

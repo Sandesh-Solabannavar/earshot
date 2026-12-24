@@ -63,7 +63,7 @@ it('refuses a combination of another action or without Ctrl, Alt or Super, and g
     const row = button(/^Start, then take a screenshot/);
     fireEvent.click(row);
     await pressKeys(row, ...E);
-    expect(screen.getByRole('alert').textContent).toBe('Ctrl Shift E is already used for "Erase everything and quit (press twice)".');
+    expect(screen.getByRole('alert').textContent).toBe('Ctrl + Shift + E is already used for "Erase everything and quit (press twice)".');
     await pressKeys(row, 'e', 'KeyE');
     expect(screen.getByRole('alert').textContent).toContain('Ctrl, Alt or the Super key');
     expect(updateSettings).not.toHaveBeenCalled();
@@ -150,7 +150,11 @@ it('shows all twelve in three groups, with the keys as people write them', async
     await open('Shortcuts');
     expect(screen.getAllByRole('heading', { level: 4 }).map(({ textContent }) => textContent)).toEqual(['During a call', 'Window', 'Emergency']);
     expect(screen.getAllByRole('listitem')).toHaveLength(12);
-    expect([...button('Scroll the answer up: Ctrl+Shift+Up').children].map(({ textContent }) => textContent)).toEqual(['Ctrl', 'Shift', '↑']);
+    expect([...button('Scroll the answer up: Ctrl+Shift+Up').querySelectorAll('kbd')].map(({ textContent }) => textContent)).toEqual([
+        'Ctrl',
+        'Shift',
+        '↑',
+    ]);
 });
 
 it('resets the key combinations', async () => {

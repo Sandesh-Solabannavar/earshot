@@ -2,7 +2,6 @@ import type { SettingsPatch } from '@earshot/contracts';
 import { type ReactNode, useId } from 'react';
 import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select.tsx';
 import { updateSettings } from '../../client.ts';
-import { showKeys } from '../../keybind.ts';
 
 export const save = (patch: SettingsPatch) => void updateSettings(patch);
 
@@ -75,12 +74,3 @@ export function SelectRow({
         </Row>
     );
 }
-
-export const Keys = ({ keybind }: { keybind: string }) =>
-    showKeys(keybind)
-        .split(' ')
-        .map((key, index) => (
-            <kbd key={index} className="rounded-md bg-secondary px-2 py-1.5 font-sans text-[13px] leading-none font-medium text-secondary-foreground">
-                {key}
-            </kbd>
-        ));
