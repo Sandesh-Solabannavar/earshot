@@ -1,11 +1,43 @@
-import type { Answer } from '@earshot/contracts';
-import { ChevronLeft, ChevronRight, ScanLine, X } from 'lucide-react';
-import { type RefObject, useLayoutEffect } from 'react';
+import type { Answer, Settings } from '@earshot/contracts';
+import { ChevronLeft, ChevronRight, History, ScanLine, TextAlignStart, X } from 'lucide-react';
+import { type ReactNode, type RefObject, useLayoutEffect } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { Input } from '@/components/ui/input.tsx';
 import { CopyAnswer } from '../../Copy.tsx';
+import { showKeys } from '../../keybind.ts';
+import { Keys } from '../../Keys.tsx';
 import { Markdown } from '../../Markdown.tsx';
 import type { CardEvent } from '../../view.ts';
+
+function AskButton({
+    label,
+    keybind,
+    canAsk,
+    onAsk,
+    children,
+}: {
+    label: string;
+    keybind: string;
+    canAsk: boolean;
+    onAsk: () => void;
+    children: ReactNode;
+}) {
+    return (
+        <Button
+            variant="secondary"
+            size="sm"
+            className="max-w-full aria-disabled:opacity-50"
+            aria-label={label}
+            title={`${label} (${showKeys(keybind)})`}
+            // Not `disabled`, which would take the focus away.
+            aria-disabled={!canAsk}
+            onClick={onAsk}
+        >
+            {children}
+            <Keys keybind={keybind} className="gap-0.5 overflow-hidden" />
+        </Button>
+    );
+}
 
 export function Card({
     element,
@@ -18,6 +50,10 @@ export function Card({
     problem,
     fontSize,
     hasMarker,
+    keybinds,
+    canAsk,
+    onShorter,
+    onRecap,
     text,
     onText,
     onSend,
@@ -34,6 +70,11 @@ export function Card({
     problem: string;
     fontSize: number;
     hasMarker: boolean;
+    keybinds: Settings['keybinds'];
+    /** Not while an answer is on its way. */
+    canAsk: boolean;
+    onShorter: () => void;
+    onRecap: () => void;
     text: string;
     onText: (text: string) => void;
     onSend: () => void;
@@ -77,8 +118,20 @@ export function Card({
                     </div>
                 </section>
             )}
+            <div className="flex shrink-0 flex-wrap gap-2 px-[22px] pb-3.5 first:pt-3.5">
+                {answer && (
+                    <AskButton label="Make the answer shorter" keybind={keybinds.shorter} canAsk={canAsk} onAsk={onShorter}>
+                        <TextAlignStart />
+                        Shorter
+                    </AskButton>
+                )}
+                <AskButton label="Recap of the call so far" keybind={keybinds.recap} canAsk={canAsk} onAsk={onRecap}>
+                    <History />
+                    Recap
+                </AskButton>
+            </div>
             <form
-                className="flex shrink-0 items-center gap-1 p-2.5 not-first:border-t"
+                className="flex shrink-0 items-center gap-1 p-2.5 border-t"
                 onSubmit={event => {
                     event.preventDefault();
                     onSend();

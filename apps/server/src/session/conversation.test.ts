@@ -999,3 +999,65 @@ it.effect('blanks do not take the place of an unfinished answer', () =>
         assert.deepStrictEqual(events.slice(-2), ['answered one\ntwo\nthree -> unfinished', 'listening']);
     })
 );
+
+it.effect('a question can be shown in other words, and is sent again in its own', () =>
+    Effect.gen(function* () {
+        const { ask, say, end, fail, events, calls, prompts, clear } = yield* start();
+        yield* ask('The long prompt', { aside: 'Recap', manual: true });
+        yield* say('- A');
+        yield* clear;
+        yield* fail('stopped');
+        assert.deepStrictEqual(calls, ['close', 'open model', 'ask The long prompt']);
+        yield* say('- B');
+        yield* end;
+        assert.include(events, 'answered Recap -> - B');
+        yield* fail('stopped');
+        yield* ask('next');
+        yield* fail('stopped');
+        assert.include(prompts.at(-1), '[Interviewer]: Recap\n[Your answer]: - B');
+        assert.notInclude(prompts.at(-1), 'The long prompt');
+    })
+);
+
+it.effect('a recap gives way to a typed question and keeps its text, and speech waits for its end', () =>
+    Effect.gen(function* () {
+        for (const remembersInterrupted of [false, true]) {
+            const { ask, say, end, events, calls, clear } = yield* start({ remembersInterrupted });
+            yield* ask('The long prompt', { aside: 'Recap', manual: true });
+            yield* say('- A');
+            yield* clear;
+            yield* ask('typed', { manual: true });
+            assert.deepStrictEqual(events, ['answered Recap -> - A', 'answering']);
+            const known = 'This was said before:\n\n[Interviewer]: Recap\n[Your answer]: - A\n\nNow answer this:\n\n';
+            assert.deepStrictEqual(calls, ['interrupt', `ask ${remembersInterrupted ? '' : known}typed`]);
+            yield* say('B');
+            yield* end;
+
+            yield* ask('The long prompt', { aside: 'Recap', manual: true });
+            yield* clear;
+            yield* ask('spoken');
+            assert.deepStrictEqual(calls, []);
+            yield* say('- C');
+            yield* end;
+            assert.deepStrictEqual(calls, ['ask spoken']);
+        }
+    })
+);
+
+it.effect('a recap never cuts into an answer, and is not mixed with a question after a restart', () =>
+    Effect.gen(function* () {
+        const { ask, say, end, fail, events, calls, clear } = yield* start();
+        yield* ask('spoken');
+        yield* clear;
+        yield* ask('The long prompt', { aside: 'Recap', manual: true });
+        yield* say('A');
+        yield* end;
+        assert.deepStrictEqual([calls, events], [[], ['text A', 'answered spoken -> A', 'listening']]);
+
+        yield* ask('The long prompt', { aside: 'Recap', manual: true });
+        yield* ask('next');
+        yield* clear;
+        yield* fail('stopped');
+        assert.deepStrictEqual(calls, ['close', 'open model', 'ask next']);
+    })
+);

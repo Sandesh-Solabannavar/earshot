@@ -1,7 +1,8 @@
 import type { HotkeyAction, Settings } from '@earshot/contracts';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { ask } from '../../client.ts';
+import { ask, recap, shorten } from '../../client.ts';
+import { makePressFilter } from '../../keybind.ts';
 import { useStore } from '../../store.ts';
 import { answerIndex, type CardEvent, cardAfter, type CardState } from '../../view.ts';
 import { Bar } from './Bar.tsx';
@@ -45,18 +46,24 @@ export function Live({ settings, isClickThrough, isEraseAsked }: { settings: Set
         setCard(next);
     }
 
+    const canAsk = session.status === 'listening';
+    const askShorter = () => canAsk && answer && void shorten(answer.id);
+    const askRecap = () => canAsk && void recap();
+
     const onChange = useEffectEvent(change);
     useEffect(() => {
-        if (newest) onChange('arrived');
+        if (newest) onChange(newest.kind === 'aside' ? 'aside' : 'arrived');
     }, [newest?.id]);
     useEffect(() => {
         if (problem) onChange('problem');
     }, [problem]);
 
+    const [isNewPress] = useState(makePressFilter);
     const onHotkey = useEffectEvent((action: HotkeyAction) => {
         const { current } = view;
         if (action === 'previousResponse') change('previous');
         if (action === 'nextResponse') change('next');
+        if ((action === 'shorter' || action === 'recap') && isNewPress(action)) (action === 'shorter' ? askShorter : askRecap)();
         if (action === 'scrollUp') current?.scrollBy(0, current.clientHeight * -0.3);
         if (action === 'scrollDown') current?.scrollBy(0, current.clientHeight * 0.3);
     });
@@ -120,6 +127,10 @@ export function Live({ settings, isClickThrough, isEraseAsked }: { settings: Set
                     problem={problem}
                     fontSize={settings.fontSize}
                     hasMarker={settings.marker}
+                    keybinds={settings.keybinds}
+                    canAsk={canAsk}
+                    onShorter={askShorter}
+                    onRecap={askRecap}
                     text={text}
                     onText={setText}
                     onSend={send}

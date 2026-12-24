@@ -29,11 +29,12 @@ import * as History from '../storage/History.ts';
 import { JsonFiles } from '../storage/jsonFile.ts';
 import * as Settings from '../storage/Settings.ts';
 import { type ConversationEvent, makeConversation } from './conversation.ts';
-import { systemPrompt } from './prompts.ts';
+import { recapPrompt, shorterPrompt, systemPrompt } from './prompts.ts';
 
 const MAX_OWN_WORDS = 10;
 const MAX_HEARD = 30;
 const I_SAID = '[I said]: ';
+const SHORTER = 'Shorter: ';
 const NOTHING_HEARD = 'Nothing new was heard.';
 const IDLE: SessionState = {
     status: 'idle',
@@ -50,6 +51,15 @@ const NOT_READY: ReadonlyArray<ProviderError['kind']> = ['notInstalled', 'signed
 const OUT_OF_USAGE = 'Your default model is out of usage';
 const FALLBACK_ANSWERS = 'The fallback model answers.';
 const MESSAGES = { idle: '', starting: '', listening: 'Listening...', answering: 'Answering...' };
+
+/** What was asked last. The interrupted questions and what was said before stand before it, each in a line. Own words can also follow it. */
+const lastQuestion = (question: string) =>
+    question
+        .trimEnd()
+        .split('\n')
+        .findLast(line => !line.startsWith(I_SAID)) ?? '';
+/** For the provider together with another question. */
+const describeLines = (lines: ReadonlyArray<Line>) => lines.map(({ isOwn, text }) => `${isOwn ? I_SAID : '[Heard]: '}${text}`).join('\n');
 
 /** "14:05", or "Jan 5, 14:05" on another day. */
 function timeText(time: number, now: number) {
@@ -86,6 +96,10 @@ export class Session extends Context.Service<
         readonly addHeard: (text: string) => Effect.Effect<void>;
         /** Asks what was heard since the last question. */
         readonly answerHeard: Effect.Effect<void, AppError>;
+        /** Asks for a shorter version of the answer with this id. Like a recap, it does nothing while an answer is on its way. */
+        readonly shorten: (id: string) => Effect.Effect<void, AppError>;
+        /** Asks for the main points of the call so far. */
+        readonly recap: Effect.Effect<void, AppError>;
         /** Goes to the provider with the next question. */
         readonly addOwnWords: (text: string) => Effect.Effect<void>;
         /** Shows an error until the next question. The session goes on. */
@@ -294,11 +308,8 @@ const make = Effect.gen(function* () {
         const handle = Effect.fnUntraced(function* (event: ConversationEvent) {
             switch (event.type) {
                 case 'answering':
-                    session.question = { question: event.question, kind: event.isScreen ? 'screen' : 'question' };
-                    // The interrupted questions and what was said before stand before it, each in a line. Own words can also follow it.
-                    const lines = event.question.trimEnd().split('\n');
-                    const question = lines.findLast(line => !line.startsWith(I_SAID)) ?? '';
-                    state = { ...state, asked: { ...session.question, question } };
+                    session.question = { question: event.question, kind: event.isScreen ? 'screen' : event.isAside ? 'aside' : 'question' };
+                    state = { ...state, asked: { ...session.question, question: lastQuestion(event.question) } };
                     const hadNote = session.note !== '';
                     session.note = '';
                     // A provider that opens at once would hide the message below before anybody can read it.
@@ -396,17 +407,28 @@ const make = Effect.gen(function* () {
     // The server scope closes this one too, and there without a limit.
     yield* Effect.addFinalizer(() => Effect.suspend(() => (current ? Scope.close(current.scope, Exit.void) : Effect.void)));
 
+    const noSession = new AppError({ message: 'No session is running.' });
     const ask: Session['Service']['ask'] = Effect.fn('Session.ask')(function* ({ text, jpeg, source }) {
-        const noSession = new AppError({ message: 'No session is running.' });
         // Words said while it starts are kept.
         if (!current?.conversation) return yield* noSession;
         const { conversation, lines } = current;
         // Both before the question is sent. Afterwards there can be new words, a new error or no session any more.
         current.lines = [];
         if (state.isError) showStatus(state.status, MESSAGES[state.status]);
-        const before = lines.map(({ isOwn, text }) => `${isOwn ? I_SAID : '[Heard]: '}${text}`).join('\n');
+        const before = describeLines(lines);
         if (!(yield* conversation.ask({ text: before ? `${before}\n\n${text}` : text, jpeg, manual: source !== 'speech' }))) return yield* noSession;
     });
+
+    /** Asks about the call itself. What was said since the last question stays for the next one. */
+    const askAside = (describe: (session: Current) => { readonly aside: string; readonly text: string } | undefined) =>
+        // Atomic: the call can end at any time, and a second press must find the status of the first one.
+        Effect.gen(function* () {
+            if (!current?.conversation) return yield* noSession;
+            const request = state.status === 'listening' ? describe(current) : undefined;
+            if (!request) return;
+            if (!(yield* current.conversation.ask({ ...request, manual: true }))) return yield* noSession;
+            showStatus('answering', MESSAGES.answering);
+        }).pipe(atomic);
 
     return Session.of({
         start,
@@ -427,6 +449,20 @@ const make = Effect.gen(function* () {
             // An error can be the reason why nothing was heard, so it stays.
             if (state.status === 'listening' && !state.isError) showStatus('listening', NOTHING_HEARD);
             return Effect.void;
+        }),
+        shorten: id =>
+            askAside(() => {
+                const answer = state.answers.find(answer => answer.id === id);
+                if (!answer) return;
+                const isShorter = answer.kind === 'aside' && answer.question.startsWith(SHORTER);
+                const question = answer.kind === 'screen' ? 'Screenshot' : lastQuestion(answer.question);
+                return { aside: isShorter ? question : SHORTER + question, text: shorterPrompt(answer.text) };
+            }),
+        recap: askAside(({ lines }) => {
+            if (lines.length > 0 || state.answers.length > 0) return { aside: 'Recap', text: recapPrompt(describeLines(lines)) };
+            // An error can be the reason why nothing was heard, so it stays.
+            if (!state.isError) showStatus('listening', NOTHING_HEARD);
+            return;
         }),
         addOwnWords: text =>
             Effect.sync(() => {

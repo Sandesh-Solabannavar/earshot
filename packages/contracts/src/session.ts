@@ -3,7 +3,8 @@ import { ProviderId } from './provider.ts';
 
 export const Answer = Schema.Struct({
     id: Schema.String,
-    kind: Schema.Literals(['question', 'screen']),
+    /** An aside is about the call itself: a recap, or a shorter version of an answer. */
+    kind: Schema.Literals(['question', 'screen', 'aside']),
     question: Schema.String,
     text: Schema.String,
     done: Schema.Boolean,

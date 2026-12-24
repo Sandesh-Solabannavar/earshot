@@ -1,10 +1,11 @@
 import { ERASE_AGAIN_MS, type HotkeyAction, type SessionRecord } from '@earshot/contracts';
 import { CircleAlert } from 'lucide-react';
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { closeSound, openSound } from './capture/heard.ts';
 import { shareScreen, stopSharing, takeScreenshot } from './capture/screenshot.ts';
 import { answerNow, loadHistory, startSession } from './client.ts';
+import { makePressFilter } from './keybind.ts';
 import { EraseAgain } from './screens/EraseAgain.tsx';
 import { FirstStart } from './screens/FirstStart.tsx';
 import { Home } from './screens/home/Home.tsx';
@@ -14,9 +15,6 @@ import { type Dragged, MIN_OPACITY } from './screens/settings/General.tsx';
 import { SettingsDialog, type SettingsTarget } from './screens/settings/SettingsDialog.tsx';
 import { getState, setState, useStore } from './store.ts';
 import { canStart, themeOf } from './view.ts';
-
-// Longer than the pause before a held key begins to repeat.
-const HOLD_MS = 1000;
 
 function stopCapture() {
     stopSharing();
@@ -49,7 +47,7 @@ export function App() {
     const [isClickThrough, setClickThrough] = useState(false);
     /** Which press of the erase hotkey waits for a second one, or 0. */
     const [erasePress, setErasePress] = useState(0);
-    const lastPress = useRef<{ action?: HotkeyAction; at: number }>({ at: -Infinity });
+    const [isNewPress] = useState(makePressFilter);
     const { desktop } = window;
     const isIdle = session.status === 'idle';
     /** Also while it starts: the bar is there already. */
@@ -97,11 +95,8 @@ export function App() {
     const onHotkey = useEffectEvent((action: HotkeyAction) => {
         if (action === 'emergencyErase') setErasePress(press => press + 1);
         if (action !== 'nextStep' && action !== 'answerNow') return;
-        // Nobody tells when the key is released. Until it was quiet for a moment, it is the same press, which must not interrupt its own answer.
-        const now = performance.now();
-        const isHeld = action === lastPress.current.action && now - lastPress.current.at < HOLD_MS;
-        lastPress.current = { action, at: now };
-        if (isHeld) return;
+        // A held key must not interrupt its own answer.
+        if (!isNewPress(action)) return;
         if (action === 'answerNow') return void (isRunning && answerNow());
         if (isRunning) void takeScreenshot();
         else if (!isFirstStart && !pastCall && !target && canStartNow) void start();

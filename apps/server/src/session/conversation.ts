@@ -19,6 +19,8 @@ const MAX_PROMPT_BYTES = 120_000;
 
 export interface Question {
     readonly text: string;
+    /** Only for a request about the call itself, such as a recap: what the user sees in place of the text. It never cuts into an answer, and gives way to a question of the user. */
+    readonly aside?: string | undefined;
     readonly jpeg?: Uint8Array | undefined;
     /** Typed, or a screenshot. Speech does not interrupt its answer. */
     readonly manual: boolean;
@@ -26,7 +28,7 @@ export interface Question {
 
 export type ConversationEvent =
     /** What the next text answers, with the interrupted questions before it. */
-    | { readonly type: 'answering'; readonly question: string; readonly isScreen: boolean }
+    | { readonly type: 'answering'; readonly question: string; readonly isScreen: boolean; readonly isAside: boolean }
     | { readonly type: 'listening' }
     /** `isAnswering` is false when the question was stopped, and only the process has to come back. */
     | { readonly type: 'restarting'; readonly isAnswering: boolean }
@@ -49,9 +51,12 @@ export interface Answerer {
 /** One request to the provider and its answer. */
 interface Turn {
     /** Everything it answers, with the interrupted questions before it. */
+    readonly text: string;
+    /** The same, as the user sees it. */
     readonly question: string;
     readonly jpeg: Uint8Array | undefined;
     readonly manual: boolean;
+    readonly isAside: boolean;
     /** The unfinished answer that is on the screen, or empty. */
     readonly before: string;
     answer: string;
@@ -166,15 +171,20 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
 
     /** Sends what is waiting. It continues `unfinished`, which is sent again if the provider does not know it. */
     const send = Effect.fnUntraced(function* (unfinished?: Turn, isUnknown = false) {
-        const questions = waiting;
+        // An aside is only sent alone.
+        const real = waiting.filter(({ aside }) => aside === undefined);
+        const questions = unfinished || real.length > 0 ? real : waiting;
         if (questions.length === 0 && !unfinished) return;
         waiting = [];
         const texts = questions.map(question => question.text);
         const jpeg = questions.findLast(question => question.jpeg)?.jpeg;
+        const shown = questions.map(({ text, aside = text }) => aside);
         const turn: Turn = {
-            question: (unfinished ? [unfinished.question, ...texts] : texts).join('\n'),
+            text: (unfinished ? [unfinished.text, ...texts] : texts).join('\n'),
+            question: (unfinished ? [unfinished.question, ...shown] : shown).join('\n'),
             jpeg: jpeg ?? unfinished?.jpeg,
             manual: Boolean(unfinished?.manual) || questions.some(question => question.manual),
+            isAside: unfinished?.isAside ?? real.length === 0,
             before: unfinished ? textOf(unfinished) : '',
             answer: '',
             textDeadline: 0,
@@ -183,9 +193,9 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
             error: undefined,
         };
         active = turn;
-        yield* onEvent({ type: 'answering', question: turn.question, isScreen: turn.jpeg !== undefined });
+        yield* onEvent({ type: 'answering', question: turn.question, isScreen: turn.jpeg !== undefined, isAside: turn.isAside });
         const known = forgotten.length === 0 ? '' : `This was said before:\n\n${forgotten.map(describeTurn).join('\n\n')}\n\nNow answer this:\n\n`;
-        const input = isUnknown ? { text: known + turn.question, jpeg: turn.jpeg } : { text: known + texts.join('\n'), jpeg };
+        const input = isUnknown ? { text: known + turn.text, jpeg: turn.jpeg } : { text: known + texts.join('\n'), jpeg };
         // Started at once, so that the provider gets the question before an interrupt.
         answering = yield* Effect.forkIn(run(turn, input), scope, { startImmediately: true });
     });
@@ -237,7 +247,7 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
         // Everything else in the queue came from the old session.
         const isStopped = yield* catchUp;
         if (!turn) return yield* goOn;
-        if (!isStopped) return yield* send(turn, true);
+        if (!isStopped && !(turn.isAside && waiting.length > 0)) return yield* send(turn, true);
         yield* keepStopped(turn, true);
         yield* goOn;
     });
@@ -310,8 +320,10 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
 
     const handle = Effect.fnUntraced(function* (message: Message) {
         if (message.type === 'question') {
+            if (active && message.question.aside !== undefined) return;
             waiting = [...waiting, message.question];
             if (!active) return yield* send();
+            if (active.isAside && message.question.manual) active.isStopped = true;
             if (!active.isInterrupting && (message.question.manual || !active.manual)) yield* interrupt(active);
             return;
         }

@@ -1,3 +1,5 @@
+import type { HotkeyAction } from '@earshot/contracts';
+
 // Names that both Electron and toHyprlandKeys in the desktop app understand.
 const BY_KEY = new Map([
     ['ArrowUp', 'Up'],
@@ -44,6 +46,19 @@ export function readKeybind(press: Press): { keybind: string } | { problem: stri
     }
     const held = [press.ctrlKey && 'Ctrl', press.metaKey && 'Super', press.altKey && 'Alt', press.shiftKey && 'Shift'];
     return { keybind: [...held.filter(Boolean), name].join('+') };
+}
+
+// Longer than the pause before a held key begins to repeat.
+const HOLD_MS = 1000;
+/** Gives a function that is false while a hotkey is held. Nobody tells when the key is released: until it was quiet for a moment, it is the same press. */
+export function makePressFilter() {
+    let last: { readonly action?: HotkeyAction; readonly at: number } = { at: -Infinity };
+    return (action: HotkeyAction) => {
+        const now = performance.now();
+        const isHeld = action === last.action && now - last.at < HOLD_MS;
+        last = { action, at: now };
+        return !isHeld;
+    };
 }
 
 // Versions before 0.0.1 saved some of these.

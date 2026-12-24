@@ -34,6 +34,10 @@ export const Api = RpcGroup.make(
     Rpc.make('session.ask', { payload: { text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)) }, error }),
     /** Answers what was heard, without the wait for a pause. */
     Rpc.make('session.answerNow', { error }),
+    /** Asks for a shorter version of the answer with this id. Like a recap, it does nothing while an answer is on its way. */
+    Rpc.make('session.shorten', { payload: { id: Schema.String }, error }),
+    /** Asks for the main points of the call so far. */
+    Rpc.make('session.recap', { error }),
     /** Keeps the text so far as the answer. */
     Rpc.make('session.stopAnswer', { error }),
     Rpc.make('session.askScreenshot', { payload: { jpeg: Schema.Uint8Array.check(Schema.isMaxLength(8 * 1024 * 1024)) }, error }),

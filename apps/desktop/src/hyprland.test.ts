@@ -62,7 +62,7 @@ afterEach(() => {
     vi.restoreAllMocks();
 });
 
-it('converts all 13 default hotkeys to the right Hyprland keys', () => {
+it('converts all default hotkeys to the right Hyprland keys', () => {
     expect(Object.values(DEFAULT_KEYBINDS).map(toHyprlandKeys)).toEqual([
         'CTRL + Up',
         'CTRL + Down',
@@ -72,6 +72,8 @@ it('converts all 13 default hotkeys to the right Hyprland keys', () => {
         'CTRL + M',
         'CTRL + Return',
         'CTRL + SHIFT + Return',
+        'CTRL + SHIFT + comma',
+        'CTRL + SHIFT + period',
         'CTRL + bracketleft',
         'CTRL + bracketright',
         'CTRL + SHIFT + Up',

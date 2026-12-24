@@ -80,8 +80,8 @@ export interface CardState {
     /** Id of an older answer, null for the newest. */
     readonly viewed: string | null;
 }
-/** `arrived` is a new answer, not a longer text of one. */
-export type CardEvent = 'arrived' | 'typing' | 'problem' | 'previous' | 'next' | 'close';
+/** `arrived` is a new answer, not a longer text of one. `aside` is one that the user asked for on the card. */
+export type CardEvent = 'arrived' | 'aside' | 'typing' | 'problem' | 'previous' | 'next' | 'close';
 
 const CLOSED: CardState = { isOpen: false, viewed: null };
 const ON_NEWEST: CardState = { isOpen: true, viewed: null };
@@ -91,6 +91,8 @@ export function cardAfter(state: CardState, event: CardEvent, answers: ReadonlyA
     switch (event) {
         case 'close':
             return CLOSED;
+        case 'aside':
+            return ON_NEWEST;
         case 'next':
             if (!isOpen || answerIndex(answers, viewed) === answers.length - 1) return CLOSED;
             return { isOpen, viewed: stepAnswer(answers, viewed, 1) };

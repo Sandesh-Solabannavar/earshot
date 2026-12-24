@@ -63,7 +63,8 @@ it('handles move, visibility, click-through and erase itself and forwards the ot
     press('Ctrl+M');
     expect(log.splice(0)).toEqual(['hide', 'show', 'click-through']);
 
-    for (const keybind of ['Ctrl+Enter', 'Ctrl+Shift+Enter', 'Ctrl+[', 'Ctrl+]', 'Ctrl+Shift+Up', 'Ctrl+Shift+Down']) press(keybind);
+    for (const keybind of ['Ctrl+Enter', 'Ctrl+Shift+Enter', 'Ctrl+[', 'Ctrl+]', 'Ctrl+Shift+Up', 'Ctrl+Shift+Down', 'Ctrl+Shift+,', 'Ctrl+Shift+.'])
+        press(keybind);
     expect(log.splice(0)).toEqual([
         'page: nextStep',
         'page: answerNow',
@@ -71,6 +72,8 @@ it('handles move, visibility, click-through and erase itself and forwards the ot
         'page: nextResponse',
         'page: scrollUp',
         'page: scrollDown',
+        'page: shorter',
+        'page: recap',
     ]);
 
     press('Ctrl+Shift+E');
@@ -82,12 +85,12 @@ it('handles move, visibility, click-through and erase itself and forwards the ot
 it('keeps the other hotkeys when one cannot be registered', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const taken = setUp(keybind => keybind !== 'Ctrl+M');
-    expect(taken.pressed.size).toBe(12);
+    expect(taken.pressed.size).toBe(14);
     const invalid = setUp(keybind => {
         if (keybind === 'Ctrl+M') throw new TypeError('Invalid accelerator');
         return true;
     });
-    expect(invalid.pressed.size).toBe(12);
+    expect(invalid.pressed.size).toBe(14);
     expect(warn).toHaveBeenCalledTimes(2);
 });
 
@@ -106,7 +109,7 @@ it('one press of emergency erase only asks for another one, which has to come wi
     now.mockReturnValue(6000);
     press('Ctrl+Shift+E');
     expect(log.splice(0)).toEqual(['page: emergencyErase', 'page: emergencyErase']);
-    expect(pressed.size).toBe(13);
+    expect(pressed.size).toBe(15);
     // Other keys, or a change of the settings, do not count as an answer.
     press('Ctrl+M');
     hotkeys.setKeybinds(DEFAULT_KEYBINDS);
@@ -151,7 +154,7 @@ it('while a combination is recorded no hotkey works, and afterwards the newest o
     press('Ctrl+Enter');
     press('Ctrl+J');
     expect(log).toEqual(['page: nextStep']);
-    expect(pressed.size).toBe(13);
+    expect(pressed.size).toBe(15);
 });
 
 it('nothing brings the hotkeys back after an emergency erase has begun', () => {

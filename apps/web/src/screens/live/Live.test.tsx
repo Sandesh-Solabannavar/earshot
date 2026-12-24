@@ -3,7 +3,7 @@ import type { Answer, HotkeyAction, SessionState } from '@earshot/contracts';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../../App.tsx';
-import { answerNow, ask, stopAnswer } from '../../client.ts';
+import { answerNow, ask, recap, shorten, stopAnswer } from '../../client.ts';
 import { NOT_SHARED, setState } from '../../store.ts';
 import { idle, provider, settings } from '../../../test/state.ts';
 
@@ -337,6 +337,8 @@ it('every button of the call says what it does under the mouse, with its keys', 
         'End the session',
         'Close the message',
         'Copy the code',
+        'Make the answer shorter (Ctrl + Shift + ,)',
+        'Recap of the call so far (Ctrl + Shift + .)',
         'Copy the answer',
         'Previous answer',
         'Next answer',
@@ -475,4 +477,74 @@ it('an answer can be stopped from its question to its end', async () => {
     expect(stop()).toBe(null);
     // The focus is not lost with the button.
     expect(document.activeElement).toBe(button('Type a question'));
+});
+
+it('makes the answer that is shown shorter, and goes to the new one', async () => {
+    render(<App />);
+    const answers = [answer('1'), answer('2')];
+    await change({ session: { ...live, answers } });
+    expect(button('Make the answer shorter').textContent).toBe('ShorterCtrl + Shift + ,');
+    await click('Previous answer');
+    button('Make the answer shorter').focus();
+    await click('Make the answer shorter');
+    expect(vi.mocked(shorten).mock.calls).toEqual([['1']]);
+    await change({ session: { ...running(...answers), asked: { kind: 'aside', question: 'Shorter: Q1' } } });
+    expect(screen.getByText('Shorter: Q1')).toBeTruthy();
+    // The old one stays until then, and the focus stays on the button.
+    expect(region()!.textContent).toBe('Q1A1');
+    expect(document.activeElement).toBe(button('Make the answer shorter'));
+    const shorter = answer('3', { kind: 'aside', question: 'Shorter: Q1' });
+    await change({ session: running(...answers, { ...shorter, done: false }) });
+    expect(region()!.textContent).toBe('Shorter: Q1A3');
+    // Only that one.
+    await change({ session: { ...live, answers: [...answers, shorter] } });
+    await click('Previous answer');
+    await change({ session: running(...answers, shorter, answer('4', { done: false })) });
+    expect(region()!.textContent).toBe('Q2A2');
+});
+
+it('a held shortcut asks once, also when the answer is there before the key is released', async () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(5000);
+    render(<App />);
+    await change({ session: { ...live, answers: [answer('1')] } });
+    await press('shorter');
+    now.mockReturnValue(5900);
+    await press('shorter');
+    now.mockReturnValue(6800);
+    await press('shorter');
+    expect(shorten).toHaveBeenCalledOnce();
+    // Released in the meantime.
+    now.mockReturnValue(7800);
+    await press('shorter');
+    expect(shorten).toHaveBeenCalledTimes(2);
+});
+
+it('both work by shortcut with the card closed, but not while an answer is written or before the first one', async () => {
+    // Each press is a new one.
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += 1000));
+    render(<App />);
+    await press('shorter');
+    expect(shorten).not.toHaveBeenCalled();
+    await click('Type a question');
+    // There is nothing to make shorter yet.
+    expect(screen.queryByRole('button', { name: 'Make the answer shorter' })).toBe(null);
+    expect(button('Recap of the call so far')).toBeTruthy();
+    await press('recap');
+    expect(recap).toHaveBeenCalledOnce();
+
+    await change({ session: running(answer('1'), answer('2', { done: false })) });
+    await press('shorter');
+    await press('recap');
+    for (const name of ['Make the answer shorter', 'Recap of the call so far']) {
+        expect(button(name).getAttribute('aria-disabled')).toBe('true');
+        await click(name);
+    }
+    expect(shorten).not.toHaveBeenCalled();
+    expect(recap).toHaveBeenCalledOnce();
+
+    await change({ session: { ...live, answers: [answer('1'), answer('2')] } });
+    await click('Close the answer');
+    await press('shorter');
+    expect(vi.mocked(shorten).mock.calls).toEqual([['2']]);
 });

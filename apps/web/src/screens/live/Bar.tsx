@@ -189,7 +189,7 @@ export function Bar({
                     <EraseAgain keybind={keybinds.emergencyErase} />
                 </Line>
             )}
-            {asked?.kind === 'question' && (
+            {asked && asked.kind !== 'screen' && (
                 <Line>
                     <p role="status" className="line-clamp-2">
                         {asked.question}

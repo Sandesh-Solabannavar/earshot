@@ -43,6 +43,8 @@ export class Listener extends Context.Service<
         readonly answerNow: Effect.Effect<void>;
         /** Like the one of the session. When the user asks for each answer, it takes along what was said until now. */
         readonly ask: Session['Service']['ask'];
+        /** Like the one of the session. When the user asks for each answer, it waits for what was said until now. */
+        readonly recap: Session['Service']['recap'];
     }
 >()('earshot/speech/Listener') {}
 
@@ -55,6 +57,7 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
         let hearMicrophone: ((pcm: Uint8Array) => void) | undefined;
         let answerNow: (() => void) | undefined;
         let askInTurn: Session['Service']['ask'] | undefined;
+        let recapInTurn: (() => void) | undefined;
         /** How listening began in each session. `start` can ask for it before listening has begun. */
         const beginnings = new WeakMap<SessionConfig, Deferred.Deferred<void, AppError>>();
         const beginningOf = (config: SessionConfig) => {
@@ -155,6 +158,10 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                 addShared?.({ use: () => session.answerHeard });
             };
             if (addShared) {
+                recapInTurn = () => {
+                    endSentences();
+                    addShared({ use: () => session.recap });
+                };
                 askInTurn = Effect.fnUntraced(function* (question) {
                     endSentences();
                     const sent = Deferred.makeUnsafe<void, AppError>();
@@ -203,6 +210,7 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                     hearMicrophone = undefined;
                     answerNow = undefined;
                     askInTurn = undefined;
+                    recapInTurn = undefined;
                     // Waits for the end of the old recorder.
                     yield* FiberHandle.clear(listening);
                     if (last) yield* Deferred.succeed(beginningOf(last), undefined);
@@ -231,6 +239,7 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
             }).pipe(Effect.withSpan('Listener.start')),
             answerNow: Effect.sync(() => answerNow?.()),
             ask: question => Effect.suspend(() => (askInTurn ?? session.ask)(question)),
+            recap: Effect.suspend(() => (recapInTurn ? Effect.sync(recapInTurn) : session.recap)),
             micAudio: pcm => Effect.sync(() => hearMicrophone?.(pcm)),
         });
     });
