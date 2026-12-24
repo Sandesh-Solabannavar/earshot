@@ -49,7 +49,7 @@ const DEFAULT_PREFERENCES = {
     opacity: 0.95,
     marker: true,
     hearNames: false,
-    onlyWhenAsked: false,
+    answerTo: 'everything',
     theme: 'dark',
 } as const satisfies Contracts.SettingsPatch;
 
@@ -114,7 +114,8 @@ function toSettings(config: FileContent, preferences: FileContent, credentials: 
         opacity: validOr(fields.opacity, preferences?.backgroundTransparency, DEFAULT_PREFERENCES.opacity),
         marker: validOr(fields.marker, preferences?.marker, DEFAULT_PREFERENCES.marker),
         hearNames: validOr(fields.hearNames, preferences?.hearNames, DEFAULT_PREFERENCES.hearNames),
-        onlyWhenAsked: validOr(fields.onlyWhenAsked, preferences?.onlyWhenAsked, DEFAULT_PREFERENCES.onlyWhenAsked),
+        // Versions before 0.0.12 saved a switch for it.
+        answerTo: validOr(fields.answerTo, preferences?.answerTo, preferences?.onlyWhenAsked === true ? 'asked' : DEFAULT_PREFERENCES.answerTo),
         theme: validOr(fields.theme, preferences?.theme, DEFAULT_PREFERENCES.theme),
         keybinds: Record.map(Contracts.DEFAULT_KEYBINDS, (keys, action) => validOr(Schema.String, keybinds?.[action], keys)),
     };

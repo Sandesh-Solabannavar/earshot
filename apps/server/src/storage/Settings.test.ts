@@ -34,7 +34,7 @@ const DEFAULTS: SettingsContract = {
     opacity: 0.95,
     marker: true,
     hearNames: false,
-    onlyWhenAsked: false,
+    answerTo: 'everything',
     theme: 'dark',
     keybinds: DEFAULT_KEYBINDS,
 };
@@ -442,17 +442,23 @@ it.effect(
 );
 
 it.effect(
-    'every question is answered until the user wants to ask for it',
+    'every sentence is answered until the user wants something else, also from the switch of older versions',
     withSettings(folder =>
         Effect.gen(function* () {
             const settings = yield* Settings.Settings;
-            for (const preferences of ['{}', '{"onlyWhenAsked":"yes"}']) {
+            for (const [preferences, answerTo] of [
+                ['{}', 'everything'],
+                ['{"answerTo":"some"}', 'everything'],
+                ['{"onlyWhenAsked":"yes"}', 'everything'],
+                ['{"onlyWhenAsked":false}', 'everything'],
+                ['{"onlyWhenAsked":true}', 'asked'],
+            ] as const) {
                 save(folder, 'preferences.json', preferences);
-                assert.isFalse((yield* settings.get).onlyWhenAsked);
+                assert.strictEqual((yield* settings.get).answerTo, answerTo);
             }
-            yield* settings.update({ onlyWhenAsked: true });
+            yield* settings.update({ answerTo: 'questions' });
             const afterRestart = Effect.flatMap(Settings.Settings, ({ get }) => get).pipe(Effect.provide(layerFor(folder)));
-            assert.isTrue((yield* afterRestart).onlyWhenAsked);
+            assert.strictEqual((yield* afterRestart).answerTo, 'questions');
         })
     )
 );
@@ -502,7 +508,7 @@ it.effect(
                 opacity: 0.3,
                 marker: false,
                 hearNames: true,
-                onlyWhenAsked: true,
+                answerTo: 'asked',
                 theme: 'nord',
                 keybinds: { ...DEFAULT_KEYBINDS, moveUp: 'Alt+Up' },
             });

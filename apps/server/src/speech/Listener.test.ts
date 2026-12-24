@@ -262,7 +262,7 @@ it.effect(
     'answers only when it is asked to, and waits for the sentence that is still being said',
     withFolder(folder =>
         Effect.gen(function* () {
-            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { onlyWhenAsked: true } });
+            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { answerTo: 'asked' } });
             yield* run(
                 folder,
                 Effect.gen(function* () {
@@ -298,10 +298,76 @@ it.effect(
 );
 
 it.effect(
+    'can answer only questions: the rest goes along with the next one, or is asked on request',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { audioMode: 'both', answerTo: 'questions' } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    const { micAudio } = yield* Listener.Listener;
+                    const hear = Effect.fnUntraced(function* (level: number, text: string, isOwn = false) {
+                        const before = requests.length;
+                        yield* isOwn ? Effect.forEach(sentence(level), micAudio) : play(...sentence(level));
+                        yield* until(() => requests.length === before + 1);
+                        yield* reply(level, text);
+                        yield* settle;
+                    });
+                    yield* hear(5001, 'We use Kafka.');
+                    // The user asks the others, not the app.
+                    yield* hear(5002, 'Since when?', true);
+                    assert.deepStrictEqual(asked, []);
+                    yield* hear(5003, 'Do you know it? Take your time.');
+                    assert.deepStrictEqual(asked, ['[Heard]: We use Kafka.\n[I said]: Since when?\n\nDo you know it? Take your time.']);
+
+                    // Other languages have marks of their own.
+                    yield* hear(5004, '你会用吗？');
+                    yield* hear(5005, 'هل تعرفه؟');
+                    // Whisper leaves the mark out here.
+                    yield* hear(5008, 'これが読めますか');
+                    yield* hear(5009, '可以用这个卡吗。');
+                    assert.lengthOf(asked, 5);
+
+                    yield* hear(5006, 'Tell me about yourself.');
+                    assert.lengthOf(asked, 5);
+                    yield* answerNow;
+                    yield* until(() => asked.length === 6);
+                    assert.strictEqual(asked[5], 'Tell me about yourself.');
+
+                    // The words of a question, but in the middle or in a plain sentence.
+                    yield* hear(5010, 'はい、読めます。');
+                    yield* hear(5011, '你吃了嗎');
+                    yield* until(() => asked.length === 7);
+                    assert.strictEqual(asked[6], '[Heard]: はい、読めます。\n\n你吃了嗎');
+
+                    // No pause yet. It is a question itself, so the request finds nothing more.
+                    yield* play(...sound(5007, 5));
+                    yield* answerNow;
+                    yield* reply(5007, 'Can you start now?');
+                    yield* until(() => asked.length === 8);
+                    yield* settle;
+                    assert.deepStrictEqual(asked.slice(7), ['Can you start now?']);
+
+                    // The recap does not get lost when that is a question.
+                    yield* play(...sentence(5012));
+                    yield* (yield* Listener.Listener).recap;
+                    yield* until(() => asked.length === 9);
+                    assert.include(asked[8], 'recap of the call');
+                    yield* reply(5012, 'What about June?');
+                    yield* until(() => asked.length === 10);
+                    assert.strictEqual(asked[9], 'What about June?');
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
     'a recap waits for the sentence that is still being said, which stays for the next answer',
     withFolder(folder =>
         Effect.gen(function* () {
-            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { onlyWhenAsked: true } });
+            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { answerTo: 'asked' } });
             yield* run(
                 folder,
                 Effect.gen(function* () {
@@ -327,7 +393,7 @@ it.effect(
     'a request holds what both sides said before it, in that order, and nothing from after it',
     withFolder(folder =>
         Effect.gen(function* () {
-            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { audioMode: 'both', onlyWhenAsked: true } });
+            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { audioMode: 'both', answerTo: 'asked' } });
             yield* run(
                 folder,
                 Effect.gen(function* () {
@@ -366,7 +432,7 @@ it.effect(
     'a typed question or a screenshot waits for what was said before it, but not longer than 3 seconds',
     withFolder(folder =>
         Effect.gen(function* () {
-            const { run, start, play, reply, asked } = yield* setUp({ settings: { onlyWhenAsked: true } });
+            const { run, start, play, reply, asked } = yield* setUp({ settings: { answerTo: 'asked' } });
             yield* run(
                 folder,
                 Effect.gen(function* () {
@@ -402,7 +468,7 @@ it.effect(
     'a question that still waits when its session ends is dropped, without an error and not in the next session',
     withFolder(folder =>
         Effect.gen(function* () {
-            const { run, start, play, requests, asked } = yield* setUp({ settings: { onlyWhenAsked: true } });
+            const { run, start, play, requests, asked } = yield* setUp({ settings: { answerTo: 'asked' } });
             yield* run(
                 folder,
                 Effect.gen(function* () {
@@ -425,7 +491,7 @@ it.effect(
 it.effect.each(['speaker_only', 'mic_only', 'both'] as const)('with "%s", what is said after a typed question is not in it', audioMode =>
     withFolder(folder =>
         Effect.gen(function* () {
-            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { audioMode, onlyWhenAsked: true } });
+            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { audioMode, answerTo: 'asked' } });
             yield* run(
                 folder,
                 Effect.gen(function* () {
@@ -456,7 +522,7 @@ it.effect.each([
 ] as const)('when both sides are still talking, the one who began first comes first (%s)', ([call, me, expected]) =>
     withFolder(folder =>
         Effect.gen(function* () {
-            const { run, start, play, reply, asked } = yield* setUp({ settings: { audioMode: 'both', onlyWhenAsked: true } });
+            const { run, start, play, reply, asked } = yield* setUp({ settings: { audioMode: 'both', answerTo: 'asked' } });
             yield* run(
                 folder,
                 Effect.gen(function* () {
@@ -480,7 +546,7 @@ it.effect(
     'when too many sentences wait, the oldest are dropped, but never the request for an answer',
     withFolder(folder =>
         Effect.gen(function* () {
-            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { onlyWhenAsked: true } });
+            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { answerTo: 'asked' } });
             yield* run(
                 folder,
                 Effect.gen(function* () {
@@ -1030,7 +1096,7 @@ const makeQuick = Effect.fnUntraced(function* (steps: number) {
         start: Effect.suspend(() =>
             SubscriptionRef.set(running, {
                 audioMode: 'speaker_only',
-                onlyWhenAsked: false,
+                answerTo: 'everything',
                 language: 'en',
                 transcriptionProvider: 'openai',
                 names: [],

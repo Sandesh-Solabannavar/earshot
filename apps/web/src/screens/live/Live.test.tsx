@@ -312,10 +312,12 @@ it('the bar shows the changed key combination', async () => {
     expect(screen.getByText(/^Clicks pass through/).textContent).toBe('Clicks pass through. F9 turns that off.');
 });
 
-it('the bar has a button for an answer only when the user asks for each', async () => {
+it('the bar has a button for an answer only when something can wait for it', async () => {
     render(<App />);
     expect(screen.queryByRole('button', { name: 'Answer now' })).toBe(null);
-    await change({ settings: { ...settings, onlyWhenAsked: true } });
+    await change({ settings: { ...settings, answerTo: 'questions' } });
+    button('Answer now');
+    await change({ settings: { ...settings, answerTo: 'asked' } });
     expect(button('Answer now').title).toBe('Answer now (Ctrl + Shift + ↵)');
     // There is no room for the keys of all three.
     expect(['Answer now', 'Screenshot', 'Hide'].map(name => button(name).textContent)).toEqual(['Ctrl + Shift + ↵', '', '']);
