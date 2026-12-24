@@ -8,11 +8,12 @@ import * as Queue from 'effect/Queue';
 import * as Scheduler from 'effect/Scheduler';
 import * as Stream from 'effect/Stream';
 import * as TestClock from 'effect/testing/TestClock';
-import { sentence, serve, silence, sound } from '../../test/speech.ts';
+import { noSummary, sentence, serve, silence, sound } from '../../test/speech.ts';
 import { savedSessions, settle, storage, until, withFolder } from '../../test/storage.ts';
 import { eraseAll } from '../handlers.ts';
 import * as Providers from '../provider/Providers.ts';
 import * as Session from '../session/Session.ts';
+import type { Summary } from '../session/Summary.ts';
 import { JsonFiles } from '../storage/jsonFile.ts';
 import * as Settings from '../storage/Settings.ts';
 import * as SoundTest from './SoundTest.ts';
@@ -65,7 +66,11 @@ const setUp = Effect.fnUntraced(function* (settings: SettingsPatch = { audioMode
         }),
         run: <A, E>(
             folder: string,
-            test: Effect.Effect<A, E, SoundTest.SoundTest | Session.Session | Providers.Providers | Layer.Success<ReturnType<typeof storage>>>
+            test: Effect.Effect<
+                A,
+                E,
+                SoundTest.SoundTest | Session.Session | Summary | Providers.Providers | Layer.Success<ReturnType<typeof storage>>
+            >
         ) =>
             Effect.gen(function* () {
                 const saved = yield* Settings.Settings;
@@ -76,6 +81,7 @@ const setUp = Effect.fnUntraced(function* (settings: SettingsPatch = { audioMode
                 Effect.provide(
                     Layer.effect(SoundTest.SoundTest, SoundTest.make({ transcriptionUrl: url })).pipe(
                         Layer.provide(Layer.succeed(SystemAudio, { chunks })),
+                        Layer.merge(noSummary),
                         Layer.provideMerge(Session.layer),
                         Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
                         Layer.provideMerge(storage(folder))

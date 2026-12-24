@@ -36,5 +36,7 @@ export const SessionRecord = Schema.Struct({
     screenAnalysisHistory: Schema.Array(
         Schema.Struct({ timestamp: Schema.Finite, prompt: Schema.String, response: Schema.String, model: Schema.String })
     ),
+    /** Markdown with the summary, the next steps and a draft of an email. Only when the user asked for it. */
+    summary: Schema.optionalKey(Schema.String),
 });
 export type SessionRecord = typeof SessionRecord.Type;

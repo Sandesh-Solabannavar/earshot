@@ -5,6 +5,7 @@ import { parentPort } from './parentPort.ts';
 import * as Providers from './provider/Providers.ts';
 import { SCREENSHOT_PROMPT } from './session/prompts.ts';
 import * as Session from './session/Session.ts';
+import * as Summary from './session/Summary.ts';
 import * as CallAudio from './speech/CallAudio.ts';
 import * as Listener from './speech/Listener.ts';
 import * as SoundTest from './speech/SoundTest.ts';
@@ -19,8 +20,9 @@ export const eraseAll = Effect.gen(function* () {
     const providers = yield* Providers.Providers;
     const history = yield* History.History;
     const soundTest = yield* SoundTest.SoundTest;
+    const summary = yield* Summary.Summary;
     // First, because sessions and providers write files. Together, because the desktop waits only 3 s for all of it.
-    const erasing = yield* Effect.all([session.stop, providers.stop, soundTest.stop], { concurrency: 'unbounded' }).pipe(
+    const erasing = yield* Effect.all([session.stop, providers.stop, soundTest.stop, summary.stop], { concurrency: 'unbounded' }).pipe(
         Effect.andThen(history.eraseAll),
         erase,
         // Whoever asked: the desktop must not start another server, which would make files again.
@@ -28,6 +30,12 @@ export const eraseAll = Effect.gen(function* () {
         Effect.forkDetach({ startImmediately: true })
     );
     yield* Fiber.join(erasing);
+});
+
+/** A summary that is being written would go on with a call that is gone. */
+export const deletePastCalls = Effect.gen(function* () {
+    yield* (yield* Summary.Summary).stop;
+    yield* (yield* History.History).deleteAll;
 });
 
 export const layer = Api.toLayer(
@@ -39,6 +47,7 @@ export const layer = Api.toLayer(
         const listener = yield* Listener.Listener;
         const callAudio = yield* CallAudio.CallAudio;
         const soundTest = yield* SoundTest.SoundTest;
+        const summary = yield* Summary.Summary;
         return {
             'providers.list': () => providers.list,
             'providers.refresh': () => providers.refresh,
@@ -62,7 +71,8 @@ export const layer = Api.toLayer(
             'history.search': ({ query }) => history.search(query),
             'history.get': ({ id }) => history.get(id),
             'history.delete': ({ id }) => history.delete(id),
-            'history.deleteAll': () => history.deleteAll,
+            'history.summarize': ({ id }) => summary.write(id),
+            'history.deleteAll': () => deletePastCalls,
             'data.eraseAll': () => eraseAll,
         };
     })

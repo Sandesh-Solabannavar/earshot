@@ -230,6 +230,22 @@ export const answerNow = () => call(client => client['session.answerNow']());
 export const stopAnswer = () => call(client => client['session.stopAnswer']());
 export const askScreenshot = (jpeg: Uint8Array) => call(client => client['session.askScreenshot']({ jpeg }));
 
+/** `ended` gives an empty summary when it failed or was stopped, and an error only when it failed. */
+export function writeSummary(id: string) {
+    const stopped = Deferred.makeUnsafe<void>();
+    let summary = '';
+    let error = '';
+    const ended = run(
+        client =>
+            Effect.raceFirst(
+                Effect.map(client['history.summarize']({ id }), text => void (summary = text)),
+                Deferred.await(stopped)
+            ),
+        reason => (error = reason)
+    ).then(() => ({ summary, error }));
+    return { ended, stop: () => void Effect.runSync(Deferred.succeed(stopped, undefined)) };
+}
+
 /** Listens without a session. `ended` gives what went wrong, or an empty text. */
 export function testSound(onChange: (test: SoundTest) => void) {
     const stopped = Deferred.makeUnsafe<void>();

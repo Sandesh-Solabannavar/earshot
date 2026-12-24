@@ -59,6 +59,6 @@ export function CopyButton({
 const CODE_OR_BOLD = /(`{3,}|~{3,})[^]*?(?:\1|$)|(`+)[^]*?\2|\*\*(?=\S)(.+?)(?<=\S)\*\*/g;
 const withoutMarker = (text: string) => text.replace(CODE_OR_BOLD, (all, _fence, _tick, bold?: string) => bold ?? all);
 
-export const CopyAnswer = ({ text, className }: { text: string; className?: string }) => (
-    <CopyButton label="Copy the answer" getText={() => withoutMarker(text)} disabled={!text} className={className} />
+export const CopyAnswer = ({ text, label = 'Copy the answer', className }: { text: string; label?: string; className?: string }) => (
+    <CopyButton label={label} getText={() => withoutMarker(text)} disabled={!text} className={className} />
 );

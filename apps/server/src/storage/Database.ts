@@ -46,6 +46,7 @@ const migrations = Migrator.fromRecord({
         yield* sql`ALTER TABLE sessions ADD COLUMN fallback_provider TEXT`;
         yield* sql`ALTER TABLE sessions ADD COLUMN fallback_model TEXT`;
     }),
+    '3_Summary': Effect.flatMap(SqlClient.SqlClient, sql => sql`ALTER TABLE sessions ADD COLUMN summary TEXT`),
 });
 
 /** Whether SQLite says that the file is broken, or no database at all (`SQLITE_CORRUPT` and `SQLITE_NOTADB`). */

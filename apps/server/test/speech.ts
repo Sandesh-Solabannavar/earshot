@@ -2,6 +2,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Stream from 'effect/Stream';
+import { Summary } from '../src/session/Summary.ts';
 import { SoundTest } from '../src/speech/SoundTest.ts';
 import { until } from './storage.ts';
 
@@ -59,5 +60,6 @@ export const serve = Effect.gen(function* () {
     };
 });
 
-/** For the tests of an erase that have no sound test. */
+/** For the tests of an erase that have no sound test or no summary. */
 export const noSoundTest = Layer.succeed(SoundTest, { run: Stream.empty, micAudio: () => Effect.void, stop: Effect.void });
+export const noSummary = Layer.succeed(Summary, { write: () => Effect.succeed(''), stop: Effect.void });

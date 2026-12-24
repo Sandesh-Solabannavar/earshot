@@ -28,6 +28,8 @@ export class History extends Context.Service<
         readonly delete: (id: string) => Effect.Effect<void, AppError>;
         readonly deleteAll: Effect.Effect<void, AppError>;
         readonly save: (record: SessionRecord) => Effect.Effect<void, AppError>;
+        /** In place of the one before. Does nothing when the session was deleted in the meantime. */
+        readonly saveSummary: (id: string, summary: string) => Effect.Effect<void, AppError>;
         /** Deletes everything in the config folder: history, settings, keys and provider state. */
         readonly eraseAll: Effect.Effect<void, AppError>;
     }
@@ -44,6 +46,7 @@ const SessionRow = Schema.Struct({
     model: Schema.NullOr(Schema.String),
     fallbackProvider: Schema.NullOr(Schema.String),
     fallbackModel: Schema.NullOr(Schema.String),
+    summary: Schema.NullOr(Schema.String),
 });
 const AnswerRow = Schema.Struct({
     kind: Schema.Literals(['question', 'screen']),
@@ -234,7 +237,8 @@ const make = Effect.gen(function* () {
                     provider,
                     model,
                     fallback_provider AS "fallbackProvider",
-                    fallback_model AS "fallbackModel"
+                    fallback_model AS "fallbackModel",
+                    summary
                 FROM sessions
                 WHERE session_id = ${id}
             `,
@@ -246,7 +250,7 @@ const make = Effect.gen(function* () {
         });
         const session = yield* findSession(id);
         if (Option.isNone(session)) return null;
-        const { provider, model, fallbackProvider, fallbackModel, ...rest } = session.value;
+        const { provider, model, fallbackProvider, fallbackModel, summary, ...rest } = session.value;
         const answers = yield* findAnswers(id);
         const record: SessionRecord = {
             sessionId: id,
@@ -254,6 +258,7 @@ const make = Effect.gen(function* () {
             ...(provider !== null && { provider }),
             ...(model !== null && { model }),
             ...(fallbackProvider !== null && fallbackModel !== null && { fallback: { provider: fallbackProvider, model: fallbackModel } }),
+            ...(summary !== null && { summary }),
             conversationHistory: answers.flatMap(({ kind, timestamp, question, answer }) =>
                 kind === 'question' ? [{ timestamp, transcription: question, ai_response: answer }] : []
             ),
@@ -297,6 +302,16 @@ const make = Effect.gen(function* () {
         Effect.mapError(toAppError)
     );
 
+    const saveSummary = Effect.fn('History.saveSummary')(
+        function* (id: string, summary: string) {
+            yield* checkId(id);
+            const sql = yield* openExisting;
+            if (sql) yield* failedTo('write')(sql`UPDATE sessions SET summary = ${summary} WHERE session_id = ${id}`);
+        },
+        exclusive,
+        Effect.mapError(toAppError)
+    );
+
     const eraseAll = Effect.gen(function* () {
         const real = (path: string) => fileSystem.realPath(path).pipe(Effect.mapError(cause => new StorageError({ operation: 'read', path, cause })));
         // Windows keeps something for each sandbox outside of the config folder.
@@ -330,6 +345,7 @@ const make = Effect.gen(function* () {
         delete: remove,
         deleteAll: Effect.andThen(database.delete, empty(folder)).pipe(exclusive, Effect.mapError(toAppError)),
         save,
+        saveSummary,
         eraseAll: eraseAll.pipe(exclusive, Effect.mapError(toAppError)),
     });
 });

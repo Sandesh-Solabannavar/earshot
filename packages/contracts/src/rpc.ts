@@ -52,6 +52,8 @@ export const Api = RpcGroup.make(
     }),
     Rpc.make('history.get', { payload: historyId, success: SessionRecord, error }),
     Rpc.make('history.delete', { payload: historyId, error }),
+    /** Writes the summary of a call, saves it with the call and gives it back. It can take minutes. An interrupt stops it. */
+    Rpc.make('history.summarize', { payload: historyId, success: Schema.String, error }),
     Rpc.make('history.deleteAll', { error }),
     Rpc.make('data.eraseAll', { error })
 );
