@@ -12,7 +12,6 @@ import * as Stream from 'effect/Stream';
 import { ServerConfig } from '../config.ts';
 import { JsonFiles, toAppError } from './jsonFile.ts';
 
-type TranscriptionProvider = Contracts.Settings['transcriptionProvider'];
 type FileContent = { readonly [key: string]: unknown } | null;
 
 // The custom context goes to a CLI as one argument, which Linux limits to 128 KiB.
@@ -63,8 +62,8 @@ export class Settings extends Context.Service<
         /** Leaves everything in config.json as it is, like the versions before 0.0.1. */
         readonly restoreDefaults: Effect.Effect<Contracts.Settings, Contracts.AppError>;
         /** An empty key clears it. */
-        readonly setKey: (provider: TranscriptionProvider, key: string) => Effect.Effect<Contracts.Settings, Contracts.AppError>;
-        readonly key: (provider: TranscriptionProvider) => Effect.Effect<string | null>;
+        readonly setKey: (provider: Contracts.SpeechService, key: string) => Effect.Effect<Contracts.Settings, Contracts.AppError>;
+        readonly key: (provider: Contracts.SpeechService) => Effect.Effect<string | null>;
         /** The settings after each write from now on, without the current ones. */
         readonly changes: Stream.Stream<Contracts.Settings>;
     }
@@ -73,7 +72,7 @@ export class Settings extends Context.Service<
 const validOr = <S extends Schema.ConstraintDecoder<unknown>>(schema: S, value: unknown, fallback: S['Type']): S['Type'] =>
     Option.getOrElse(Schema.decodeUnknownOption(schema)(value), () => fallback);
 
-const keyIn = (credentials: FileContent, provider: TranscriptionProvider) =>
+const keyIn = (credentials: FileContent, provider: Contracts.SpeechService) =>
     validOr(Schema.String, credentials?.[KEY_FIELDS[provider]], '').trim() || null;
 
 /** Versions before 0.0.5 saved a provider, and one model for each of them. */
@@ -92,13 +91,17 @@ function oldModel(config: FileContent): Contracts.ModelChoice {
 
 function toSettings(config: FileContent, preferences: FileContent, credentials: FileContent, keybinds: FileContent): Contracts.Settings {
     const { fields } = Contracts.Settings;
+    const onboarded = validOr(fields.onboarded, config?.onboarded, false);
+    const hasKey = { openai: keyIn(credentials, 'openai') !== null, groq: keyIn(credentials, 'groq') !== null };
+    // Versions before 0.0.11 did not save the one they began with.
+    const service = onboarded || hasKey.openai || hasKey.groq ? 'openai' : 'local';
     const notes: { readonly [key: string]: unknown } = Predicate.isObject(preferences?.notes) ? preferences.notes : {};
     return {
-        onboarded: validOr(fields.onboarded, config?.onboarded, false),
+        onboarded,
         defaultModel: validOr(fields.defaultModel, config?.defaultModel, oldModel(config)),
         fallbackModel: validOr(fields.fallbackModel, config?.fallbackModel, null),
-        transcriptionProvider: validOr(fields.transcriptionProvider, config?.transcriptionProvider, 'openai'),
-        hasKey: { openai: keyIn(credentials, 'openai') !== null, groq: keyIn(credentials, 'groq') !== null },
+        transcriptionProvider: validOr(fields.transcriptionProvider, config?.transcriptionProvider, service),
+        hasKey,
         customPrompt: validOr(fields.customPrompt, preferences?.customPrompt, DEFAULT_PREFERENCES.customPrompt),
         notes: Record.map(Contracts.NO_NOTES, (none, profile) => validOr(Schema.String, notes[profile], none)),
         screenshotPrompt: validOr(fields.screenshotPrompt, preferences?.screenshotPrompt, DEFAULT_PREFERENCES.screenshotPrompt),
@@ -150,8 +153,10 @@ const make = Effect.gen(function* () {
             }
             const { onboarded, defaultModel, fallbackModel, transcriptionProvider, keybinds, profile, language, imageQuality, opacity, ...sameName } =
                 patch;
+            // From the end of the first start on, a missing one would count as that of an older version.
+            const service = transcriptionProvider ?? (onboarded ? (yield* load).transcriptionProvider : undefined);
             yield* keepConfigVersion;
-            yield* merge(paths.config, { onboarded, defaultModel, fallbackModel, transcriptionProvider });
+            yield* merge(paths.config, { onboarded, defaultModel, fallbackModel, transcriptionProvider: service });
             yield* merge(paths.preferences, {
                 ...sameName,
                 selectedProfile: profile,
@@ -167,7 +172,7 @@ const make = Effect.gen(function* () {
     );
 
     const setKey = Effect.fn('Settings.setKey')(
-        function* (provider: TranscriptionProvider, key: string) {
+        function* (provider: Contracts.SpeechService, key: string) {
             yield* keepConfigVersion;
             yield* merge(paths.credentials, { [KEY_FIELDS[provider]]: key.trim() });
             return yield* publish;

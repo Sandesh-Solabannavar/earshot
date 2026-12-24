@@ -13,6 +13,7 @@ Earshot is a desktop app for Windows and Linux. During a call it turns the speec
 - **Answers from your own subscription.** Pick Claude, Codex or Antigravity. No AI API key is needed.
 - **Every model, with its effort.** Choose any model that your subscription has, and how long it thinks. A fallback model takes over when your first choice is out of usage, also during a call.
 - **Hears the call and, if you want, your microphone.** Works with any call app, because it uses the sound of the computer.
+- **Turns speech into text on your own computer,** for free and in 13 languages. The sound of your calls then stays there. For other languages, or a slow computer, use a key from OpenAI or Groq.
 - **Answers every sentence, or only when you ask.** With **Answer only when I ask** in Settings, one shortcut answers what was just said.
 - **Shorter and Recap.** Below each answer, one button makes it shorter and one gives you the main points of the call so far.
 - **Sees your screen when you ask.** One shortcut takes a screenshot and explains or solves what is on it. You can say how, such as only the code, in Python.
@@ -43,7 +44,8 @@ The app looks for a new version when it starts and every hour. When there is one
 ## What you need
 
 - At least one of these programs, with an account for it: `claude`, `codex` or `agy` (Antigravity). On Windows, Codex and Antigravity have a **Sign in** button in the app. Elsewhere the app shows what to run.
-- A key from OpenAI or Groq. It turns speech into text, and that service bills you for it.
+- For speech to text on your own computer: 335 MB of disk space for the speech model, which the app downloads once when you press the button, and about 800 MB of free memory during a call. It works in English, French, German, Italian, Spanish, Portuguese, Dutch, Polish, Mandarin Chinese, Japanese, Korean, Vietnamese and Arabic.
+- Or a key from OpenAI or Groq. Then that service turns speech into text and bills you for it.
 - Only with the AppImage: the packages `bubblewrap`, `pulseaudio-utils` (or `libpulse` on Arch) and, for Antigravity, `xdg-dbus-proxy`.
 
 ## Shortcuts
@@ -65,10 +67,11 @@ You can change all of them in Settings. The app tells you there and on Home when
 
 ## Your data
 
-- Settings, your notes, keys and past calls are in the folder `.config/earshot` in your user folder, and are not encrypted. Past calls are in the database `sessions.sqlite`, the rest are plain files.
-- The sound goes to OpenAI or Groq. The text, your notes and the screenshots go to the AI you picked. Of your notes these are **About you** and those for the kind of call you chose, never those for another kind. They are also saved with the past call. What you wrote **For screenshots** goes with each screenshot, and is saved with it in the past call. The app also asks GitHub whether there is a new version. Nothing else leaves your computer.
-- **Test the sound** on Home listens for up to 10 seconds, and sends that sound to OpenAI or Groq as in a call. It shows the text, but does not save it or send it to the AI you picked.
-- With **Answer only when I ask** in Settings, the sound still goes to OpenAI or Groq. The text waits in memory, and goes to the AI you picked with your next question. Only then is it also saved in the past call. **Recap** sends it too, but leaves it waiting.
+- Settings, your notes, keys and past calls are in the folder `.config/earshot` in your user folder, and are not encrypted. Past calls are in the database `sessions.sqlite`, the speech model is in the folder `speech`, and the rest are plain files.
+- With **On this computer** as the service in Settings, under **Listening**, the sound never leaves your computer. When you press **Download**, the app gets the speech model from Hugging Face and checks that it is the right file. Hugging Face sees your internet address, like every website. After that, turning speech into text needs no internet. **Remove** deletes the model. The app never switches to another service by itself. The points below about OpenAI and Groq are only for calls with one of them.
+- With OpenAI or Groq as the service, the sound goes there. The text, your notes and the screenshots go to the AI you picked. Of your notes these are **About you** and those for the kind of call you chose, never those for another kind. They are also saved with the past call. What you wrote **For screenshots** goes with each screenshot, and is saved with it in the past call. The app also asks GitHub whether there is a new version. Nothing else leaves your computer.
+- **Test the sound** on Home listens for up to 10 seconds, and turns that sound into text as in a call. It shows the text, but does not save it or send it to the AI you picked.
+- With **Answer only when I ask** in Settings, the sound is still turned into text. The text waits in memory, and goes to the AI you picked with your next question. Only then is it also saved in the past call. **Recap** sends it too, but leaves it waiting.
 - What **Shorter** and **Recap** give you is saved with the past call like every answer.
 - With **Listen for names from your notes** in Settings, names and terms from the same notes also go to OpenAI or Groq with the sound, so that they are spelled right. It is off until you switch it on. Email addresses, links and phone numbers are left out.
 - **Write summary and follow-up** in a past call sends what is saved of this call to the AI you picked, or to the fallback model when the usage has run out: the questions, the answers, the answers about screenshots, and your notes for it. The text that comes back is saved with the call and deleted with it. The app sends no email.
@@ -76,7 +79,7 @@ You can change all of them in Settings. The app tells you there and on Home when
 - To show on Home how much usage is left, the app asks Claude Code, Codex or Antigravity, at most every 5 minutes. With a fallback model it also asks at the start of a call whether your subscription is used up. It does not store the answers.
 - When the usage runs out during a call, the same notes, the last questions and answers, and the screenshot that is being answered also go to the AI of the fallback model. The past call then names both models.
 - Codex and Antigravity run in a sandbox that cannot open your files. Claude runs without any tools.
-- **Delete everything** in Settings, or `Ctrl` + `Shift` + `E` twice within 5 seconds, removes everything the app has stored.
+- **Delete everything** in Settings, or `Ctrl` + `Shift` + `E` twice within 5 seconds, removes everything the app has stored, also the speech model.
 
 ## Develop
 
@@ -100,5 +103,7 @@ npm run make -w @earshot/desktop    # the installer, or on Linux the AppImage an
 To release, merge to `master` and push a tag such as `v1.0.0`. GitHub then runs the tests and publishes the installer, the AppImage and the `.deb`. The `.yml` and `.blockmap` files in a release are for the updates.
 
 ## License
+
+The speech model is [Cohere Transcribe 2.0 Nano](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf) (Apache-2.0). It runs with [transcribe.cpp](https://www.npmjs.com/package/transcribe-cpp) (MIT).
 
 GPL-3.0, see [LICENSE](LICENSE). Earshot is made by [Sandesh Solabannavar](https://github.com/Sandesh-Solabannavar).

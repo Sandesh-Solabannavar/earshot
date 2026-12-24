@@ -21,7 +21,7 @@ const DEFAULTS: SettingsContract = {
     onboarded: false,
     defaultModel: { provider: 'claude', model: 'claude-sonnet-5-6', effort: 'medium' },
     fallbackModel: null,
-    transcriptionProvider: 'openai',
+    transcriptionProvider: 'local',
     hasKey: { openai: false, groq: false },
     customPrompt: '',
     notes: NO_NOTES,
@@ -221,6 +221,7 @@ it.effect(
             assert.deepStrictEqual(yield* (yield* Settings.Settings).get, {
                 ...DEFAULTS,
                 onboarded: true,
+                transcriptionProvider: 'openai',
                 theme: 'nord',
                 keybinds: { ...DEFAULT_KEYBINDS, moveDown: 'Alt+Down' },
             });
@@ -270,7 +271,7 @@ it.effect(
             save(folder, 'credentials.json', '{"openaiKey":"sk-test"}');
             save(join(folder, 'history'), '1700000000000.json', '{}');
             const settings = yield* Settings.Settings;
-            assert.deepStrictEqual(yield* settings.get, { ...DEFAULTS, hasKey: { openai: true, groq: false } });
+            assert.deepStrictEqual(yield* settings.get, { ...DEFAULTS, transcriptionProvider: 'openai', hasKey: { openai: true, groq: false } });
             assert.strictEqual(readFileSync(join(folder, 'config.json.broken'), 'utf8'), '{"onboarded": tr');
             assert.isTrue(existsSync(join(folder, 'history', '1700000000000.json')));
             assert.strictEqual(yield* settings.key('openai'), 'sk-test');
@@ -429,7 +430,13 @@ it.effect(
             yield* Effect.all([settings.update({ theme: 'nord' }), settings.update({ fontSize: 24 }), settings.setKey('groq', 'sk-test')], {
                 concurrency: 'unbounded',
             });
-            assert.deepStrictEqual(yield* settings.get, { ...DEFAULTS, theme: 'nord', fontSize: 24, hasKey: { openai: false, groq: true } });
+            assert.deepStrictEqual(yield* settings.get, {
+                ...DEFAULTS,
+                transcriptionProvider: 'openai',
+                theme: 'nord',
+                fontSize: 24,
+                hasKey: { openai: false, groq: true },
+            });
         })
     )
 );
@@ -446,6 +453,26 @@ it.effect(
             yield* settings.update({ onlyWhenAsked: true });
             const afterRestart = Effect.flatMap(Settings.Settings, ({ get }) => get).pipe(Effect.provide(layerFor(folder)));
             assert.isTrue((yield* afterRestart).onlyWhenAsked);
+        })
+    )
+);
+
+it.effect(
+    'a new user turns speech into text on this computer, and whoever used an older version keeps the service of it',
+    withSettings(folder =>
+        Effect.gen(function* () {
+            const settings = yield* Settings.Settings;
+            const service = Effect.map(settings.get, ({ transcriptionProvider }) => transcriptionProvider);
+            save(folder, 'config.json', '{"configVersion":1,"onboarded":true}');
+            assert.strictEqual(yield* service, 'openai');
+            save(folder, 'config.json', '{"configVersion":1}');
+            assert.strictEqual(yield* service, 'local');
+            // It stays after the first start.
+            yield* settings.update({ onboarded: true });
+            assert.strictEqual(yield* service, 'local');
+            yield* settings.update({ transcriptionProvider: 'groq' });
+            yield* settings.update({ onboarded: true });
+            assert.strictEqual(yield* service, 'groq');
         })
     )
 );

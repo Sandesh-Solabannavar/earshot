@@ -84,10 +84,13 @@ it('shows what arrives while it listens, and closes the sound when it is over', 
     expect(document.activeElement).toBe(button('Test the sound'));
 });
 
-it('records for 10 seconds at most, also when the server says nothing any more', async () => {
+it('records for 10 seconds at most from when the server listens, also when the server says nothing any more', async () => {
     vi.useFakeTimers();
     try {
         await begin();
+        // The server still loads the speech model.
+        await act(() => vi.advanceTimersByTimeAsync(11_000));
+        expect(closeSound).not.toHaveBeenCalled();
         await show(both({ ...HEARD }, {}, 10));
         await act(() => vi.advanceTimersByTimeAsync(9999));
         expect(closeSound).not.toHaveBeenCalled();
@@ -98,13 +101,23 @@ it('records for 10 seconds at most, also when the server says nothing any more',
 
         // The timer of a test that is over does not close the sound of the next one.
         await click('Test again');
+        await show(both({}, {}, 10));
         await act(() => vi.advanceTimersByTimeAsync(5000));
         await end();
         await click('Test again');
+        await show(both({}, {}, 10));
         await act(() => vi.advanceTimersByTimeAsync(9999));
         expect(closeSound).toHaveBeenCalledTimes(2);
         await act(() => vi.advanceTimersByTimeAsync(1));
         expect(closeSound).toHaveBeenCalledTimes(3);
+        await end();
+
+        // The server says nothing at all.
+        await click('Test again');
+        await act(() => vi.advanceTimersByTimeAsync(69_999));
+        expect(closeSound).toHaveBeenCalledTimes(3);
+        await act(() => vi.advanceTimersByTimeAsync(1));
+        expect(closeSound).toHaveBeenCalledTimes(4);
     } finally {
         vi.useRealTimers();
     }

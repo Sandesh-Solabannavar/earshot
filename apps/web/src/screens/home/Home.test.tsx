@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { DEFAULT_KEYBINDS, DEFAULT_MODELS, NO_NOTES, type ProviderInfo } from '@earshot/contracts';
+import { DEFAULT_KEYBINDS, DEFAULT_MODELS, NO_NOTES, type ProviderInfo, type Settings } from '@earshot/contracts';
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { button, click, field, minimize, quit, setUp, tearDown } from '../../../test/settings.tsx';
@@ -33,6 +33,30 @@ it('what is missing links to its page', async () => {
     await click('Sign in to Codex');
     expect(page()).toBe('Providers');
     expect(button(/^Codex/).getAttribute('aria-pressed')).toBe('true');
+});
+
+it('says how far the speech model on this computer is, and starts only when it is ready and knows the language', async () => {
+    const local: Settings = { ...settings, transcriptionProvider: 'local', hasKey: { openai: false, groq: false } };
+    const model = (status: 'missing' | 'loading' | 'ready', megabytes = 0) =>
+        act(async () => setState({ speechModel: { status, megabytes, error: '' } }));
+    const canStart = () => [button('Start session').disabled, button('Test the sound').disabled].every(isOff => !isOff);
+    setState({ settings: local });
+    render(<App />);
+    expect(canStart()).toBe(false);
+    await click('Download the speech model');
+    expect(screen.getByRole('heading', { name: 'Listening' })).toBeTruthy();
+    await click('Close');
+
+    await model('loading', 141);
+    expect(screen.getByText('Downloading the speech model, 42%')).toBeTruthy();
+    expect(canStart()).toBe(false);
+    await model('ready', 335);
+    expect(screen.getByText('Speech model ready on this computer')).toBeTruthy();
+    expect(canStart()).toBe(true);
+
+    await act(async () => setState({ settings: { ...local, language: 'hi-IN' } }));
+    expect(button('Choose another service for Hindi')).toBeTruthy();
+    expect(canStart()).toBe(false);
 });
 
 it('says which notes the answers use, and leads to those that are missing', async () => {

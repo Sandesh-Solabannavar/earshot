@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { aMoment, button, click, field, minimize, select, setUp, tearDown, type } from '../../test/settings.tsx';
 import { idle, provider, settings } from '../../test/state.ts';
 import { App } from '../App.tsx';
-import { setKey, startSession, updateSettings } from '../client.ts';
+import { downloadSpeechModel, removeSpeechModel, setKey, startSession, updateSettings } from '../client.ts';
 import { getState, setState } from '../store.ts';
 
 vi.mock('../client.ts');
@@ -191,6 +191,29 @@ it('checks Listening once a key of the chosen service is saved', async () => {
     expect(getState().settings!.transcriptionProvider).toBe('groq');
     expect(done('Listening')).toBe(false);
     expect(field('Groq key').value).toBe('');
+});
+
+it('Listening can download the speech model for this computer, and is checked once it is there', async () => {
+    const model = (change: object) => act(async () => setState({ speechModel: { status: 'missing', megabytes: 0, error: '', ...change } }));
+    setState({ settings: { ...fresh, transcriptionProvider: 'local' } });
+    render(<App />);
+    expect(said('Listening')).toBe('Turns the sound of the call into text on this computer, for free. It needs a download of 335 MB, once.');
+    expect(screen.queryByLabelText('OpenAI key')).toBeNull();
+    await click('Download');
+    expect(downloadSpeechModel).toHaveBeenCalledTimes(1);
+    await model({ status: 'loading', megabytes: 100 });
+    expect(screen.getByText('Downloading, 100 of 335 MB. You can go on in the meantime.')).toBeTruthy();
+    await click('Cancel');
+    expect(removeSpeechModel).toHaveBeenCalledTimes(1);
+    await model({ error: 'The download stopped.' });
+    expect(screen.getByRole('alert').textContent).toBe('The download stopped.');
+    expect(button('Try again')).toBeTruthy();
+    expect(done('Listening')).toBe(false);
+    await model({ status: 'ready', megabytes: 335 });
+    expect(done('Listening')).toBe(true);
+    expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
+    // The button that had the focus is gone.
+    expect(document.activeElement).toBe(field('Service'));
 });
 
 it('Set up opens the page of that provider', async () => {

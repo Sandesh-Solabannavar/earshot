@@ -117,9 +117,19 @@ export function SoundTest({ onClose, onSettings }: { onClose: () => void; onSett
             closeSound();
         }
         openSound();
-        // Turning the rest into text can take longer, and the server can fall silent.
-        setTimeout(close, SOUND_TEST_SECONDS * 1000);
-        const { ended, stop } = testSound(test => !isGone && setHeard(test));
+        // The server can fall silent. First it can load the speech model, and gives up on that after a minute at most.
+        let timer = setTimeout(close, 70_000);
+        let isHeard = false;
+        const { ended, stop } = testSound(test => {
+            if (isGone) return;
+            if (!isHeard) {
+                isHeard = true;
+                clearTimeout(timer);
+                // Turning the rest into text can take longer.
+                timer = setTimeout(close, SOUND_TEST_SECONDS * 1000);
+            }
+            setHeard(test);
+        });
         void ended.then(error => {
             if (isGone) return;
             close();

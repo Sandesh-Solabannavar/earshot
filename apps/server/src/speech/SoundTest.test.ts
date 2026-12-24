@@ -74,7 +74,7 @@ const setUp = Effect.fnUntraced(function* (settings: SettingsPatch = { audioMode
         ) =>
             Effect.gen(function* () {
                 const saved = yield* Settings.Settings;
-                yield* saved.update(settings);
+                yield* saved.update({ transcriptionProvider: 'openai', ...settings });
                 yield* saved.setKey('openai', 'secret-key');
                 return yield* test;
             }).pipe(

@@ -5,6 +5,7 @@ import { SearchHit, SessionRecord, SessionSummary } from './history.ts';
 import { ModelChoice, ProviderId, ProviderInfo, Usage } from './provider.ts';
 import { SessionEvent, SoundTest } from './session.ts';
 import { Settings, SettingsPatch } from './settings.ts';
+import { SpeechModel, SpeechService } from './speech.ts';
 
 /** The only error on the wire. Its message is always safe to show. */
 export class AppError extends Schema.TaggedError<AppError>()('AppError', { message: Schema.String }) {}
@@ -28,7 +29,7 @@ export const Api = RpcGroup.make(
     Rpc.make('settings.get', { success: Settings, error }),
     Rpc.make('settings.update', { payload: SettingsPatch, success: Settings, error }),
     Rpc.make('settings.restoreDefaults', { success: Settings, error }),
-    Rpc.make('settings.setKey', { payload: { provider: Settings.fields.transcriptionProvider, key: Schema.String }, success: Settings, error }),
+    Rpc.make('settings.setKey', { payload: { provider: SpeechService, key: Schema.String }, success: Settings, error }),
     Rpc.make('session.start', { error }),
     Rpc.make('session.stop', { error }),
     Rpc.make('session.ask', { payload: { text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)) }, error }),
@@ -47,6 +48,12 @@ export const Api = RpcGroup.make(
     Rpc.make('session.events', { success: SessionEvent, error, stream: true }),
     /** Listens for a few seconds without a session, and ends by itself. The page sends the sound as in a session. */
     Rpc.make('sound.test', { success: SoundTest, error, stream: true }),
+    /** Of the speech model on this computer. Begins with the current state. */
+    Rpc.make('speech.model', { success: SpeechModel, error, stream: true }),
+    /** Only begins it. */
+    Rpc.make('speech.download', { error }),
+    /** Deletes the speech model, or stops its download. */
+    Rpc.make('speech.remove', { error }),
     Rpc.make('history.list', { success: Schema.Array(SessionSummary), error }),
     /** Finds the words of the query in the questions and answers. */
     Rpc.make('history.search', {

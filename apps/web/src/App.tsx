@@ -14,7 +14,7 @@ import type { Draft } from './screens/settings/Context.tsx';
 import { type Dragged, MIN_OPACITY } from './screens/settings/General.tsx';
 import { SettingsDialog, type SettingsTarget } from './screens/settings/SettingsDialog.tsx';
 import { getState, setState, useStore } from './store.ts';
-import { canStart, themeOf } from './view.ts';
+import { canListen, canStart, themeOf } from './view.ts';
 
 function stopCapture() {
     stopSharing();
@@ -36,7 +36,7 @@ async function start() {
 }
 
 export function App() {
-    const { isConnected, providers, settings, session, history, update } = useStore();
+    const { isConnected, providers, settings, speechModel, session, history, update } = useStore();
     const [pastCall, setPastCall] = useState<SessionRecord | null>(null);
     /** The page of the settings that lies over Home or a past call. */
     const [target, setTarget] = useState<SettingsTarget | null>(null);
@@ -54,11 +54,14 @@ export function App() {
     const isLive = !isIdle;
     const isFirstStart = settings?.onboarded === false;
     const isRunning = session.status === 'listening' || session.status === 'answering';
-    const hasKey = settings?.hasKey[settings.transcriptionProvider] === true;
     // The app restarts as soon as the new version is installed.
     const isInstalling = update?.status === 'installing';
     const canStartNow =
-        isConnected && isIdle && !isInstalling && canStart(providers.find(({ id }) => id === settings?.defaultModel.provider)?.state, hasKey);
+        isConnected &&
+        isIdle &&
+        !isInstalling &&
+        settings !== null &&
+        canStart(providers.find(({ id }) => id === settings.defaultModel.provider)?.state, canListen(settings, speechModel));
 
     // The settings over it can delete all calls. Not in an effect: no frame may show a deleted one.
     if (pastCall && history?.every(({ id }) => id !== pastCall.sessionId)) setPastCall(null);

@@ -69,6 +69,7 @@ export function setUp() {
     setState({
         isConnected: true,
         settings,
+        speechModel: { status: 'missing', megabytes: 0, error: '' },
         providers: [provider],
         usage: null,
         session: idle,

@@ -85,7 +85,7 @@ export function YourData({
     return (
         <Page
             title="Your data"
-            intro="Past calls, settings and your key are saved on this computer. During a call, the sound goes to your speech service, and questions and screenshots go to your provider."
+            intro="Past calls, settings and your key are saved on this computer. During a call, the sound goes to your speech service, unless that is this computer, and questions and screenshots go to your provider."
         >
             <div className="mt-3">
                 <ConfirmRow
@@ -110,9 +110,9 @@ export function YourData({
                 />
                 <ConfirmRow
                     label="Delete everything"
-                    hint={`Past calls, settings, the key and ${signIn}. This cannot be undone.`}
+                    hint={`Past calls, settings, the key, the speech model and ${signIn}. This cannot be undone.`}
                     action="Delete"
-                    question={`This deletes all past calls, settings, keys, About you, your notes and ${signIn}.${window.desktop ? ' Then the app closes.' : ''} It cannot be undone.`}
+                    question={`This deletes all past calls, settings, keys, About you, your notes, the speech model and ${signIn}.${window.desktop ? ' Then the app closes.' : ''} It cannot be undone.`}
                     done="All data is deleted."
                     onConfirm={onErase}
                 />

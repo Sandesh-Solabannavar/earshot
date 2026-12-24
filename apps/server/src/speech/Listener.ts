@@ -10,27 +10,22 @@ import * as Result from 'effect/Result';
 import * as Stream from 'effect/Stream';
 import { atomic, Session, type SessionConfig } from '../session/Session.ts';
 import { Settings } from '../storage/Settings.ts';
+import { LocalSpeech } from './LocalSpeech.ts';
 import { makeSegmenter } from './segmenter.ts';
 import { makeChunker, SystemAudio } from './SystemAudio.ts';
-import { transcribe } from './transcribe.ts';
+import { checkTranscriber, openTranscriber } from './transcriber.ts';
 
 // Each source has these for itself. When more sentences wait, the oldest ones are dropped: their answers would come far too late.
 const MAX_TRANSCRIPTIONS = 4;
 const MAX_WAITING = 16;
 /** A typed question or a screenshot goes without what takes longer to turn into text. */
 const HEARD_LIMIT = '3 seconds';
-const KEYS = { openai: 'an OpenAI key', groq: 'a Groq key' };
 
 interface Sentence {
     /** Without it, `use` only waits for its turn. */
     pcm?: Uint8Array | undefined;
     use: (text: string) => Effect.Effect<unknown, AppError>;
 }
-
-export const keyOf = Effect.fn('Listener.keyOf')(function* (settings: Settings['Service'], provider: SessionConfig['transcriptionProvider']) {
-    const key = yield* settings.key(provider);
-    return key ?? (yield* new AppError({ message: `Listening needs ${KEYS[provider]}. Save one, then start again.` }));
-});
 
 export class Listener extends Context.Service<
     Listener,
@@ -51,6 +46,7 @@ export class Listener extends Context.Service<
 export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string } = {}) =>
     Effect.gen(function* () {
         const settings = yield* Settings;
+        const services = { settings, localSpeech: yield* LocalSpeech };
         const session = yield* Session;
         const systemAudio = yield* SystemAudio;
 
@@ -83,8 +79,8 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
 
         /** Listens until it is interrupted. */
         const listen = Effect.fn('Listener.listen')(function* (config: SessionConfig) {
-            const { audioMode, language, names, onlyWhenAsked, transcriptionProvider: provider } = config;
-            const key = yield* keyOf(settings, provider);
+            const { audioMode, onlyWhenAsked } = config;
+            const transcribe = yield* openTranscriber(services, config, transcriptionUrl);
             const useSpoken = onlyWhenAsked ? session.addHeard : (text: string) => session.ask({ text, source: 'speech' });
             // Ended together, so that nothing is transcribed any more while the recorder still ends.
             const tasks: Effect.Effect<void>[] = [];
@@ -110,10 +106,7 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                             Effect.fnUntraced(function* ({ pcm, use }) {
                                 if (!pcm) return { use, result: Result.succeed(null) };
                                 waiting.shift();
-                                return {
-                                    use,
-                                    result: yield* Effect.result(transcribe(pcm, { provider, key, language, names, url: transcriptionUrl })),
-                                };
+                                return { use, result: yield* Effect.result(transcribe(pcm)) };
                             }),
                             { concurrency: MAX_TRANSCRIPTIONS }
                         ),
@@ -218,6 +211,7 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                     // It can have ended during that wait.
                     if (!config || !(yield* isOpen(config))) return;
                     const listenSafely = listen(config).pipe(
+                        Effect.scoped,
                         // An unexpected exception. Its text is not made for the user.
                         Effect.catchDefect(() => new AppError({ message: 'Listening stopped unexpectedly. Start a new session.' })),
                         Effect.catch(giveUp(config))
@@ -232,7 +226,7 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
 
         return Listener.of({
             start: Effect.gen(function* () {
-                yield* keyOf(settings, (yield* settings.get).transcriptionProvider);
+                yield* checkTranscriber(services, yield* settings.get);
                 yield* session.start;
                 const config = Option.getOrNull(yield* Stream.runHead(session.running));
                 if (config) yield* Deferred.await(beginningOf(config));

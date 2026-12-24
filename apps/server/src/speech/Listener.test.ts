@@ -18,6 +18,7 @@ import * as Providers from '../provider/Providers.ts';
 import * as Session from '../session/Session.ts';
 import * as Settings from '../storage/Settings.ts';
 import * as Listener from './Listener.ts';
+import * as LocalSpeech from './LocalSpeech.ts';
 import type { Summary } from '../session/Summary.ts';
 import type { SoundTest } from './SoundTest.ts';
 import { SystemAudio } from './SystemAudio.ts';
@@ -73,17 +74,19 @@ const setUp = Effect.fnUntraced(function* (
                 A,
                 E,
                 Listener.Listener | Session.Session | Providers.Providers | SoundTest | Summary | Layer.Success<ReturnType<typeof storage>>
-            >
+            >,
+            localSpeech?: LocalSpeech.LocalSpeech['Service']
         ) =>
             Effect.gen(function* () {
                 const settings = yield* Settings.Settings;
-                yield* settings.update({ audioMode: 'speaker_only', ...options.settings });
+                yield* settings.update({ audioMode: 'speaker_only', transcriptionProvider: 'openai', ...options.settings });
                 if (options.hasKey !== false) yield* settings.setKey('openai', 'secret-key');
                 return yield* test;
             }).pipe(
                 Effect.provide(
                     Layer.effect(Listener.Listener, Listener.make({ transcriptionUrl: url })).pipe(
                         Layer.provide(Layer.succeed(SystemAudio, { chunks })),
+                        localSpeech ? Layer.provide(Layer.succeed(LocalSpeech.LocalSpeech, localSpeech)) : layer => layer,
                         Layer.merge(Layer.merge(noSoundTest, noSummary)),
                         Layer.provideMerge(Session.layer),
                         Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
@@ -670,6 +673,67 @@ it.effect(
 );
 
 it.effect(
+    'speech is turned into text on this computer, without a key',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, asked, requests } = yield* setUp({
+                hasKey: false,
+                settings: { transcriptionProvider: 'local', language: 'de-DE' },
+            });
+            const used: string[] = [];
+            const localSpeech = LocalSpeech.LocalSpeech.of({
+                ...(yield* LocalSpeech.LocalSpeech.pipe(Effect.provide(storage(folder)))),
+                check: language => Effect.sync(() => void used.push(`check ${language}`)),
+                open: language =>
+                    Effect.acquireRelease(
+                        Effect.sync(() => {
+                            used.push(`open ${language}`);
+                            return pcm => Effect.succeed(`Heard ${new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2).includes(5001)}`);
+                        }),
+                        () => Effect.sync(() => void used.push('closed'))
+                    ),
+            });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    yield* play(...sentence(5001));
+                    yield* until(() => asked.length === 1);
+                    assert.deepStrictEqual(asked, ['Heard true']);
+                    yield* stop;
+                    yield* until(() => used.length === 3);
+                    assert.deepStrictEqual(used, ['check de-DE', 'open de-DE', 'closed']);
+                    assert.lengthOf(requests, 0);
+                }),
+                localSpeech
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'without the speech model a session does not start, and nothing goes to another service',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, counts } = yield* setUp({ settings: { transcriptionProvider: 'local' } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    const { start } = yield* Listener.Listener;
+                    assert.strictEqual(
+                        (yield* Effect.flip(start)).message,
+                        'Listening needs the speech model. Download it in Settings, then start again.'
+                    );
+                    yield* (yield* Settings.Settings).update({ language: 'hi-IN' });
+                    assert.include((yield* Effect.flip(start)).message, 'does not work on this computer');
+                    assert.deepStrictEqual(counts, { opened: 0, recording: 0, recordings: 0 });
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
     'a key that is removed while the provider opens ends the start as well',
     withFolder(folder =>
         Effect.gen(function* () {
@@ -989,6 +1053,7 @@ const makeQuick = Effect.fnUntraced(function* (steps: number) {
         Effect.provideService(Session.Session, session),
         Effect.provideService(Settings.Settings, settings),
         Effect.provideService(SystemAudio, { chunks }),
+        Effect.provideService(LocalSpeech.LocalSpeech, {} as LocalSpeech.LocalSpeech['Service']),
         Effect.provideService(Scheduler.MaxOpsBeforeYield, steps)
     );
     return { state, start, stop, endRecorder: Effect.andThen(Deferred.succeed(canEnd, undefined), Effect.repeat(settle, { times: 5 })) };

@@ -1,4 +1,15 @@
-import type { Answer, ModelChoice, Profile, ProviderInfo, SessionSummary, Settings, Usage } from '@earshot/contracts';
+import {
+    type Answer,
+    type ModelChoice,
+    type Profile,
+    type ProviderInfo,
+    type SessionSummary,
+    type Settings,
+    type SpeechModel,
+    type SpeechService,
+    type Usage,
+    worksOnComputer,
+} from '@earshot/contracts';
 
 export const PROFILES: Record<Profile, string> = {
     interview: 'Job interview',
@@ -56,11 +67,22 @@ export function choiceName(providers: ReadonlyArray<ProviderInfo>, { provider, m
     return `${answererName(providers, provider, model)}${hasEffort ? ` (${effortName(effort)})` : ''}`;
 }
 
-/** What turns speech into text. */
-export const SERVICES: Record<Settings['transcriptionProvider'], { readonly name: string; readonly key: string }> = {
+/** What turns speech into text over the internet. */
+export const SERVICES: Record<SpeechService, { readonly name: string; readonly key: string }> = {
     openai: { name: 'OpenAI', key: 'an OpenAI key' },
     groq: { name: 'Groq', key: 'a Groq key' },
 };
+
+/** What turns speech into text. */
+export const SERVICE_NAMES: Record<Settings['transcriptionProvider'], string> = {
+    local: 'On this computer',
+    openai: SERVICES.openai.name,
+    groq: SERVICES.groq.name,
+};
+
+/** Whether speech can be turned into text. */
+export const canListen = ({ transcriptionProvider: service, hasKey, language }: Settings, speechModel: SpeechModel | null) =>
+    service === 'local' ? speechModel?.status === 'ready' && worksOnComputer(language) : hasKey[service];
 
 /** `viewed` is the id of an older answer. With null the newest one is shown, also when another one arrives. */
 export function answerIndex(answers: ReadonlyArray<Answer>, viewed: string | null): number {
@@ -105,7 +127,7 @@ export function cardAfter(state: CardState, event: CardEvent, answers: ReadonlyA
 }
 
 /** For the button and the hotkey. Starting tells the same problems as the check, so nobody has to wait for the check. */
-export const canStart = (state: ProviderInfo['state'] | undefined, hasKey: boolean) => hasKey && (state === 'ready' || state === 'checking');
+export const canStart = (state: ProviderInfo['state'] | undefined, canListen: boolean) => canListen && (state === 'ready' || state === 'checking');
 
 export function elapsed(startedAt: number, now: number): string {
     const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));

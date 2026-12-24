@@ -26,6 +26,7 @@ import * as Session from './session/Session.ts';
 import * as Summary from './session/Summary.ts';
 import * as CallAudio from './speech/CallAudio.ts';
 import * as Listener from './speech/Listener.ts';
+import * as LocalSpeech from './speech/LocalSpeech.ts';
 import * as SoundTest from './speech/SoundTest.ts';
 import * as SystemAudio from './speech/SystemAudio.ts';
 import * as History from './storage/History.ts';
@@ -68,7 +69,7 @@ const TestServer = Http.layer(TestHandlers).pipe(
     Layer.provide(Layer.merge(Listener.layer, SoundTest.layer)),
     // Not started in these tests.
     Layer.provide(SystemAudio.layer),
-    Layer.provide(CallAudio.layer),
+    Layer.provide(Layer.merge(CallAudio.layer, LocalSpeech.layer)),
     Layer.provide(Layer.merge(Session.layer, Summary.layer)),
     Layer.provide(Layer.effect(Providers.Providers, Providers.make([provider('claude'), provider('codex'), provider('antigravity')]))),
     Layer.provide(Layer.mergeAll(Settings.layer, History.layer)),

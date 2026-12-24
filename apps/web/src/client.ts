@@ -8,6 +8,7 @@ import {
     type Settings,
     type SettingsPatch,
     type SoundTest,
+    type SpeechService,
 } from '@earshot/contracts';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
@@ -46,10 +47,13 @@ export function connect(token: string) {
             showSettings(settings);
             // The server has just started.
             if (providers.some(({ state }) => state === 'checking')) void waitForCheck();
-            yield* Stream.runForEach(connected['session.events'](), event => Effect.sync(() => receive(event)));
+            yield* Effect.raceFirst(
+                Stream.runForEach(connected['session.events'](), event => Effect.sync(() => receive(event))),
+                Stream.runForEach(connected['speech.model'](), speechModel => Effect.sync(() => setState({ speechModel })))
+            );
         });
         yield* load.pipe(
-            // The stream ends only with the connection.
+            // The streams end only with the connection.
             Effect.catchCause(() => Effect.void),
             Effect.andThen(Effect.sync(() => setState({ isConnected: false }))),
             Effect.repeat(everySecond)
@@ -163,8 +167,12 @@ function changeSettings(change: (client: Client) => Effect.Effect<Settings, AppE
 export const updateSettings = (patch: SettingsPatch) => changeSettings(client => client['settings.update'](patch));
 export const restoreDefaults = () => changeSettings(client => client['settings.restoreDefaults']());
 /** An empty key clears it. */
-export const setKey = (provider: Settings['transcriptionProvider'], key: string) =>
-    changeSettings(client => client['settings.setKey']({ provider, key }));
+export const setKey = (provider: SpeechService, key: string) => changeSettings(client => client['settings.setKey']({ provider, key }));
+
+/** Returns when it has begun. How far it is comes by itself, and also why it stopped. */
+export const downloadSpeechModel = () => call(client => client['speech.download']());
+/** Also stops a download. */
+export const removeSpeechModel = () => call(client => client['speech.remove']());
 
 /** What is known stays while it is read again. */
 export async function loadHistory(): Promise<void> {

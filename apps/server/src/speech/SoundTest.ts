@@ -11,10 +11,10 @@ import { STOP_LIMIT } from '../process/lineProcess.ts';
 import { Session } from '../session/Session.ts';
 import { JsonFiles } from '../storage/jsonFile.ts';
 import { Settings } from '../storage/Settings.ts';
-import { keyOf } from './Listener.ts';
+import { LocalSpeech } from './LocalSpeech.ts';
 import { makeSegmenter } from './segmenter.ts';
 import { makeChunker, SystemAudio } from './SystemAudio.ts';
-import { transcribe } from './transcribe.ts';
+import { openTranscriber } from './transcriber.ts';
 
 export class SoundTest extends Context.Service<
     SoundTest,
@@ -31,6 +31,7 @@ export class SoundTest extends Context.Service<
 export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string } = {}) =>
     Effect.gen(function* () {
         const settings = yield* Settings;
+        const services = { settings, localSpeech: yield* LocalSpeech };
         const { refusal } = yield* JsonFiles;
         const session = yield* Session;
         const systemAudio = yield* SystemAudio;
@@ -49,8 +50,9 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
         );
 
         const run = Effect.gen(function* () {
-            const { audioMode, language, transcriptionProvider: provider } = yield* settings.get;
-            const key = yield* keyOf(settings, provider);
+            const saved = yield* settings.get;
+            const { audioMode } = saved;
+            const transcribe = yield* openTranscriber(services, { ...saved, names: [] }, transcriptionUrl);
             const startedAt = yield* Clock.currentTimeMillis;
 
             const makeTest = (chunks: Stream.Stream<Uint8Array, AppError>) => {
@@ -67,7 +69,7 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                     Stream.filter(pcm => pcm !== null),
                     // Goes on listening while a sentence is turned into text.
                     Stream.buffer({ capacity: 'unbounded' }),
-                    Stream.mapEffect(pcm => transcribe(pcm, { provider, key, language, names: [], url: transcriptionUrl })),
+                    Stream.mapEffect(transcribe),
                     Stream.takeUntil(text => text !== ''),
                     Stream.runForEach(text => Effect.sync(() => change({ text }))),
                     Effect.catch(({ message }) => Effect.sync(() => change({ error: message })))

@@ -1,51 +1,18 @@
-import type { Settings } from '@earshot/contracts';
-import { type FormEvent, useId, useRef, useState } from 'react';
+import { type Settings, SPEECH_MODEL_MB, type SpeechModel, type SpeechService, worksOnComputer } from '@earshot/contracts';
+import { type FormEvent, useEffectEvent, useId, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '@/components/ui/button.tsx';
 import { Input } from '@/components/ui/input.tsx';
 import { Switch } from '@/components/ui/switch.tsx';
-import { setKey } from '../../client.ts';
+import { downloadSpeechModel, removeSpeechModel, setKey } from '../../client.ts';
 import { Keys } from '../../Keys.tsx';
-import { AUDIO_MODES, SERVICES } from '../../view.ts';
+import { useStore } from '../../store.ts';
+import { AUDIO_MODES, SERVICE_NAMES, SERVICES } from '../../view.ts';
+import { LANGUAGES } from './languages.ts';
 import { Page, Row, save, Section, SelectRow } from './rows.tsx';
 
-const LANGUAGES = new Map([
-    ['en-US', 'English (US)'],
-    ['en-GB', 'English (UK)'],
-    ['en-AU', 'English (Australia)'],
-    ['en-IN', 'English (India)'],
-    ['de-DE', 'German (Germany)'],
-    ['es-US', 'Spanish (US)'],
-    ['es-ES', 'Spanish (Spain)'],
-    ['fr-FR', 'French (France)'],
-    ['fr-CA', 'French (Canada)'],
-    ['hi-IN', 'Hindi (India)'],
-    ['pt-BR', 'Portuguese (Brazil)'],
-    ['ar-XA', 'Arabic (Generic)'],
-    ['id-ID', 'Indonesian (Indonesia)'],
-    ['it-IT', 'Italian (Italy)'],
-    ['ja-JP', 'Japanese (Japan)'],
-    ['tr-TR', 'Turkish (Turkey)'],
-    ['vi-VN', 'Vietnamese (Vietnam)'],
-    ['bn-IN', 'Bengali (India)'],
-    ['gu-IN', 'Gujarati (India)'],
-    ['kn-IN', 'Kannada (India)'],
-    ['ml-IN', 'Malayalam (India)'],
-    ['mr-IN', 'Marathi (India)'],
-    ['ta-IN', 'Tamil (India)'],
-    ['te-IN', 'Telugu (India)'],
-    ['nl-NL', 'Dutch (Netherlands)'],
-    ['ko-KR', 'Korean (South Korea)'],
-    ['cmn-CN', 'Mandarin Chinese (China)'],
-    ['pl-PL', 'Polish (Poland)'],
-    ['ru-RU', 'Russian (Russia)'],
-    ['th-TH', 'Thai (Thailand)'],
-]);
-
-type Service = Settings['transcriptionProvider'];
-
 /** The page never gets a saved key, so the field only takes a new one. */
-export function KeyForm({ service, onSaved }: { service: Service; onSaved?: () => void }) {
+export function KeyForm({ service, onSaved }: { service: SpeechService; onSaved?: () => void }) {
     const [text, setText] = useState('');
     const input = useRef<HTMLInputElement>(null);
 
@@ -76,7 +43,7 @@ export function KeyForm({ service, onSaved }: { service: Service; onSaved?: () =
     );
 }
 
-function KeyRow({ service, hasKey }: { service: Service; hasKey: boolean }) {
+function KeyRow({ service, hasKey }: { service: SpeechService; hasKey: boolean }) {
     const [isEditing, setEditing] = useState(!hasKey);
     const [isRemoving, setRemoving] = useState(false);
     const controls = useRef<HTMLDivElement>(null);
@@ -130,8 +97,74 @@ function KeyRow({ service, hasKey }: { service: Service; hasKey: boolean }) {
     );
 }
 
+export function DownloadBar({ megabytes }: { megabytes: number }) {
+    return (
+        <div
+            role="progressbar"
+            aria-label="Download of the speech model"
+            aria-valuemin={0}
+            aria-valuemax={SPEECH_MODEL_MB}
+            aria-valuenow={megabytes}
+            className="mt-2 h-1.5 max-w-80 overflow-hidden rounded-full bg-secondary"
+        >
+            <div className="h-full rounded-full bg-primary" style={{ width: `${(megabytes / SPEECH_MODEL_MB) * 100}%` }} />
+        </div>
+    );
+}
+
+/** One button for all of it, so that it keeps the focus. */
+export function SpeechModelButton({ model: { status, error }, size, onFocusLost }: { model: SpeechModel; size?: 'sm'; onFocusLost?: () => void }) {
+    const button = useRef<HTMLButtonElement>(null);
+    const leave = useEffectEvent(() => document.activeElement === button.current && onFocusLost?.());
+    // The button can go away when the download is over. A layout effect still finds it on the page.
+    useLayoutEffect(() => () => void leave(), []);
+    const label = { missing: error ? 'Try again' : 'Download', loading: 'Cancel', ready: 'Remove' }[status];
+    return (
+        <Button
+            ref={button}
+            type="button"
+            variant={status === 'ready' ? 'destructive' : 'secondary'}
+            size={size}
+            // The second click of a double click would undo the first one.
+            onClick={({ detail }) => detail < 2 && void (status === 'missing' ? downloadSpeechModel() : removeSpeechModel())}
+        >
+            {label}
+        </Button>
+    );
+}
+
+function ModelRow({ model }: { model: SpeechModel }) {
+    const hints = {
+        missing: model.error ? (
+            <span role="alert" className="text-destructive">
+                {model.error}
+            </span>
+        ) : (
+            `Downloaded once, ${SPEECH_MODEL_MB} MB. Uses about 800 MB of memory during a call.`
+        ),
+        loading: (
+            <>
+                Downloading, {model.megabytes} of {SPEECH_MODEL_MB} MB
+                <DownloadBar megabytes={model.megabytes} />
+            </>
+        ),
+        ready: (
+            <>
+                <span className="text-ok">Ready</span> on this computer, {SPEECH_MODEL_MB} MB
+            </>
+        ),
+    };
+    return (
+        <Row label="Speech model" hint={hints[model.status]}>
+            <SpeechModelButton model={model} size="sm" />
+        </Row>
+    );
+}
+
 export function Listening({ settings }: { settings: Settings }) {
     const { language, transcriptionProvider: service } = settings;
+    const { speechModel } = useStore();
+    const isLocal = service === 'local';
     const askedId = useId();
     const namesId = useId();
     return (
@@ -146,9 +179,18 @@ export function Listening({ settings }: { settings: Settings }) {
                 />
                 <SelectRow
                     label="Speech language"
-                    hint="The language spoken in the call"
+                    hint={
+                        isLocal && !worksOnComputer(language) ? (
+                            <span role="status" className="text-warn">
+                                Does not work on this computer. Choose OpenAI or Groq for it.
+                            </span>
+                        ) : (
+                            'The language spoken in the call'
+                        )
+                    }
                     value={language}
                     options={LANGUAGES.has(language) ? LANGUAGES : [[language, language], ...LANGUAGES]}
+                    groupBy={isLocal ? id => (worksOnComputer(id) ? 'Works on this computer' : 'Needs OpenAI or Groq') : undefined}
                     onChange={value => save({ language: value })}
                 />
             </Section>
@@ -168,18 +210,32 @@ export function Listening({ settings }: { settings: Settings }) {
             <Section title="Turning speech into text">
                 <SelectRow
                     label="Service"
-                    hint="The sound of the call is sent to this service"
+                    hint={
+                        isLocal
+                            ? 'The sound of the call stays on this computer, and you need no key'
+                            : 'The sound of the call is sent to this service'
+                    }
                     value={service}
-                    options={Object.entries(SERVICES).map(([id, { name }]) => [id, name])}
-                    onChange={value => save({ transcriptionProvider: value as Service })}
+                    options={Object.entries(SERVICE_NAMES)}
+                    onChange={value => save({ transcriptionProvider: value as Settings['transcriptionProvider'] })}
                 />
-                <KeyRow key={service} service={service} hasKey={settings.hasKey[service]} />
+                {!isLocal && <KeyRow key={service} service={service} hasKey={settings.hasKey[service]} />}
+                {isLocal && speechModel && <ModelRow model={speechModel} />}
                 <Row
                     label="Listen for names from your notes"
-                    hint="Sends names and terms from “About you” and the notes for the call along with the sound, so that they are spelled right"
+                    hint={
+                        isLocal
+                            ? 'Only works with OpenAI or Groq'
+                            : 'Sends names and terms from “About you” and the notes for the call along with the sound, so that they are spelled right'
+                    }
                     controlId={namesId}
                 >
-                    <Switch id={namesId} checked={settings.hearNames} onCheckedChange={hearNames => save({ hearNames })} />
+                    <Switch
+                        id={namesId}
+                        disabled={isLocal}
+                        checked={settings.hearNames && !isLocal}
+                        onCheckedChange={hearNames => save({ hearNames })}
+                    />
                 </Row>
             </Section>
         </Page>

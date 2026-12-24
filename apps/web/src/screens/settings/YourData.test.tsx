@@ -60,7 +60,9 @@ it('on Windows names both sign-ins that go with the rest', async () => {
     Object.assign(window.desktop!, { isWindows: true });
     await open('Your data');
     await click('Delete everything');
-    expect(screen.getByText(/About you, your notes and this app's Codex and Antigravity sign-ins\. Then the app closes/)).toBeTruthy();
+    expect(
+        screen.getByText(/About you, your notes, the speech model and this app's Codex and Antigravity sign-ins\. Then the app closes/)
+    ).toBeTruthy();
 });
 
 it('deletes all data only after confirming, and then quits', async () => {
