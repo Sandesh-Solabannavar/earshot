@@ -366,11 +366,11 @@ it.effect(
                     yield* hear(5009, '可以用这个卡吗。');
                     assert.lengthOf(asked, 5);
 
-                    yield* hear(5006, 'Tell me about yourself.');
+                    yield* hear(5006, 'We are twelve people.');
                     assert.lengthOf(asked, 5);
                     yield* answerNow;
                     yield* until(() => asked.length === 6);
-                    assert.strictEqual(asked[5], 'Tell me about yourself.');
+                    assert.strictEqual(asked[5], 'We are twelve people.');
 
                     // The words of a question, but in the middle or in a plain sentence.
                     yield* hear(5010, 'はい、読めます。');
@@ -394,6 +394,118 @@ it.effect(
                     yield* reply(5012, 'What about June?');
                     yield* until(() => asked.length === 10);
                     assert.strictEqual(asked[9], 'What about June?');
+
+                    // A request without a question mark.
+                    yield* hear(5013, 'Tell me about yourself.');
+                    assert.deepStrictEqual(asked.slice(10), ['Tell me about yourself.']);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+/** Too short for the end of a question. */
+const shortPause = sound(0, 9);
+
+it.effect.each(['everything', 'questions'] as const)('with "%s", a question with a short pause in it is asked once and whole', answerTo =>
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, asked } = yield* setUp({ settings: { answerTo, fullText: true } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    yield* play(...sound(5001, 5), ...shortPause);
+                    yield* reply(5001, 'How would you design a system?');
+                    yield* settle;
+                    // Nobody knows yet whether more follows.
+                    assert.deepStrictEqual(asked, []);
+                    yield* play(...sound(5002, 5), ...shortPause, ...sentence(5003));
+                    yield* reply(5003, 'Take your time.');
+                    yield* reply(5002, 'That handles 10,000 orders per second.');
+                    yield* until(() => asked.length === 1);
+                    yield* settle;
+                    assert.deepStrictEqual(asked, ['How would you design a system? That handles 10,000 orders per second. Take your time.']);
+
+                    // What follows after a real pause is a question of its own.
+                    yield* play(...sentence(5004));
+                    yield* reply(5004, 'Why?');
+                    yield* until(() => asked.length === 2);
+                    assert.strictEqual(asked[1], 'Why?');
+                    yield* settle;
+                    yield* stop;
+                    const history = yield* History.History;
+                    const [call] = yield* history.list;
+                    assert.deepStrictEqual(
+                        (yield* history.get(call!.id)).fullText?.map(({ text }) => text),
+                        ['How would you design a system?', 'That handles 10,000 orders per second.', 'Take your time.', 'Why?']
+                    );
+                })
+            );
+        }).pipe(Effect.scoped)
+    )()
+);
+
+it.effect(
+    'a question that waits for its rest is asked too when nothing usable follows, or no sound at all',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, asked } = yield* setUp({ settings: { answerTo: 'questions' } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    // A cough.
+                    yield* play(...sound(5001, 5), ...shortPause, ...sentence(5002));
+                    yield* reply(5001, 'One?');
+                    yield* reply(5002, '');
+                    yield* until(() => asked.length === 1);
+
+                    const errors = yield* follow;
+                    yield* play(...sound(5003, 5), ...shortPause, ...sentence(5004));
+                    yield* reply(5003, 'Two?');
+                    yield* reply(5004, 'wrong', 401);
+                    yield* until(() => asked.length === 2);
+                    yield* until(() => errors.length > 0);
+                    assert.strictEqual(errors[0], 'OpenAI rejected the API key');
+
+                    // The user does not want to wait.
+                    yield* play(...sound(5005, 5), ...shortPause);
+                    yield* answerNow;
+                    yield* reply(5005, 'Three?');
+                    yield* until(() => asked.length === 3);
+
+                    // The sound breaks off.
+                    yield* play(...sound(5006, 5), ...shortPause);
+                    yield* reply(5006, 'Four?');
+                    yield* settle;
+                    assert.lengthOf(asked, 3);
+                    yield* TestClock.adjust('2 seconds');
+                    yield* until(() => asked.length === 4);
+                    assert.deepStrictEqual(asked, ['One?', 'Two?', 'Three?', 'Four?']);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'a question does not wait for ever while the others go on talking',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, asked } = yield* setUp({ settings: { answerTo: 'questions' } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    yield* play(...sound(5001, 5), ...shortPause, ...sound(5002, 5));
+                    yield* reply(5001, 'Why?');
+                    yield* settle;
+                    yield* TestClock.adjust('10 seconds');
+                    yield* play(...shortPause, ...sound(5003, 5));
+                    yield* reply(5002, 'We had that once.');
+                    yield* until(() => asked.length === 1);
+                    assert.deepStrictEqual(asked, ['Why? We had that once.']);
                 })
             );
         }).pipe(Effect.scoped)

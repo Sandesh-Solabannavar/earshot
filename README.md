@@ -14,7 +14,7 @@ Earshot is a desktop app for Windows and Linux. During a call it turns the speec
 - **Every model, with its effort.** Choose any model that your subscription has, and how long it thinks. A fallback model takes over when your first choice is out of usage, also during a call.
 - **Hears the call and, if you want, your microphone.** Works with any call app, because it uses the sound of the computer.
 - **Turns speech into text on your own computer,** for free and in 13 languages. The sound of your calls then stays there. For other languages, or a slow computer, use a key from OpenAI or Groq.
-- **Answers every sentence, only questions, or only when you ask.** You choose it in Settings, under **Listening**. A question is what the speech service writes with a question mark. For the rest, one shortcut answers what was just said.
+- **Answers every sentence, only questions, or only when you ask.** You choose it in Settings, under **Listening**. A question is what the speech service writes with a question mark, and in English also a request such as "Tell me about...". For the rest, one shortcut answers what was just said.
 - **Shorter and Recap.** Below each answer, one button makes it shorter and one gives you the main points of the call so far.
 - **Sees your screen when you ask.** One shortcut takes a screenshot and explains or solves what is on it. You can say how, such as only the code, in Python. You can also draw a frame around the part of the screen it may show.
 - **Stays out of the way.** The bar stays on top and lets clicks through. On Windows it is hidden from screen sharing. On Linux it is not.

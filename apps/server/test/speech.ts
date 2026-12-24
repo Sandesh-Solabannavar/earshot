@@ -13,7 +13,8 @@ export const sound = (value: number, count: number) =>
         for (let offset = 0; offset < 4800; offset += 2) chunk.writeInt16LE(value, offset);
         return new Uint8Array(chunk);
     });
-export const silence = sound(0, 7);
+/** So long that the speaker is done. */
+export const silence = sound(0, 12);
 /** A sentence and the pause after it. The loudness tells in a request which one it is. */
 export const sentence = (loudness = 5000) => [...sound(loudness, 5), ...silence];
 

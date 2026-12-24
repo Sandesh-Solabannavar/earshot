@@ -202,7 +202,7 @@ export function Listening({ settings }: { settings: Settings }) {
                         ) : (
                             <>
                                 {settings.answerTo === 'questions'
-                                    ? 'A sentence with a question mark is answered at once. The rest waits for the next question, or until you press '
+                                    ? 'Questions are answered at once, in English also requests such as “Tell me about...”. The rest waits for the next question, or until you press '
                                     : 'What is heard waits until you press '}
                                 <Keys keybind={settings.keybinds.answerNow} />.
                             </>

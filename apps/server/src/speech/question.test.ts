@@ -1,0 +1,45 @@
+import { expect, it } from 'vitest';
+import { isQuestion } from './question.ts';
+
+it.each([
+    'What is a closure?',
+    'Do you know it? Take your time.',
+    '你会用吗？',
+    'هل تعرفه؟',
+    'これが読めますか',
+    '可以用这个卡吗。',
+    'Tell me about yourself.',
+    'Tell me about a time you disagreed with a teammate.',
+    'Okay, great. So tell us a bit more about that.',
+    'Walk me through your resume.',
+    'Talk me through how you debug a slow query.',
+    'Give me an example of a design pattern you have used.',
+    'Explain the difference between a process and a thread.',
+    'Alright, now describe a challenging project.',
+    'Please compare Kafka and RabbitMQ.',
+    'Write a function that reverses a linked list.',
+    'Introduce yourself briefly.',
+    'Share an experience where you mentored someone.',
+    "Let's talk about your experience with Kubernetes.",
+    'Let us talk about your notice period.',
+    'I would like to hear about your current role.',
+    "I'd love to know how you handle conflicts.",
+    'I’d like you to explain dependency injection.',
+    'Can you describe your last project.',
+])('is asked: %s', text => expect(isQuestion(text)).toBe(true));
+
+it.each([
+    '',
+    'Okay, sounds good.',
+    'We use Azure for most of our services.',
+    'Great, thank you for that answer.',
+    'Let me share my screen for a second.',
+    'Let me explain how we work.',
+    'I will tell you about the company first.',
+    'I am going to describe the role.',
+    'People tell me that it works well.',
+    'We write a lot of documentation.',
+    'The description is on our page.',
+    'You can take your time.',
+    'はい、読めます。',
+])('is not asked: %s', text => expect(isQuestion(text)).toBe(false));
