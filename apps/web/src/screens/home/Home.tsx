@@ -1,11 +1,11 @@
-import type { SearchHit, SessionRecord, Settings } from '@earshot/contracts';
+import type { ProviderInfo, SearchHit, SessionRecord, Settings } from '@earshot/contracts';
 import { Check, CircleAlert } from 'lucide-react';
 import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
-import { deleteSession, getSession, searchCalls } from '../../client.ts';
+import { deleteSession, getSession, loadUsage, searchCalls } from '../../client.ts';
 import { showKeys } from '../../keybind.ts';
 import { setState, useStore } from '../../store.ts';
-import { SERVICES } from '../../view.ts';
+import { describeUsage, SERVICES } from '../../view.ts';
 import type { SettingsTarget } from '../settings/SettingsDialog.tsx';
 import { WindowStrip } from '../WindowStrip.tsx';
 import { PastCall } from './PastCall.tsx';
@@ -21,14 +21,52 @@ const Ready = ({ children }: { children: ReactNode }) => (
     </p>
 );
 
-const Missing = ({ label, onClick }: { label: string; onClick: () => void }) => (
+const Warning = ({ children }: { children: ReactNode }) => (
     <div className="flex items-center gap-2.5">
         <CircleAlert aria-hidden className="size-4.5 shrink-0 text-warn" />
+        {children}
+    </div>
+);
+
+const Missing = ({ label, onClick }: { label: string; onClick: () => void }) => (
+    <Warning>
         <Button variant="link" className="h-auto shrink p-0 text-left text-base whitespace-normal underline" onClick={onClick}>
             {label}
         </Button>
-    </div>
+    </Warning>
 );
+
+const LOW_PERCENT = 10;
+
+/** That the default model can answer, and how much of its usage is left. */
+function SignedIn({ provider, settings, onSettings }: { provider: ProviderInfo; settings: Settings; onSettings: OnSettings }) {
+    const { isConnected, providers, usage } = useStore();
+    const { defaultModel, fallbackModel } = settings;
+    // Again after a lost connection, which ends a reading.
+    useEffect(() => (isConnected ? loadUsage(defaultModel) : undefined), [isConnected, defaultModel.provider, defaultModel.model]);
+
+    const left = usage?.provider === defaultModel.provider && usage.model === defaultModel.model ? usage.left : null;
+    if (!left) return <Ready>{provider.name} is signed in</Ready>;
+    const text = describeUsage(left, Date.now());
+    if (left.percentLeft > LOW_PERCENT)
+        return (
+            <Ready>
+                {provider.name} is signed in, {text}
+            </Ready>
+        );
+    // Another model of the same provider is mostly used up too.
+    const fallback = fallbackModel?.provider === defaultModel.provider ? undefined : providers.find(({ id }) => id === fallbackModel?.provider);
+    const takesOver = left.percentLeft === 0 && (fallback?.state === 'ready' || fallback?.state === 'checking');
+    return (
+        <>
+            <Warning>
+                {provider.name} has {text}
+                {takesOver && `. Your fallback model answers${left.resetsAt === null ? '' : ' until then'}.`}
+            </Warning>
+            {!fallbackModel && <Missing label="Set a fallback model" onClick={() => onSettings({ page: 'general' })} />}
+        </>
+    );
+}
 
 /** What a start needs, or what went wrong. */
 function Readiness({ settings, onSettings }: { settings: Settings; onSettings: OnSettings }) {
@@ -49,7 +87,7 @@ function Readiness({ settings, onSettings }: { settings: Settings; onSettings: O
             {!isConnected && <p role="status">Connecting...</p>}
             {provider?.state === 'checking' && <p role="status">Checking {provider.name}...</p>}
             {/* What was ready can be the reason of the problem. */}
-            {!problem && provider?.state === 'ready' && <Ready>{provider.name} is signed in</Ready>}
+            {!problem && provider?.state === 'ready' && <SignedIn provider={provider} settings={settings} onSettings={onSettings} />}
             {!problem && hasKey && <Ready>{service.name} key saved for listening</Ready>}
             {provider && provider.state !== 'ready' && provider.state !== 'checking' && (
                 <>

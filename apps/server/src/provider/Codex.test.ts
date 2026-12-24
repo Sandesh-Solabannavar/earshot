@@ -167,12 +167,12 @@ it.live.each<readonly [string, string, string | undefined]>([
     })
 );
 
-it.live('knows when the subscription is used up', () =>
+it.live('knows how much of the subscription is left', () =>
     Effect.gen(function* () {
-        assert.isNull(yield* codex().outOfUsage('gpt-6-luna'));
-        assert.deepStrictEqual(yield* codex(named('used-up')).outOfUsage('gpt-6-luna'), { until: Date.parse('2100-01-01') });
+        assert.deepStrictEqual(yield* codex().usage('gpt-6-luna'), { percentLeft: 1, resetsAt: Date.parse('2100-01-01') });
+        assert.deepStrictEqual(yield* codex(named('used-up')).usage('gpt-6-luna'), { percentLeft: 0, resetsAt: Date.parse('2100-01-01') });
         // Only the limit of one special model.
-        assert.isNull(yield* codex(named('used-up-special')).outOfUsage('gpt-6-luna'));
+        assert.isNull(yield* codex(named('used-up-special')).usage('gpt-6-luna'));
     })
 );
 

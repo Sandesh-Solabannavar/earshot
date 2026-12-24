@@ -13,6 +13,7 @@ import {
     deleteSession,
     eraseAll,
     loadHistory,
+    loadUsage,
     searchCalls,
     refreshProviders,
     sendMicAudio,
@@ -97,7 +98,7 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 50));
 afterEach(() => {
     vi.unstubAllGlobals();
     answers.clear();
-    setState({ settings: null, providers: [], history: undefined, historyError: '', error: '' });
+    setState({ settings: null, providers: [], usage: null, history: undefined, historyError: '', error: '' });
 });
 
 it('keeps at most 5 s of microphone audio for a connection that does not answer', async () => {
@@ -362,4 +363,73 @@ it('a search gives back what it found or why it failed, and leaves the error of 
     find.mockImplementation(() => fail('Could not read history.'));
     expect(await searchCalls('mutex')).toEqual({ hits: [], error: 'Could not read history.' });
     expect(getState().error).toBe('The session ended.');
+});
+
+it('asks for the usage again for another model, after 5 minutes, when the limit has renewed and after a new check', async () => {
+    const minute = 60_000;
+    const start = Date.now();
+    const now = vi.spyOn(Date, 'now').mockReturnValue(start);
+    const left = { percentLeft: 62, resetsAt: start + 12 * minute };
+    const usage = vi.fn(async (_: unknown) => left);
+    await connectTo([
+        ['providers.usage', usage],
+        ['providers.refresh', async () => [provider]],
+    ]);
+    await loaded();
+    const sonnet = { provider: 'claude', model: 'sonnet' } as const;
+    const askedAfter = async (minutes: number, choice: typeof sonnet | { provider: 'claude'; model: 'opus' } = sonnet) => {
+        now.mockReturnValue(start + minutes * minute);
+        const before = usage.mock.calls.length;
+        loadUsage(choice);
+        if (!getState().usage) await vi.waitFor(() => expect(getState().usage).toMatchObject({ ...choice, left }));
+        return usage.mock.calls.length > before;
+    };
+    expect(await askedAfter(0)).toBe(true);
+    expect(await askedAfter(4)).toBe(false);
+    expect(await askedAfter(5)).toBe(true);
+    expect(await askedAfter(6, { provider: 'claude', model: 'opus' })).toBe(true);
+    expect(await askedAfter(9)).toBe(true);
+    expect(await askedAfter(11)).toBe(false);
+    // Only 3 minutes later, but the limit has renewed.
+    left.resetsAt += 60 * minute;
+    expect(await askedAfter(12)).toBe(true);
+    expect(await askedAfter(13)).toBe(false);
+    await refreshProviders();
+    expect(getState().usage).toBe(null);
+    expect(await askedAfter(13)).toBe(true);
+    now.mockRestore();
+});
+
+it('a usage that is not needed any more, or fails, changes nothing and shows no error', async () => {
+    const late = Promise.withResolvers<{ percentLeft: number; resetsAt: null }>();
+    const usage = vi.fn(() => late.promise);
+    await connectTo([['providers.usage', usage]]);
+    await loaded();
+    const stop = loadUsage({ provider: 'claude', model: 'm' })!;
+    await vi.waitFor(() => expect(usage).toHaveBeenCalledOnce());
+    stop();
+    late.resolve({ percentLeft: 5, resetsAt: null });
+    // The server ends the reading too.
+    await vi.waitFor(() => expect(AnsweringSocket.last.got).toContain('Interrupt'));
+    usage.mockImplementation(() => fail('It broke.'));
+    loadUsage({ provider: 'claude', model: 'm' });
+    await settle();
+    expect(getState()).toMatchObject({ usage: null, error: '' });
+});
+
+it('a usage from before a new check of the providers does not count any more', async () => {
+    const late = Promise.withResolvers<{ percentLeft: number; resetsAt: null }>();
+    const usage = vi.fn(() => late.promise);
+    await connectTo([
+        ['providers.usage', usage],
+        ['providers.refresh', async () => [provider]],
+    ]);
+    await loaded();
+    loadUsage({ provider: 'claude', model: 'm' });
+    await vi.waitFor(() => expect(usage).toHaveBeenCalledOnce());
+    const refreshed = refreshProviders();
+    late.resolve({ percentLeft: 5, resetsAt: null });
+    await refreshed;
+    await settle();
+    expect(getState().usage).toBe(null);
 });

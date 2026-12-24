@@ -114,9 +114,12 @@ const controls = {
         rate_limits: isNamed('used-up')
             ? { five_hour: window(100, '2100-01-01T00:00:00Z'), seven_day: window(100, '2100-01-02T00:00:00Z') }
             : {
-                  five_hour: null,
+                  five_hour: window(null, null),
                   seven_day: window(100, '2020-01-01T00:00:00Z'),
-                  model_scoped: [{ display_name: 'Opus 5.6', ...window(100, null) }],
+                  model_scoped: [
+                      { display_name: 'Opus 5.6', ...window(100, null) },
+                      { display_name: 'Sonnet', ...window(38, '2100-01-01T00:00:00Z') },
+                  ],
               },
     }),
 };

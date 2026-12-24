@@ -66,7 +66,17 @@ export function setUp() {
     vi.mocked(restoreDefaults).mockResolvedValue(true);
     vi.mocked(deleteHistory).mockResolvedValue(true);
     vi.mocked(searchCalls).mockResolvedValue({ hits: [], error: '' });
-    setState({ isConnected: true, settings, providers: [provider], session: idle, history: [], error: '', update: undefined, takenKeys: [] });
+    setState({
+        isConnected: true,
+        settings,
+        providers: [provider],
+        usage: null,
+        session: idle,
+        history: [],
+        error: '',
+        update: undefined,
+        takenKeys: [],
+    });
 }
 
 export function tearDown() {

@@ -40,6 +40,7 @@ export const layer = Api.toLayer(
             'providers.list': () => providers.list,
             'providers.refresh': () => providers.refresh,
             'providers.signIn': ({ id }) => providers.signIn(id),
+            'providers.usage': choice => providers.usage(choice),
             'settings.get': () => settings.get,
             'settings.update': patch => settings.update(patch),
             'settings.restoreDefaults': () => settings.restoreDefaults,

@@ -2,7 +2,7 @@ import * as Schema from 'effect/Schema';
 import * as Rpc from 'effect/rpc/Rpc';
 import * as RpcGroup from 'effect/rpc/RpcGroup';
 import { SearchHit, SessionRecord, SessionSummary } from './history.ts';
-import { ProviderId, ProviderInfo } from './provider.ts';
+import { ModelChoice, ProviderId, ProviderInfo, Usage } from './provider.ts';
 import { SessionEvent } from './session.ts';
 import { Settings, SettingsPatch } from './settings.ts';
 
@@ -19,6 +19,12 @@ export const Api = RpcGroup.make(
     Rpc.make('providers.refresh', { success: Schema.Array(ProviderInfo), error }),
     /** Ends when the user has signed in in the browser. An interrupt cancels it. */
     Rpc.make('providers.signIn', { payload: { id: ProviderId }, error }),
+    /** Null when it cannot be found out. Asks no question. It can take seconds. */
+    Rpc.make('providers.usage', {
+        payload: { provider: ProviderId, model: ModelChoice.fields.model },
+        success: Schema.NullOr(Usage),
+        error,
+    }),
     Rpc.make('settings.get', { success: Settings, error }),
     Rpc.make('settings.update', { payload: SettingsPatch, success: Settings, error }),
     Rpc.make('settings.restoreDefaults', { success: Settings, error }),
