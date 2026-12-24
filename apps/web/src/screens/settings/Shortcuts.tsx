@@ -2,6 +2,7 @@ import { DEFAULT_KEYBINDS, type HotkeyAction, type Settings } from '@earshot/con
 import { type KeyboardEvent, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { isSameKeybind, readKeybind, showKeys } from '../../keybind.ts';
+import { useStore } from '../../store.ts';
 import { Keys, Page, save, Section } from './rows.tsx';
 
 const ACTIONS: Record<HotkeyAction, string> = {
@@ -38,6 +39,7 @@ export function Shortcuts({ keybinds }: { keybinds: Settings['keybinds'] }) {
     /** One for all rows, so that the end of one cannot bring the hotkeys back while another one records. */
     const [recording, setRecording] = useState<Recording | null>(null);
     const isRecording = recording !== null;
+    const { takenKeys } = useStore();
     const { desktop } = window;
 
     useEffect(() => {
@@ -74,6 +76,7 @@ export function Shortcuts({ keybinds }: { keybinds: Settings['keybinds'] }) {
     function row(action: HotkeyAction) {
         const own = recording?.action === action ? recording : null;
         const keybind = own ? own.pressed?.keybind : keybinds[action];
+        const takenId = !own && takenKeys.includes(keybinds[action]) ? `taken-${action}` : undefined;
         return (
             <li key={action} className="border-t py-1.5 first:border-t-0">
                 <div className="flex items-center justify-between gap-4">
@@ -82,6 +85,7 @@ export function Shortcuts({ keybinds }: { keybinds: Settings['keybinds'] }) {
                         type="button"
                         className="flex shrink-0 gap-1 rounded-md"
                         aria-label={`${ACTIONS[action]}: ${keybind ?? RECORDING}`}
+                        aria-describedby={takenId}
                         aria-pressed={own !== null}
                         // Escape ends only the recording then, see SettingsDialog.
                         data-recording={own ? '' : undefined}
@@ -103,6 +107,11 @@ export function Shortcuts({ keybinds }: { keybinds: Settings['keybinds'] }) {
                         )}
                     </button>
                 </div>
+                {takenId && (
+                    <p id={takenId} className="text-sm text-warn">
+                        Another program uses these keys. Click them to choose others.
+                    </p>
+                )}
                 {own?.problem && (
                     <p role="alert" className="text-sm text-destructive">
                         {own.problem}

@@ -159,3 +159,22 @@ it('resets the key combinations', async () => {
     await click('Reset all');
     expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ keybinds: DEFAULT_KEYBINDS }]]);
 });
+
+it('says under a shortcut that another program uses its keys, until other keys are chosen', async () => {
+    const TAKEN = /^Another program uses these keys/;
+    let tell = (_keybinds: string[]) => {};
+    window.desktop!.onTaken = listener => ((tell = listener), () => {});
+    await open('Shortcuts');
+    expect(screen.queryByText(TAKEN)).toBe(null);
+    await act(async () => tell(['Ctrl+M']));
+    const row = button(/^Let clicks pass through/);
+    expect(document.getElementById(row.getAttribute('aria-describedby')!)).toBe(screen.getByText(TAKEN));
+    expect(button(/^Move up/).getAttribute('aria-describedby')).toBe(null);
+
+    fireEvent.click(row);
+    await pressKeys(row, 'k', 'KeyK', { ctrlKey: true });
+    // Before the desktop has checked the new ones.
+    expect(screen.queryByText(TAKEN)).toBe(null);
+    await act(async () => tell(['Ctrl+K']));
+    expect(screen.getByText(TAKEN)).toBeTruthy();
+});

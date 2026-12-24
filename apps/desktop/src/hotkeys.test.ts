@@ -2,11 +2,12 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { DEFAULT_KEYBINDS } from '@earshot/contracts';
 import { startHotkeys } from './hotkeys.ts';
 
-function setUp(register: (keybind: string) => boolean = () => true) {
+function setUp(register: (keybind: string) => boolean = () => true, findTaken?: (keybinds: string[]) => Promise<string[]>) {
     const log: string[] = [];
     const pressed = new Map<string, () => void>();
     let isVisible = true;
     let position = [500, 400];
+    const taken: string[][] = [];
     const erased = Promise.withResolvers<void>();
     const hotkeys = startHotkeys({
         globalShortcut: {
@@ -16,6 +17,7 @@ function setUp(register: (keybind: string) => boolean = () => true) {
                 return true;
             },
             unregisterAll: () => pressed.clear(),
+            findTaken,
         },
         window: {
             isVisible: () => isVisible,
@@ -31,6 +33,7 @@ function setUp(register: (keybind: string) => boolean = () => true) {
         moveBy: (x, y) => void (position = [position[0] + x, position[1] + y]),
         moveStep: () => 80,
         toggleClickThrough: () => log.push('click-through'),
+        onTaken: keybinds => taken.push(keybinds),
         forward: action => log.push(`page: ${action}`),
         eraseAll: () => {
             log.push('erase');
@@ -39,7 +42,7 @@ function setUp(register: (keybind: string) => boolean = () => true) {
         quit: () => log.push('quit'),
     });
     const press = (keybind: string) => pressed.get(keybind)?.();
-    return { hotkeys, log, pressed, press, erased, getPosition: () => position };
+    return { hotkeys, taken, log, pressed, press, erased, getPosition: () => position };
 }
 
 afterEach(() => void vi.restoreAllMocks());
@@ -121,4 +124,37 @@ it('nothing brings the hotkeys back after an emergency erase has begun', () => {
     hotkeys.setPaused(true);
     hotkeys.setPaused(false);
     expect(pressed.size).toBe(0);
+});
+
+it('tells which keybinds are taken, and again after each change', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { hotkeys, taken } = setUp(keybind => keybind !== 'Ctrl+M');
+    await vi.waitFor(() => expect(taken).toEqual([['Ctrl+M']]));
+    hotkeys.setPaused(true);
+    hotkeys.setKeybinds({ ...DEFAULT_KEYBINDS, toggleClickThrough: 'Ctrl+K' });
+    hotkeys.setPaused(false);
+    await vi.waitFor(() => expect(taken).toEqual([['Ctrl+M'], []]));
+});
+
+it('also tells the taken ones that register does not refuse, but not from a check that is out of date', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const checks: ((keybinds: string[]) => void)[] = [];
+    const { hotkeys, taken } = setUp(
+        keybind => keybind !== 'Ctrl+M',
+        () => new Promise(resolve => checks.push(resolve))
+    );
+    hotkeys.setPaused(true);
+    checks[0]!(['Ctrl+Up']);
+    hotkeys.setPaused(false);
+    checks[1]!(['Ctrl+[']);
+    await vi.waitFor(() => expect(taken).toEqual([['Ctrl+M', 'Ctrl+[']]));
+});
+
+it('tells the refused ones also when the check fails', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { taken } = setUp(
+        keybind => keybind !== 'Ctrl+M',
+        async () => Promise.reject(new Error('Gone'))
+    );
+    await vi.waitFor(() => expect(taken).toEqual([['Ctrl+M']]));
 });

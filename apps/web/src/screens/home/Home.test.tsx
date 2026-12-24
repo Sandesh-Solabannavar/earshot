@@ -82,3 +82,16 @@ it('has buttons for the window, but not in a browser', async () => {
     expect(screen.queryByRole('button', { name: 'Minimise' })).toBe(null);
     expect(screen.queryByRole('button', { name: 'Close' })).toBe(null);
 });
+
+it('says when another program uses keys of the shortcuts, and leads to them', async () => {
+    let tell = (_keybinds: string[]) => {};
+    window.desktop!.onTaken = listener => ((tell = listener), () => {});
+    render(<App />);
+    expect(screen.queryByText(/taken/)).toBe(null);
+    await act(async () => tell(['Ctrl+M', 'Ctrl+\\']));
+    expect(button('2 shortcuts are taken by other programs')).toBeTruthy();
+    // Ctrl+J is from an earlier set of shortcuts.
+    await act(async () => tell(['Ctrl+Enter', 'Ctrl+J']));
+    await click('Ctrl ↵ is taken by another program');
+    expect(page()).toBe('Shortcuts');
+});

@@ -103,6 +103,7 @@ beforeEach(() => {
         onHotkey: listenTo(hotkeys),
         onClickThrough: listenTo(clickThroughs),
         onUpdate: () => () => {},
+        onTaken: () => () => {},
     });
     vi.stubGlobal('navigator', { mediaDevices: { getUserMedia, getDisplayMedia, enumerateDevices } });
     vi.stubGlobal(

@@ -80,6 +80,7 @@ beforeEach(() => {
             return () => {};
         },
         onUpdate: () => () => {},
+        onTaken: () => () => {},
     });
     vi.stubGlobal('ResizeObserver', FakeResizeObserver);
     vi.spyOn(window.screen, 'availHeight', 'get').mockReturnValue(1000);
