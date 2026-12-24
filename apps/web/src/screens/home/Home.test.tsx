@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { DEFAULT_KEYBINDS, DEFAULT_MODELS, type ProviderInfo } from '@earshot/contracts';
+import { DEFAULT_KEYBINDS, DEFAULT_MODELS, NO_NOTES, type ProviderInfo } from '@earshot/contracts';
 import { act, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { button, click, minimize, quit, setUp, tearDown } from '../../../test/settings.tsx';
+import { button, click, field, minimize, quit, setUp, tearDown } from '../../../test/settings.tsx';
 import { idle, provider, settings } from '../../../test/state.ts';
 import { App } from '../../App.tsx';
 import { loadUsage } from '../../client.ts';
@@ -33,6 +33,20 @@ it('what is missing links to its page', async () => {
     await click('Sign in to Codex');
     expect(page()).toBe('Providers');
     expect(button(/^Codex/).getAttribute('aria-pressed')).toBe('true');
+});
+
+it('says which notes the answers use, and leads to those that are missing', async () => {
+    const notes = { ...NO_NOTES, interview: 'The job post', exam: ' \n' };
+    setState({ settings: { ...settings, notes } });
+    render(<App />);
+    expect(screen.getByText('Answers use your job interview notes')).toBeTruthy();
+    await change({ settings: { ...settings, notes, customPrompt: 'Me' } });
+    expect(screen.getByText('Answers use About you and your job interview notes')).toBeTruthy();
+    await change({ settings: { ...settings, notes, profile: 'exam' } });
+    expect(screen.queryByText(/Answers use/)).toBe(null);
+    await click('Add notes for an exam');
+    expect(page()).toBe('Context');
+    expect(field('Only for an exam')).toBeTruthy();
 });
 
 it('a provider that is still checked can start already', async () => {

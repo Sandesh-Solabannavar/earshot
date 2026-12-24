@@ -1,4 +1,4 @@
-import { AppError, type SessionEvent, type SettingsPatch } from '@earshot/contracts';
+import { AppError, NO_NOTES, type SessionEvent, type SettingsPatch } from '@earshot/contracts';
 import { assert, it } from '@effect/vitest';
 import * as Cause from 'effect/Cause';
 import * as Deferred from 'effect/Deferred';
@@ -153,7 +153,12 @@ it.effect(
     'names from the notes go to the service only while the setting is on, from the next session on',
     withFolder(folder =>
         Effect.gen(function* () {
-            const { run, start, play, requests } = yield* setUp({ settings: { customPrompt: 'I run Kafka at work.' } });
+            const { run, start, play, requests } = yield* setUp({
+                settings: {
+                    customPrompt: 'I run Kafka at work.',
+                    notes: { ...NO_NOTES, interview: 'We meet Zerodha today.', sales: 'We sell Grafana now.' },
+                },
+            });
             yield* run(
                 folder,
                 Effect.gen(function* () {
@@ -167,8 +172,9 @@ it.effect(
                     yield* play(...sentence());
                     yield* until(() => requests.length === 2);
                     assert.deepStrictEqual(
-                        requests.map(({ text }) => text.includes('Kafka')),
-                        [false, true]
+                        requests.map(({ text }) => ['Kafka', 'Zerodha', 'Grafana'].filter(name => text.includes(name))),
+                        // Only from the notes for this kind of call.
+                        [[], ['Kafka', 'Zerodha']]
                     );
                     assert.notInclude(requests[1]!.text, 'at work');
                 })

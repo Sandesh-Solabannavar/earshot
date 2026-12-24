@@ -16,7 +16,7 @@ Earshot is a desktop app for Windows and Linux. During a call it turns the speec
 - **Answers every sentence, or only when you ask.** With **Answer only when I ask** in Settings, one shortcut answers what was just said.
 - **Sees your screen when you ask.** One shortcut takes a screenshot and explains or solves what is on it.
 - **Stays out of the way.** The bar stays on top and lets clicks through. On Windows it is hidden from screen sharing. On Linux it is not.
-- **Knows your background.** Add your CV, the job post or your notes, and the answers use them.
+- **Knows your background.** Add your CV for every call, and notes of their own for each kind of call, such as the job post for an interview.
 - **Keeps past calls** on your computer, and finds them by the words in their questions and answers.
 
 ## Install on Windows
@@ -61,14 +61,14 @@ You can change all of them in Settings. The app tells you there and on Home when
 
 ## Your data
 
-- Settings, keys and past calls are in the folder `.config/earshot` in your user folder, and are not encrypted. Past calls are in the database `sessions.sqlite`, the rest are plain files.
-- The sound goes to OpenAI or Groq. The text, your notes and the screenshots go to the AI you picked. The app also asks GitHub whether there is a new version. Nothing else leaves your computer.
+- Settings, your notes, keys and past calls are in the folder `.config/earshot` in your user folder, and are not encrypted. Past calls are in the database `sessions.sqlite`, the rest are plain files.
+- The sound goes to OpenAI or Groq. The text, your notes and the screenshots go to the AI you picked. Of your notes these are **About you** and those for the kind of call you chose, never those for another kind. They are also saved with the past call. The app also asks GitHub whether there is a new version. Nothing else leaves your computer.
 - **Test the sound** on Home listens for up to 10 seconds, and sends that sound to OpenAI or Groq as in a call. It shows the text, but does not save it or send it to the AI you picked.
 - With **Answer only when I ask** in Settings, the sound still goes to OpenAI or Groq. The text waits in memory, and goes to the AI you picked with your next question. Only then is it also saved in the past call.
-- With **Listen for names from your notes** in Settings, names and terms from your notes also go to OpenAI or Groq with the sound, so that they are spelled right. It is off until you switch it on. Email addresses, links and phone numbers are left out.
+- With **Listen for names from your notes** in Settings, names and terms from the same notes also go to OpenAI or Groq with the sound, so that they are spelled right. It is off until you switch it on. Email addresses, links and phone numbers are left out.
 - The copy buttons put text on the normal clipboard, where other programs can read it. **Delete everything** does not empty it.
 - To show on Home how much usage is left, the app asks Claude Code, Codex or Antigravity, at most every 5 minutes. With a fallback model it also asks at the start of a call whether your subscription is used up. It does not store the answers.
-- When the usage runs out during a call, your notes, the last questions and answers, and the screenshot that is being answered also go to the AI of the fallback model. The past call then names both models.
+- When the usage runs out during a call, the same notes, the last questions and answers, and the screenshot that is being answered also go to the AI of the fallback model. The past call then names both models.
 - Codex and Antigravity run in a sandbox that cannot open your files. Claude runs without any tools.
 - **Delete everything** in Settings, or `Ctrl` + `Shift` + `E` twice within 5 seconds, removes everything the app has stored.
 

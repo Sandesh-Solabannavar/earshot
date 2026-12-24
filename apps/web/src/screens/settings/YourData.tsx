@@ -92,7 +92,7 @@ export function YourData({
                     label="Restore default settings"
                     hint="Past calls and your key stay"
                     action="Restore"
-                    question="This resets the pages General and Shortcuts, what is listened to, the speech language and the kind of call, and empties About you. Past calls and your keys stay, and so do the provider, the models and the speech service."
+                    question="This resets the pages General and Shortcuts, what is listened to, the speech language and the kind of call, and empties About you and the notes for each kind of call. Past calls and your keys stay, and so do the provider, the models and the speech service."
                     done="The default settings are back."
                     onConfirm={async () => {
                         const isRestored = await restoreDefaults();
@@ -112,7 +112,7 @@ export function YourData({
                     label="Delete everything"
                     hint={`Past calls, settings, the key and ${signIn}. This cannot be undone.`}
                     action="Delete"
-                    question={`This deletes all past calls, settings, keys, About you and ${signIn}.${window.desktop ? ' Then the app closes.' : ''} It cannot be undone.`}
+                    question={`This deletes all past calls, settings, keys, About you, your notes and ${signIn}.${window.desktop ? ' Then the app closes.' : ''} It cannot be undone.`}
                     done="All data is deleted."
                     onConfirm={onErase}
                 />

@@ -89,6 +89,7 @@ it('saves About you and onboarded together', async () => {
     const inSettings = within(screen.getByRole('dialog')).getByLabelText<HTMLTextAreaElement>('About you');
     expect(inSettings.value).toBe('New notes');
     fireEvent.change(inSettings, { target: { value: 'Newer notes' } });
+    type('Only for a job interview', 'The job post');
     await click('Close');
     await aMoment();
     expect(field('About you').value).toBe('Newer notes');
@@ -97,7 +98,10 @@ it('saves About you and onboarded together', async () => {
 
     expect(updateSettings).toHaveBeenCalledExactlyOnceWith({ onboarded: true, customPrompt: 'Newer notes' });
     await click('Settings');
-    expect(screen.queryByText('(not saved)', { exact: false })).toBeNull();
+    // This page does not show the notes, so it does not save or drop them either.
+    await click('Context (not saved)');
+    expect(field('About you').value).toBe('Newer notes');
+    expect(field('Only for a job interview').value).toBe('The job post');
 });
 
 it('stays when the save was refused', async () => {

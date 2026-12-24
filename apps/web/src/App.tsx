@@ -9,6 +9,7 @@ import { EraseAgain } from './screens/EraseAgain.tsx';
 import { FirstStart } from './screens/FirstStart.tsx';
 import { Home } from './screens/home/Home.tsx';
 import { Live } from './screens/live/Live.tsx';
+import type { Draft } from './screens/settings/Context.tsx';
 import { type Dragged, MIN_OPACITY } from './screens/settings/General.tsx';
 import { SettingsDialog, type SettingsTarget } from './screens/settings/SettingsDialog.tsx';
 import { getState, setState, useStore } from './store.ts';
@@ -41,8 +42,8 @@ export function App() {
     const [pastCall, setPastCall] = useState<SessionRecord | null>(null);
     /** The page of the settings that lies over Home or a past call. */
     const [target, setTarget] = useState<SettingsTarget | null>(null);
-    /** Kept here, so that it is still there after the settings were closed. Null when nothing is unsaved. */
-    const [contextDraft, setContextDraft] = useState<string | null>(null);
+    /** Kept here, so that it is still there after the settings were closed. */
+    const [contextDraft, setContextDraft] = useState<Draft>({});
     /** Here, because the opacity counts for the whole window. */
     const [dragged, setDragged] = useState<Dragged>({});
     const [isClickThrough, setClickThrough] = useState(false);

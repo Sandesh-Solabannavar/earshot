@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DEFAULT_KEYBINDS, type ModelChoice, type Settings as SettingsContract } from '@earshot/contracts';
+import { DEFAULT_KEYBINDS, type ModelChoice, NO_NOTES, type Settings as SettingsContract } from '@earshot/contracts';
 import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
 import { assert, it } from '@effect/vitest';
 import * as ConfigProvider from 'effect/ConfigProvider';
@@ -24,6 +24,7 @@ const DEFAULTS: SettingsContract = {
     transcriptionProvider: 'openai',
     hasKey: { openai: false, groq: false },
     customPrompt: '',
+    notes: NO_NOTES,
     profile: 'interview',
     language: 'en-US',
     imageQuality: 'medium',
@@ -365,6 +366,43 @@ it.effect(
 );
 
 it.effect(
+    'keeps the notes of each kind of call, and what else a file has in their place counts as none',
+    withSettings(folder =>
+        Effect.gen(function* () {
+            const settings = yield* Settings.Settings;
+            for (const notes of ['', ',"notes":null', ',"notes":"text"', ',"notes":{"sales":5,"other":"text"}']) {
+                save(folder, 'preferences.json', `{"customPrompt":"About me"${notes}}`);
+                assert.deepStrictEqual(yield* settings.get, { ...DEFAULTS, customPrompt: 'About me' });
+            }
+            const notes = { ...NO_NOTES, interview: 'The job post', sales: 'Our prices' };
+            yield* settings.update({ notes });
+            const afterRestart = Effect.flatMap(Settings.Settings, ({ get }) => get).pipe(Effect.provide(layerFor(folder)));
+            assert.deepStrictEqual(yield* afterRestart, { ...DEFAULTS, customPrompt: 'About me', notes });
+        })
+    )
+);
+
+it.effect(
+    'the limit counts for About you together with the notes of one kind of call, whichever is saved',
+    withSettings(() =>
+        Effect.gen(function* () {
+            const settings = yield* Settings.Settings;
+            const half = 'a'.repeat(49_900);
+            // Each kind is sent alone, so all of them together can be longer.
+            const notes = { ...NO_NOTES, interview: half, sales: half, exam: half };
+            yield* settings.update({ customPrompt: half, notes });
+            const longer = `${half}${'b'.repeat(200)}`;
+            for (const patch of [{ customPrompt: longer }, { notes: { ...notes, exam: longer } }]) {
+                const error = yield* Effect.flip(settings.update(patch));
+                assert.include(error.message, '100,000 bytes');
+                assert.notInclude(error.message, 'aaa');
+            }
+            assert.deepStrictEqual(yield* settings.get, { ...DEFAULTS, customPrompt: half, notes });
+        })
+    )
+);
+
+it.effect(
     'two updates at the same time both survive',
     withSettings(() =>
         Effect.gen(function* () {
@@ -408,6 +446,7 @@ it.effect(
             yield* settings.update({
                 ...kept,
                 customPrompt: 'About me',
+                notes: { ...NO_NOTES, sales: 'Our prices' },
                 profile: 'exam',
                 language: 'de-DE',
                 imageQuality: 'low',

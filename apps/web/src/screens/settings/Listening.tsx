@@ -176,7 +176,7 @@ export function Listening({ settings }: { settings: Settings }) {
                 <KeyRow key={service} service={service} hasKey={settings.hasKey[service]} />
                 <Row
                     label="Listen for names from your notes"
-                    hint="Sends names and terms from “About you” along with the sound, so that they are spelled right"
+                    hint="Sends names and terms from “About you” and the notes for the call along with the sound, so that they are spelled right"
                     controlId={namesId}
                 >
                     <Switch id={namesId} checked={settings.hearNames} onCheckedChange={hearNames => save({ hearNames })} />

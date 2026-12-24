@@ -7,7 +7,7 @@ import { Textarea } from '@/components/ui/textarea.tsx';
 import { updateSettings } from '../client.ts';
 import { useStore } from '../store.ts';
 import { PROVIDER_STATES, SERVICES } from '../view.ts';
-import type { OnDraft } from './settings/Context.tsx';
+import type { Draft, OnDraft } from './settings/Context.tsx';
 import { KeyForm } from './settings/Listening.tsx';
 import { save } from './settings/rows.tsx';
 import type { SettingsTarget } from './settings/SettingsDialog.tsx';
@@ -73,8 +73,7 @@ export function FirstStart({
 }: {
     settings: Settings;
     onSettings: (target: SettingsTarget) => void;
-    /** The unsaved text of About you, or null. */
-    draft: string | null;
+    draft: Draft;
     onDraft: OnDraft;
 }) {
     const { isConnected, providers, error } = useStore();
@@ -84,7 +83,7 @@ export function FirstStart({
     const isChosenReady = ready.some(({ id }) => id === settings.defaultModel.provider);
     const service = settings.transcriptionProvider;
     const hasKey = settings.hasKey[service];
-    const aboutYou = draft ?? settings.customPrompt;
+    const aboutYou = draft.customPrompt ?? settings.customPrompt;
 
     /** The button that had the focus is off once the field is empty again. */
     function keepFocus() {
@@ -95,7 +94,7 @@ export function FirstStart({
     async function goHome() {
         if (isSaving) return;
         setSaving(true);
-        if (await updateSettings({ onboarded: true, customPrompt: aboutYou })) onDraft(() => null);
+        if (await updateSettings({ onboarded: true, customPrompt: aboutYou })) onDraft(({ customPrompt: _, ...notes }) => notes);
         setSaving(false);
     }
 
@@ -180,7 +179,7 @@ export function FirstStart({
                         // What is typed during the save would be lost.
                         readOnly={isSaving}
                         value={aboutYou}
-                        onChange={({ target }) => onDraft(() => (target.value === settings.customPrompt ? null : target.value))}
+                        onChange={({ target }) => onDraft(draft => ({ ...draft, customPrompt: target.value }))}
                     />
                 </Step>
 

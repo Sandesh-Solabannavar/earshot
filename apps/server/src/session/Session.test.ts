@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { SessionEvent, SessionState } from '@earshot/contracts';
+import { NO_NOTES, type SessionEvent, type SessionState } from '@earshot/contracts';
 import { assert, it } from '@effect/vitest';
 import type * as Cause from 'effect/Cause';
 import * as Clock from 'effect/Clock';
@@ -472,6 +472,31 @@ it.effect(
                 assert.isTrue(last.text.endsWith('19 end'));
                 assert.isTrue(last.done);
                 assert.strictEqual(new Set(answers.map(({ answer }) => answer.id)).size, 1);
+            })
+        );
+    })
+);
+
+it.effect(
+    'an answer gets About you and the notes for its own kind of call, and never those for another',
+    withFolder(folder => {
+        const { provider, prompts } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                const { update } = yield* Settings.Settings;
+                yield* update({ customPrompt: 'I am a nurse.', notes: { ...NO_NOTES, interview: 'The job post', sales: 'Our prices' } });
+                for (const profile of ['interview', 'sales', 'exam'] as const) {
+                    yield* update({ profile });
+                    yield* session.start;
+                    yield* session.stop;
+                }
+                assert.deepStrictEqual(
+                    prompts.map(prompt => ['I am a nurse.', 'The job post', 'Our prices'].filter(text => prompt.includes(text))),
+                    [['I am a nurse.', 'The job post'], ['I am a nurse.', 'Our prices'], ['I am a nurse.']]
+                );
             })
         );
     })
