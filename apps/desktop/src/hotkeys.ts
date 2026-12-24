@@ -63,6 +63,8 @@ function registerHotkeys(
             }
             quit();
         },
+        // The last one: the user may have given its keys to another action before it existed, and the first one gets them.
+        answerNow: () => forward('answerNow'),
     };
 
     globalShortcut.unregisterAll();

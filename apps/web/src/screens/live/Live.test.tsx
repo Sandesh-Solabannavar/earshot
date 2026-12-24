@@ -3,7 +3,7 @@ import type { Answer, HotkeyAction, SessionState } from '@earshot/contracts';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../../App.tsx';
-import { ask, stopAnswer } from '../../client.ts';
+import { answerNow, ask, stopAnswer } from '../../client.ts';
 import { NOT_SHARED, setState } from '../../store.ts';
 import { idle, provider, settings } from '../../../test/state.ts';
 
@@ -310,6 +310,20 @@ it('the bar shows the changed key combination', async () => {
     expect(button('Hide').textContent).toBe('Alt + Shift + ↑');
     await act(async () => clickThrough(true));
     expect(screen.getByText(/^Clicks pass through/).textContent).toBe('Clicks pass through. F9 turns that off.');
+});
+
+it('the bar has a button for an answer only when the user asks for each', async () => {
+    render(<App />);
+    expect(screen.queryByRole('button', { name: 'Answer now' })).toBe(null);
+    await change({ settings: { ...settings, onlyWhenAsked: true } });
+    expect(button('Answer now').title).toBe('Answer now (Ctrl + Shift + ↵)');
+    // There is no room for the keys of all three.
+    expect(['Answer now', 'Screenshot', 'Hide'].map(name => button(name).textContent)).toEqual(['Ctrl + Shift + ↵', '', '']);
+    expect(button('Hide').title).toBe('Hide (Ctrl + \\)');
+    await click('Answer now');
+    expect(answerNow).toHaveBeenCalledOnce();
+    await change({ session: { ...idle, status: 'starting' } });
+    expect(button('Answer now').disabled).toBe(true);
 });
 
 it('every button of the call says what it does under the mouse, with its keys', async () => {

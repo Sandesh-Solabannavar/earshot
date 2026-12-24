@@ -1,9 +1,9 @@
 import type { Settings } from '@earshot/contracts';
-import { CircleStop, EyeOff, Keyboard, ScanLine, X } from 'lucide-react';
+import { CircleStop, EyeOff, Keyboard, MessageCircleQuestionMark, ScanLine, X } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { takeScreenshot } from '../../capture/screenshot.ts';
-import { stopAnswer, stopSession } from '../../client.ts';
+import { answerNow, stopAnswer, stopSession } from '../../client.ts';
 import { showKeys } from '../../keybind.ts';
 import { Keys } from '../../Keys.tsx';
 import { useStore } from '../../store.ts';
@@ -78,6 +78,7 @@ function StopButton({ typeButton }: { typeButton: RefObject<HTMLButtonElement | 
 
 export function Bar({
     keybinds,
+    onlyWhenAsked,
     isClickThrough,
     isEraseAsked,
     hasProblem,
@@ -85,6 +86,7 @@ export function Bar({
     onType,
 }: {
     keybinds: Settings['keybinds'];
+    onlyWhenAsked: boolean;
     isClickThrough: boolean;
     /** The hotkey was pressed once. */
     isEraseAsked: boolean;
@@ -120,6 +122,21 @@ export function Bar({
                 <div className="flex shrink-0 items-center gap-1 text-soft [-webkit-app-region:no-drag]">
                     {/* The first one, so that the others stay in their places. */}
                     {status === 'answering' && <StopButton typeButton={typeButton} />}
+                    {/* There is no room for more keys beside its own. The tooltips have them. */}
+                    {onlyWhenAsked && (
+                        <Button
+                            variant="ghost"
+                            size="sm"
+                            className={NARROW_BUTTON}
+                            aria-label="Answer now"
+                            title={`Answer now (${showKeys(keybinds.answerNow)})`}
+                            disabled={status === 'starting'}
+                            onClick={answerNow}
+                        >
+                            <MessageCircleQuestionMark />
+                            <Keys keybind={keybinds.answerNow} className={NARROW_KEYS} />
+                        </Button>
+                    )}
                     <Button
                         ref={typeButton}
                         variant="ghost"
@@ -141,7 +158,7 @@ export function Bar({
                         onClick={takeScreenshot}
                     >
                         <ScanLine />
-                        <Keys keybind={keybinds.nextStep} className={NARROW_KEYS} />
+                        {!onlyWhenAsked && <Keys keybind={keybinds.nextStep} className={NARROW_KEYS} />}
                     </Button>
                     {desktop && (
                         <Button
@@ -153,7 +170,7 @@ export function Bar({
                             onClick={() => desktop.hide()}
                         >
                             <EyeOff />
-                            <Keys keybind={keybinds.toggleVisibility} className={NARROW_KEYS} />
+                            {!onlyWhenAsked && <Keys keybind={keybinds.toggleVisibility} className={NARROW_KEYS} />}
                         </Button>
                     )}
                     <Button

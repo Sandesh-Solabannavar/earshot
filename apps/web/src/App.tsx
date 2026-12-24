@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { closeCallSound, openCallSound } from './capture/callSound.ts';
 import { closeMicrophone, openMicrophone } from './capture/microphone.ts';
 import { shareScreen, stopSharing, takeScreenshot } from './capture/screenshot.ts';
-import { loadHistory, startSession } from './client.ts';
+import { answerNow, loadHistory, startSession } from './client.ts';
 import { EraseAgain } from './screens/EraseAgain.tsx';
 import { FirstStart } from './screens/FirstStart.tsx';
 import { Home } from './screens/home/Home.tsx';
@@ -57,7 +57,7 @@ export function App() {
     const [isClickThrough, setClickThrough] = useState(false);
     /** Which press of the erase hotkey waits for a second one, or 0. */
     const [erasePress, setErasePress] = useState(0);
-    const lastPress = useRef(-Infinity);
+    const lastPress = useRef<{ action?: HotkeyAction; at: number }>({ at: -Infinity });
     const { desktop } = window;
     const isIdle = session.status === 'idle';
     /** Also while it starts: the bar is there already. */
@@ -104,12 +104,13 @@ export function App() {
 
     const onHotkey = useEffectEvent((action: HotkeyAction) => {
         if (action === 'emergencyErase') setErasePress(press => press + 1);
-        if (action !== 'nextStep') return;
+        if (action !== 'nextStep' && action !== 'answerNow') return;
         // Nobody tells when the key is released. Until it was quiet for a moment, it is the same press, which must not interrupt its own answer.
         const now = performance.now();
-        const isHeld = now - lastPress.current < HOLD_MS;
-        lastPress.current = now;
+        const isHeld = action === lastPress.current.action && now - lastPress.current.at < HOLD_MS;
+        lastPress.current = { action, at: now };
         if (isHeld) return;
+        if (action === 'answerNow') return void (isRunning && answerNow());
         if (isRunning) void takeScreenshot();
         else if (!isFirstStart && !pastCall && !target && canStartNow) void start();
     });

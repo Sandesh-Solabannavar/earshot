@@ -32,6 +32,7 @@ const DEFAULTS: SettingsContract = {
     opacity: 0.95,
     marker: true,
     hearNames: false,
+    onlyWhenAsked: false,
     theme: 'dark',
     keybinds: DEFAULT_KEYBINDS,
 };
@@ -377,6 +378,22 @@ it.effect(
 );
 
 it.effect(
+    'every question is answered until the user wants to ask for it',
+    withSettings(folder =>
+        Effect.gen(function* () {
+            const settings = yield* Settings.Settings;
+            for (const preferences of ['{}', '{"onlyWhenAsked":"yes"}']) {
+                save(folder, 'preferences.json', preferences);
+                assert.isFalse((yield* settings.get).onlyWhenAsked);
+            }
+            yield* settings.update({ onlyWhenAsked: true });
+            const afterRestart = Effect.flatMap(Settings.Settings, ({ get }) => get).pipe(Effect.provide(layerFor(folder)));
+            assert.isTrue((yield* afterRestart).onlyWhenAsked);
+        })
+    )
+);
+
+it.effect(
     'restoreDefaults keeps keys, history and the models',
     withSettings(folder =>
         Effect.gen(function* () {
@@ -399,6 +416,7 @@ it.effect(
                 opacity: 0.3,
                 marker: false,
                 hearNames: true,
+                onlyWhenAsked: true,
                 theme: 'nord',
                 keybinds: { ...DEFAULT_KEYBINDS, moveUp: 'Alt+Up' },
             });

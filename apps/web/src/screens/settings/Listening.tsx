@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button.tsx';
 import { Input } from '@/components/ui/input.tsx';
 import { Switch } from '@/components/ui/switch.tsx';
 import { setKey } from '../../client.ts';
+import { Keys } from '../../Keys.tsx';
 import { AUDIO_MODES, SERVICES } from '../../view.ts';
 import { Page, Row, save, Section, SelectRow } from './rows.tsx';
 
@@ -131,6 +132,7 @@ function KeyRow({ service, hasKey }: { service: Service; hasKey: boolean }) {
 
 export function Listening({ settings }: { settings: Settings }) {
     const { language, transcriptionProvider: service } = settings;
+    const askedId = useId();
     const namesId = useId();
     return (
         <Page title="Listening">
@@ -149,6 +151,19 @@ export function Listening({ settings }: { settings: Settings }) {
                     options={LANGUAGES.has(language) ? LANGUAGES : [[language, language], ...LANGUAGES]}
                     onChange={value => save({ language: value })}
                 />
+            </Section>
+            <Section title="Answers">
+                <Row
+                    label="Answer only when I ask"
+                    hint={
+                        <>
+                            What is heard waits until you press <Keys keybind={settings.keybinds.answerNow} />. Otherwise every sentence is answered.
+                        </>
+                    }
+                    controlId={askedId}
+                >
+                    <Switch id={askedId} checked={settings.onlyWhenAsked} onCheckedChange={onlyWhenAsked => save({ onlyWhenAsked })} />
+                </Row>
             </Section>
             <Section title="Turning speech into text">
                 <SelectRow

@@ -32,6 +32,9 @@ import { type ConversationEvent, makeConversation } from './conversation.ts';
 import { systemPrompt } from './prompts.ts';
 
 const MAX_OWN_WORDS = 10;
+const MAX_HEARD = 30;
+const I_SAID = '[I said]: ';
+const NOTHING_HEARD = 'Nothing new was heard.';
 const IDLE: SessionState = {
     status: 'idle',
     message: '',
@@ -59,7 +62,7 @@ function timeText(time: number, now: number) {
     });
 }
 
-export interface SessionConfig extends Pick<AppSettings, 'audioMode' | 'language' | 'transcriptionProvider'> {
+export interface SessionConfig extends Pick<AppSettings, 'audioMode' | 'language' | 'transcriptionProvider' | 'onlyWhenAsked'> {
     /** Names from the notes that the transcription service should know. */
     readonly names: ReadonlyArray<string>;
 }
@@ -79,6 +82,10 @@ export class Session extends Context.Service<
         }) => Effect.Effect<void, AppError>;
         /** Keeps the text so far as the answer. Does nothing when none is on its way. */
         readonly stopAnswer: Effect.Effect<void>;
+        /** What the others said, when the user asks for each answer. Goes to the provider with the next question, or as one with `answerHeard`. */
+        readonly addHeard: (text: string) => Effect.Effect<void>;
+        /** Asks what was heard since the last question. */
+        readonly answerHeard: Effect.Effect<void, AppError>;
         /** Goes to the provider with the next question. */
         readonly addOwnWords: (text: string) => Effect.Effect<void>;
         /** Shows an error until the next question. The session goes on. */
@@ -95,6 +102,18 @@ export class Session extends Context.Service<
 /** Effect can let other fibers run after any step. Not in here, so this is only for what never waits. */
 export const atomic = Effect.provideService(Scheduler.PreventSchedulerYield, true);
 
+interface Line {
+    readonly isOwn: boolean;
+    readonly text: string;
+}
+
+/** Drops the oldest line of the same kind when there are too many. */
+const addLine = (lines: ReadonlyArray<Line>, line: Line) => {
+    const same = lines.filter(({ isOwn }) => isOwn === line.isOwn);
+    const dropped = same.length < (line.isOwn ? MAX_OWN_WORDS : MAX_HEARD) ? undefined : same[0];
+    return [...lines.filter(old => old !== dropped), line];
+};
+
 /** The one session that is open or being opened. */
 interface Current {
     /** Closing it ends the opening, the conversation and the provider. */
@@ -102,7 +121,8 @@ interface Current {
     /** How the start ended. */
     readonly started: Deferred.Deferred<void, AppError>;
     conversation: Effect.Success<ReturnType<typeof makeConversation>> | undefined;
-    ownWords: ReadonlyArray<string>;
+    /** Not sent yet, in the order it was said. */
+    lines: ReadonlyArray<Line>;
     /** What is being answered now. */
     question: Pick<Answer, 'question' | 'kind'>;
     /** The id of the answer that still grows. */
@@ -209,7 +229,8 @@ const make = Effect.gen(function* () {
     });
 
     const open = Effect.fn('Session.open')(function* (session: Current) {
-        const { defaultModel, fallbackModel, profile, customPrompt, hearNames, audioMode, language, transcriptionProvider } = yield* settings.get;
+        const { defaultModel, fallbackModel, profile, customPrompt, hearNames, onlyWhenAsked, audioMode, language, transcriptionProvider } =
+            yield* settings.get;
         yield* Settings.checkPromptSize(customPrompt);
         const { choice, reason } = yield* choose(defaultModel, fallbackModel);
         const { provider: id, model, effort } = choice;
@@ -273,8 +294,10 @@ const make = Effect.gen(function* () {
             switch (event.type) {
                 case 'answering':
                     session.question = { question: event.question, kind: event.isScreen ? 'screen' : 'question' };
-                    // The interrupted questions and the user's own words stand before it, each in a line.
-                    state = { ...state, asked: { ...session.question, question: event.question.trimEnd().split('\n').at(-1)! } };
+                    // The interrupted questions and what was said before stand before it, each in a line. Own words can also follow it.
+                    const lines = event.question.trimEnd().split('\n');
+                    const question = lines.findLast(line => !line.startsWith(I_SAID)) ?? '';
+                    state = { ...state, asked: { ...session.question, question } };
                     const hadNote = session.note !== '';
                     session.note = '';
                     // A provider that opens at once would hide the message below before anybody can read it.
@@ -317,7 +340,7 @@ const make = Effect.gen(function* () {
             model,
             effort,
             fallback,
-            systemPrompt: systemPrompt(profile, customPrompt),
+            systemPrompt: systemPrompt(profile, customPrompt, onlyWhenAsked),
             onEvent: handle,
         }).pipe(
             Scope.provide(session.scope),
@@ -334,7 +357,8 @@ const make = Effect.gen(function* () {
             // It stays until the first question.
             const message = reason ? `${reason} ${FALLBACK_ANSWERS}` : MESSAGES.listening;
             showState({ ...IDLE, status: 'listening', message, startedAt, provider: id, model });
-            yield* SubscriptionRef.set(running, { audioMode, language, transcriptionProvider, names: hearNames ? namesIn(customPrompt) : [] });
+            const names = hearNames ? namesIn(customPrompt) : [];
+            yield* SubscriptionRef.set(running, { audioMode, language, transcriptionProvider, onlyWhenAsked, names });
             yield* Deferred.succeed(session.started, undefined);
         }).pipe(Effect.uninterruptible, atomic);
     });
@@ -347,7 +371,7 @@ const make = Effect.gen(function* () {
             scope: Scope.makeUnsafe(),
             started: Deferred.makeUnsafe(),
             conversation: undefined,
-            ownWords: [],
+            lines: [],
             question: { question: '', kind: 'question' },
             answerId: undefined,
             answerCount: 0,
@@ -375,12 +399,12 @@ const make = Effect.gen(function* () {
         const noSession = new AppError({ message: 'No session is running.' });
         // Words said while it starts are kept.
         if (!current?.conversation) return yield* noSession;
-        const { conversation, ownWords } = current;
+        const { conversation, lines } = current;
         // Both before the question is sent. Afterwards there can be new words, a new error or no session any more.
-        current.ownWords = [];
+        current.lines = [];
         if (state.isError) showStatus(state.status, MESSAGES[state.status]);
-        const lines = ownWords.map(words => `[I said]: ${words}`).join('\n');
-        if (!(yield* conversation.ask({ text: lines ? `${lines}\n\n${text}` : text, jpeg, manual: source !== 'speech' }))) return yield* noSession;
+        const before = lines.map(({ isOwn, text }) => `${isOwn ? I_SAID : '[Heard]: '}${text}`).join('\n');
+        if (!(yield* conversation.ask({ text: before ? `${before}\n\n${text}` : text, jpeg, manual: source !== 'speech' }))) return yield* noSession;
     });
 
     return Session.of({
@@ -388,9 +412,24 @@ const make = Effect.gen(function* () {
         stop,
         ask,
         stopAnswer: Effect.suspend(() => current?.conversation?.stopAnswer ?? Effect.void).pipe(Effect.asVoid),
+        addHeard: text =>
+            Effect.sync(() => {
+                if (current) current.lines = addLine(current.lines, { isOwn: false, text });
+                if (state.message === NOTHING_HEARD) showProgress(state.status);
+            }),
+        answerHeard: Effect.suspend(() => {
+            const lines = current?.lines ?? [];
+            if (current && lines.some(({ isOwn }) => !isOwn)) {
+                current.lines = [];
+                return ask({ text: lines.map(({ isOwn, text }) => (isOwn ? I_SAID : '') + text).join('\n'), source: 'typed' });
+            }
+            // An error can be the reason why nothing was heard, so it stays.
+            if (state.status === 'listening' && !state.isError) showStatus('listening', NOTHING_HEARD);
+            return Effect.void;
+        }),
         addOwnWords: text =>
             Effect.sync(() => {
-                if (current) current.ownWords = [...current.ownWords, text].slice(-MAX_OWN_WORDS);
+                if (current) current.lines = addLine(current.lines, { isOwn: true, text });
             }),
         showSound: isHeard =>
             Effect.sync(() => {

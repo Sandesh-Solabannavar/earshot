@@ -292,6 +292,249 @@ it.effect(
     )
 );
 
+/** As the hotkey does it. */
+const answerNow = Effect.flatMap(Listener.Listener, listener => Effect.andThen(listener.answerNow, settle));
+
+it.effect(
+    'answers only when it is asked to, and waits for the sentence that is still being said',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { onlyWhenAsked: true } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    // Without a session it does nothing.
+                    yield* answerNow;
+                    yield* start;
+                    yield* play(...sentence(5001));
+                    yield* reply(5001, 'We use Kafka.');
+                    yield* settle;
+                    assert.deepStrictEqual(asked, []);
+
+                    // No pause yet.
+                    yield* play(...sound(5002, 5));
+                    yield* answerNow;
+                    // Said after the request, so it is for the next one.
+                    yield* play(...silence, ...sentence(5003));
+                    yield* until(() => requests.length === 3);
+                    yield* reply(5003, 'Hello?');
+                    yield* settle;
+                    assert.deepStrictEqual(asked, []);
+                    yield* reply(5002, 'Do you know it?');
+                    yield* until(() => asked.length === 1);
+                    yield* settle;
+                    assert.deepStrictEqual(asked, ['We use Kafka.\nDo you know it?']);
+
+                    yield* answerNow;
+                    yield* until(() => asked.length === 2);
+                    assert.strictEqual(asked[1], 'Hello?');
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'a request holds what both sides said before it, in that order, and nothing from after it',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { audioMode: 'both', onlyWhenAsked: true } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    const { micAudio } = yield* Listener.Listener;
+                    yield* play(...sentence(5001));
+                    // No pause yet.
+                    yield* Effect.forEach(sound(5002, 5), micAudio);
+                    yield* answerNow;
+                    yield* Effect.forEach([...silence, ...sentence(5003)], micAudio);
+                    yield* until(() => requests.length === 3);
+                    // The other way round.
+                    yield* reply(5003, 'After it.');
+                    yield* reply(5002, 'Hm.');
+                    yield* settle;
+                    assert.deepStrictEqual(asked, []);
+                    yield* reply(5001, 'Why?');
+                    yield* until(() => asked.length === 1);
+                    yield* settle;
+                    assert.deepStrictEqual(asked, ['Why?\n[I said]: Hm.']);
+
+                    yield* play(...sentence(5004));
+                    yield* answerNow;
+                    yield* reply(5004, 'And then?');
+                    yield* until(() => asked.length === 2);
+                    assert.strictEqual(asked[1], '[I said]: After it.\nAnd then?');
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+const ask = (text: string) => Effect.flatMap(Listener.Listener, listener => listener.ask({ text, source: 'screen' }));
+
+it.effect(
+    'a typed question or a screenshot waits for what was said before it, but not longer than 3 seconds',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, asked } = yield* setUp({ settings: { onlyWhenAsked: true } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    assert.strictEqual((yield* Effect.flip(ask('Too early'))).message, 'No session is running.');
+                    yield* start;
+                    yield* play(...sentence(5001), ...sound(5002, 5));
+                    const asking = yield* Effect.forkChild(ask('Explain that.'));
+                    yield* reply(5001, 'We use Kafka.');
+                    yield* settle;
+                    assert.deepStrictEqual(asked, []);
+                    yield* reply(5002, 'It is slow.');
+                    yield* Fiber.join(asking);
+                    yield* until(() => asked.length === 1);
+                    assert.deepStrictEqual(asked, ['[Heard]: We use Kafka.\n[Heard]: It is slow.\n\nExplain that.']);
+
+                    yield* play(...sentence(5003));
+                    const late = yield* Effect.forkChild(ask('And this?'));
+                    yield* settle;
+                    yield* TestClock.adjust('2900 millis');
+                    yield* settle;
+                    assert.lengthOf(asked, 1);
+                    yield* TestClock.adjust('100 millis');
+                    yield* Fiber.join(late);
+                    yield* until(() => asked.length === 2);
+                    assert.strictEqual(asked[1], 'And this?');
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'a question that still waits when its session ends is dropped, without an error and not in the next session',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, requests, asked } = yield* setUp({ settings: { onlyWhenAsked: true } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    yield* play(...sentence());
+                    yield* until(() => requests.length === 1);
+                    const asking = yield* Effect.forkChild(ask('Explain that.'));
+                    yield* settle;
+                    yield* stop;
+                    yield* start;
+                    yield* Fiber.join(asking);
+                    yield* settle;
+                    assert.deepStrictEqual(asked, []);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect.each(['speaker_only', 'mic_only', 'both'] as const)('with "%s", what is said after a typed question is not in it', audioMode =>
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { audioMode, onlyWhenAsked: true } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    const listener = yield* Listener.Listener;
+                    yield* audioMode === 'mic_only' ? listener.start : start;
+                    const say = (chunks: ReadonlyArray<Uint8Array>) =>
+                        audioMode === 'mic_only' ? Effect.forEach(chunks, listener.micAudio) : play(...chunks);
+                    yield* say(sentence(5001));
+                    yield* until(() => requests.length === 1);
+                    const asking = yield* Effect.forkChild(ask('Explain that.'));
+                    yield* settle;
+                    yield* say(sentence(5002));
+                    yield* until(() => requests.length === 2);
+                    yield* reply(5002, 'After it.');
+                    yield* reply(5001, 'We use Kafka.');
+                    yield* Fiber.join(asking);
+                    yield* until(() => asked.length === 1);
+                    assert.deepStrictEqual(asked, ['[Heard]: We use Kafka.\n\nExplain that.']);
+                })
+            );
+        }).pipe(Effect.scoped, inSmallSteps)
+    )()
+);
+
+it.effect.each([
+    [5001, 5002, 'One.\n[I said]: Two.'],
+    [5002, 5001, '[I said]: One.\nTwo.'],
+] as const)('when both sides are still talking, the one who began first comes first (%s)', ([call, me, expected]) =>
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, asked } = yield* setUp({ settings: { audioMode: 'both', onlyWhenAsked: true } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    const { micAudio } = yield* Listener.Listener;
+                    // Both are cut at the same moment, so the longer one began first.
+                    yield* play(...sound(call, call === 5001 ? 8 : 5));
+                    yield* Effect.forEach(sound(me, me === 5001 ? 8 : 5), micAudio);
+                    yield* answerNow;
+                    yield* reply(5001, 'One.');
+                    yield* reply(5002, 'Two.');
+                    yield* until(() => asked.length === 1);
+                    assert.deepStrictEqual(asked, [expected]);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )()
+);
+
+it.effect(
+    'when too many sentences wait, the oldest are dropped, but never the request for an answer',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { onlyWhenAsked: true } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    const first = [5001, 5002, 5003, 5004];
+                    yield* play(...first.flatMap(sentence));
+                    yield* until(() => requests.length === 4);
+                    yield* answerNow;
+                    for (let index = 1; index <= 18; index++) yield* play(...sentence(6000 + index));
+                    for (const loudness of first) yield* reply(loudness, `${loudness}`);
+                    yield* until(() => asked.length === 1);
+                    assert.deepStrictEqual(asked, ['5001\n5002\n5003\n5004']);
+                    yield* until(() => requests.length === 8);
+                    // 16 of the 18 are left.
+                    assert.isTrue(requests[4]!.samples.includes(6003));
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'when everything is answered, asking only saves the wait for the pause',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, asked } = yield* setUp();
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    yield* answerNow;
+                    assert.strictEqual((yield* currentState).message, 'Listening...');
+                    yield* play(...sound(5000, 5));
+                    yield* answerNow;
+                    yield* reply(5000, 'Why?');
+                    yield* until(() => asked.length === 1);
+                    assert.deepStrictEqual(asked, ['Why?']);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
 it.effect(
     'shows whether the sound that questions come from is heard',
     withFolder(folder =>
@@ -736,6 +979,7 @@ const makeQuick = Effect.fnUntraced(function* (steps: number) {
         start: Effect.suspend(() =>
             SubscriptionRef.set(running, {
                 audioMode: 'speaker_only',
+                onlyWhenAsked: false,
                 language: 'en',
                 transcriptionProvider: 'openai',
                 names: [],

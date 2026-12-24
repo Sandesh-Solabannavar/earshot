@@ -17,7 +17,15 @@ import { transcribe } from './transcribe.ts';
 // Each source has these for itself. When more sentences wait, the oldest ones are dropped: their answers would come far too late.
 const MAX_TRANSCRIPTIONS = 4;
 const MAX_WAITING = 16;
+/** A typed question or a screenshot goes without what takes longer to turn into text. */
+const HEARD_LIMIT = '3 seconds';
 const KEYS = { openai: 'an OpenAI key', groq: 'a Groq key' };
+
+interface Sentence {
+    /** Without it, `use` only waits for its turn. */
+    pcm?: Uint8Array | undefined;
+    use: (text: string) => Effect.Effect<unknown, AppError>;
+}
 
 export class Listener extends Context.Service<
     Listener,
@@ -26,6 +34,10 @@ export class Listener extends Context.Service<
         readonly start: Effect.Effect<void, AppError>;
         /** 24 kHz mono PCM16. Dropped when the open session does not listen to the microphone. */
         readonly micAudio: (pcm: Uint8Array) => Effect.Effect<void>;
+        /** Ends the sentence that is being said. When the user asks for each answer, it then asks everything that was heard. */
+        readonly answerNow: Effect.Effect<void>;
+        /** Like the one of the session. When the user asks for each answer, it takes along what was said until now. */
+        readonly ask: Session['Service']['ask'];
     }
 >()('earshot/speech/Listener') {}
 
@@ -36,6 +48,8 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
         const systemAudio = yield* SystemAudio;
 
         let hearMicrophone: ((pcm: Uint8Array) => void) | undefined;
+        let answerNow: (() => void) | undefined;
+        let askInTurn: Session['Service']['ask'] | undefined;
         /** How listening began in each session. `start` can ask for it before listening has begun. */
         const beginnings = new WeakMap<SessionConfig, Deferred.Deferred<void, AppError>>();
         const beginningOf = (config: SessionConfig) => {
@@ -66,9 +80,9 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
 
         /** Listens until it is interrupted. */
         const listen = Effect.fn('Listener.listen')(function* (config: SessionConfig) {
-            const { audioMode, language, names, transcriptionProvider: provider } = config;
+            const { audioMode, language, names, onlyWhenAsked, transcriptionProvider: provider } = config;
             const key = yield* keyOf(provider);
-            const askSpoken = (text: string) => session.ask({ text, source: 'speech' });
+            const useSpoken = onlyWhenAsked ? session.addHeard : (text: string) => session.ask({ text, source: 'speech' });
             // Ended together, so that nothing is transcribed any more while the recorder still ends.
             const tasks: Effect.Effect<void>[] = [];
 
@@ -82,38 +96,92 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                 )
             );
 
-            /** Gives a function that takes the chunks of one source. */
-            const hear = Effect.fnUntraced(function* (use: (text: string) => Effect.Effect<void, AppError>) {
-                // Only where the questions come from: the user's own voice would hide that the call is silent.
-                const segment = makeSegmenter(use === askSpoken ? isSpeech => Queue.offerUnsafe(speech, isSpeech) : undefined);
-                const sentences = yield* Queue.sliding<Uint8Array>(MAX_WAITING);
+            /** Gives a function that adds to a new queue. */
+            const makeQueue = Effect.gen(function* () {
+                const queue = yield* Queue.unbounded<Sentence>();
+                /** Those with sound that nobody has begun to transcribe. */
+                const waiting: Sentence[] = [];
                 tasks.push(
-                    Stream.fromQueue(sentences).pipe(
-                        Stream.mapEffect(pcm => Effect.result(transcribe(pcm, { provider, key, language, names, url: transcriptionUrl })), {
-                            concurrency: MAX_TRANSCRIPTIONS,
-                        }),
-                        Stream.runForEach(result => {
+                    Stream.fromQueue(queue).pipe(
+                        Stream.mapEffect(
+                            Effect.fnUntraced(function* ({ pcm, use }) {
+                                if (!pcm) return { use, result: Result.succeed(null) };
+                                waiting.shift();
+                                return {
+                                    use,
+                                    result: yield* Effect.result(transcribe(pcm, { provider, key, language, names, url: transcriptionUrl })),
+                                };
+                            }),
+                            { concurrency: MAX_TRANSCRIPTIONS }
+                        ),
+                        Stream.runForEach(({ use, result }) => {
                             if (Result.isFailure(result)) return inSession(config, session.report(result.failure.message));
-                            return result.success ? inSession(config, use(result.success)) : Effect.void;
+                            return result.success === '' ? Effect.void : inSession(config, use(result.success ?? ''));
                         })
                     )
                 );
-                return (chunk: Uint8Array) => {
-                    const sentence = segment(chunk);
-                    if (sentence) Queue.offerUnsafe(sentences, sentence);
+                return (sentence: Sentence) => {
+                    if (sentence.pcm) waiting.push(sentence);
+                    // Only the sound: a request between the sentences keeps its place.
+                    if (waiting.length > MAX_WAITING) Object.assign(waiting.shift()!, { pcm: undefined, use: () => Effect.void });
+                    Queue.offerUnsafe(queue, sentence);
                 };
             });
+            /** One for both sources when the user asks for each answer: what was said stays in order, and a request waits for all of it. */
+            const addShared = onlyWhenAsked ? yield* makeQueue : undefined;
+            /** The sources whose sentence a request ends. */
+            const sources: { readonly cut: () => Uint8Array | null; readonly add: (pcm: Uint8Array | null) => void }[] = [];
+
+            /** Gives a function that takes the chunks of one source. */
+            const hear = Effect.fnUntraced(function* (use: Sentence['use']) {
+                const isQuestion = use === useSpoken;
+                // Only where the questions come from: the user's own voice would hide that the call is silent.
+                const segment = makeSegmenter(isQuestion ? isSpeech => Queue.offerUnsafe(speech, isSpeech) : undefined);
+                const addSentence = addShared ?? (yield* makeQueue);
+                const add = (pcm: Uint8Array | null) => {
+                    if (pcm) addSentence({ pcm, use });
+                };
+                if (isQuestion || addShared) sources.push({ cut: () => segment(), add });
+                return (chunk: Uint8Array) => add(segment(chunk));
+            });
+            const endSentences = () =>
+                sources
+                    .map(({ cut, add }) => ({ pcm: cut(), add }))
+                    // All end now, so the longest one began first.
+                    .sort((one, other) => (other.pcm?.length ?? 0) - (one.pcm?.length ?? 0))
+                    .forEach(({ pcm, add }) => add(pcm));
+            answerNow = () => {
+                endSentences();
+                addShared?.({ use: () => session.answerHeard });
+            };
+            if (addShared) {
+                askInTurn = Effect.fnUntraced(function* (question) {
+                    endSentences();
+                    const sent = Deferred.makeUnsafe<void, AppError>();
+                    let isSent = false;
+                    const send = Effect.suspend(() => {
+                        if (isSent) return Effect.void;
+                        isSent = true;
+                        return Deferred.into(session.ask(question), sent);
+                    });
+                    addShared({ use: () => send });
+                    const sendLate = Effect.sleep(HEARD_LIMIT).pipe(Effect.andThen(inSession(config, send)), Effect.andThen(Effect.never));
+                    // Nobody waits for the answer any more when the session has ended in the meantime.
+                    const isOver = Stream.runHead(Stream.filter(session.running, now => now !== config));
+                    yield* Effect.raceFirst(Deferred.await(sent), Effect.raceFirst(isOver, sendLate));
+                });
+            }
 
             if (audioMode !== 'speaker_only') {
                 const cut = makeChunker();
-                const hearChunk = yield* hear(audioMode === 'both' ? session.addOwnWords : askSpoken);
+                const hearChunk = yield* hear(audioMode === 'both' ? session.addOwnWords : useSpoken);
                 // Half a sample at the end would shift everything after it.
                 hearMicrophone = pcm => cut(pcm.subarray(0, pcm.length - (pcm.length % 2))).forEach(hearChunk);
             }
             const begun = Deferred.succeed(beginningOf(config), undefined);
             if (audioMode === 'mic_only') yield* begun;
             else {
-                const hearChunk = yield* hear(askSpoken);
+                const hearChunk = yield* hear(useSpoken);
                 const record = Stream.runForEach(systemAudio.chunks, chunk =>
                     Effect.andThen(
                         Effect.sync(() => hearChunk(chunk)),
@@ -133,6 +201,8 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                 Effect.gen(function* () {
                     yield* Deferred.succeed(isWatching, undefined);
                     hearMicrophone = undefined;
+                    answerNow = undefined;
+                    askInTurn = undefined;
                     // Waits for the end of the old recorder.
                     yield* FiberHandle.clear(listening);
                     if (last) yield* Deferred.succeed(beginningOf(last), undefined);
@@ -159,6 +229,8 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                 const config = Option.getOrNull(yield* Stream.runHead(session.running));
                 if (config) yield* Deferred.await(beginningOf(config));
             }).pipe(Effect.withSpan('Listener.start')),
+            answerNow: Effect.sync(() => answerNow?.()),
+            ask: question => Effect.suspend(() => (askInTurn ?? session.ask)(question)),
             micAudio: pcm => Effect.sync(() => hearMicrophone?.(pcm)),
         });
     });
