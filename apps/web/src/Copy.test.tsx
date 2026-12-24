@@ -62,3 +62,12 @@ it('each piece of code has a button that copies only that code, as far as it is 
     await act(async () => void fireEvent.click(screen.getByRole('button')));
     expect(writeText).toHaveBeenLastCalledWith('one\ntw');
 });
+
+it('keeps its hidden label inside, which would make the page higher than the window', () => {
+    render(<Markdown text={'```\nb\n```'} hasMarker />);
+    render(<CopyAnswer text="A" />);
+    expect(screen.getByRole('button', { name: 'Copy the answer' }).classList).toContain('relative');
+    // This one has a place of its own.
+    const { classList } = screen.getByRole('button', { name: 'Copy the code' });
+    expect([classList.contains('absolute'), classList.contains('relative')]).toEqual([true, false]);
+});

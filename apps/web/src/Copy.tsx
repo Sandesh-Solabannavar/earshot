@@ -42,7 +42,8 @@ export function CopyButton({
             variant="ghost"
             size={hasFailed ? 'sm' : 'icon-sm'}
             // Not selectable, or its words would be in an answer that is copied by hand.
-            className={cn('text-soft select-none', copied?.worked && 'text-ok hover:text-ok', hasFailed && 'text-destructive', className)}
+            // Relative, or its hidden label makes the page around a long call higher than the window.
+            className={cn('relative text-soft select-none', copied?.worked && 'text-ok hover:text-ok', hasFailed && 'text-destructive', className)}
             aria-live="polite"
             disabled={disabled}
             onClick={() => copy(getText())}
