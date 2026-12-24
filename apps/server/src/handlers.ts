@@ -7,6 +7,7 @@ import { SCREENSHOT_PROMPT } from './session/prompts.ts';
 import * as Session from './session/Session.ts';
 import * as CallAudio from './speech/CallAudio.ts';
 import * as Listener from './speech/Listener.ts';
+import * as SoundTest from './speech/SoundTest.ts';
 import * as History from './storage/History.ts';
 import { JsonFiles } from './storage/jsonFile.ts';
 import * as Settings from './storage/Settings.ts';
@@ -17,8 +18,9 @@ export const eraseAll = Effect.gen(function* () {
     const session = yield* Session.Session;
     const providers = yield* Providers.Providers;
     const history = yield* History.History;
-    // First, because both write files. Together, because the desktop waits only 3 s for all of it.
-    const erasing = yield* Effect.all([session.stop, providers.stop], { concurrency: 'unbounded' }).pipe(
+    const soundTest = yield* SoundTest.SoundTest;
+    // First, because sessions and providers write files. Together, because the desktop waits only 3 s for all of it.
+    const erasing = yield* Effect.all([session.stop, providers.stop, soundTest.stop], { concurrency: 'unbounded' }).pipe(
         Effect.andThen(history.eraseAll),
         erase,
         // Whoever asked: the desktop must not start another server, which would make files again.
@@ -36,6 +38,7 @@ export const layer = Api.toLayer(
         const session = yield* Session.Session;
         const listener = yield* Listener.Listener;
         const callAudio = yield* CallAudio.CallAudio;
+        const soundTest = yield* SoundTest.SoundTest;
         return {
             'providers.list': () => providers.list,
             'providers.refresh': () => providers.refresh,
@@ -51,9 +54,10 @@ export const layer = Api.toLayer(
             'session.answerNow': () => listener.answerNow,
             'session.stopAnswer': () => session.stopAnswer,
             'session.askScreenshot': ({ jpeg }) => listener.ask({ text: SCREENSHOT_PROMPT, jpeg, source: 'screen' }),
-            'session.micAudio': ({ pcm }) => listener.micAudio(pcm),
+            'session.micAudio': ({ pcm }) => Effect.andThen(listener.micAudio(pcm), soundTest.micAudio(pcm)),
             'session.callAudio': ({ pcm }) => callAudio.receive(pcm),
             'session.events': () => session.events,
+            'sound.test': () => soundTest.run,
             'history.list': () => history.list,
             'history.search': ({ query }) => history.search(query),
             'history.get': ({ id }) => history.get(id),

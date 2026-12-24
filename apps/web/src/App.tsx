@@ -2,8 +2,7 @@ import { ERASE_AGAIN_MS, type HotkeyAction, type SessionRecord } from '@earshot/
 import { CircleAlert } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { closeCallSound, openCallSound } from './capture/callSound.ts';
-import { closeMicrophone, openMicrophone } from './capture/microphone.ts';
+import { closeSound, openSound } from './capture/heard.ts';
 import { shareScreen, stopSharing, takeScreenshot } from './capture/screenshot.ts';
 import { answerNow, loadHistory, startSession } from './client.ts';
 import { EraseAgain } from './screens/EraseAgain.tsx';
@@ -18,17 +17,9 @@ import { canStart, themeOf } from './view.ts';
 // Longer than the pause before a held key begins to repeat.
 const HOLD_MS = 1000;
 
-/** Both can open again after a reload during a session. They need no picker, unlike the screen. */
-function openSound() {
-    const audioMode = getState().settings?.audioMode;
-    if (audioMode !== 'speaker_only') void openMicrophone();
-    if (audioMode !== 'mic_only' && window.desktop?.isWindows) openCallSound();
-}
-
 function stopCapture() {
     stopSharing();
-    closeMicrophone();
-    closeCallSound();
+    closeSound();
 }
 
 let isStarting = false;

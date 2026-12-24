@@ -3,7 +3,7 @@ import * as Rpc from 'effect/rpc/Rpc';
 import * as RpcGroup from 'effect/rpc/RpcGroup';
 import { SearchHit, SessionRecord, SessionSummary } from './history.ts';
 import { ModelChoice, ProviderId, ProviderInfo, Usage } from './provider.ts';
-import { SessionEvent } from './session.ts';
+import { SessionEvent, SoundTest } from './session.ts';
 import { Settings, SettingsPatch } from './settings.ts';
 
 /** The only error on the wire. Its message is always safe to show. */
@@ -41,6 +41,8 @@ export const Api = RpcGroup.make(
     /** What the computer plays. Only the desktop app on Windows sends it. */
     Rpc.make('session.callAudio', { payload: { pcm: Schema.Uint8Array.check(Schema.isMaxLength(48_000)) }, error }),
     Rpc.make('session.events', { success: SessionEvent, error, stream: true }),
+    /** Listens for a few seconds without a session, and ends by itself. The page sends the sound as in a session. */
+    Rpc.make('sound.test', { success: SoundTest, error, stream: true }),
     Rpc.make('history.list', { success: Schema.Array(SessionSummary), error }),
     /** Finds the words of the query in the questions and answers. */
     Rpc.make('history.search', {

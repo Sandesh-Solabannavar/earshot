@@ -63,6 +63,7 @@ You can change all of them in Settings. The app tells you there and on Home when
 
 - Settings, keys and past calls are in the folder `.config/earshot` in your user folder, and are not encrypted. Past calls are in the database `sessions.sqlite`, the rest are plain files.
 - The sound goes to OpenAI or Groq. The text, your notes and the screenshots go to the AI you picked. The app also asks GitHub whether there is a new version. Nothing else leaves your computer.
+- **Test the sound** on Home listens for up to 10 seconds, and sends that sound to OpenAI or Groq as in a call. It shows the text, but does not save it or send it to the AI you picked.
 - With **Answer only when I ask** in Settings, the sound still goes to OpenAI or Groq. The text waits in memory, and goes to the AI you picked with your next question. Only then is it also saved in the past call.
 - With **Listen for names from your notes** in Settings, names and terms from your notes also go to OpenAI or Groq with the sound, so that they are spelled right. It is off until you switch it on. Email addresses, links and phone numbers are left out.
 - The copy buttons put text on the normal clipboard, where other programs can read it. **Delete everything** does not empty it.

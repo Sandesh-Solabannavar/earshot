@@ -1,4 +1,3 @@
-import { createServer, type ServerResponse } from 'node:http';
 import { AppError, type SessionEvent, type SettingsPatch } from '@earshot/contracts';
 import { assert, it } from '@effect/vitest';
 import * as Cause from 'effect/Cause';
@@ -11,6 +10,7 @@ import * as Scheduler from 'effect/Scheduler';
 import * as Stream from 'effect/Stream';
 import * as SubscriptionRef from 'effect/SubscriptionRef';
 import * as TestClock from 'effect/testing/TestClock';
+import { noSoundTest, sentence, serve, silence, sound } from '../../test/speech.ts';
 import { settle, storage, until, withFolder } from '../../test/storage.ts';
 import { eraseAll } from '../handlers.ts';
 import type { Provider } from '../provider/Provider.ts';
@@ -18,60 +18,8 @@ import * as Providers from '../provider/Providers.ts';
 import * as Session from '../session/Session.ts';
 import * as Settings from '../storage/Settings.ts';
 import * as Listener from './Listener.ts';
+import type { SoundTest } from './SoundTest.ts';
 import { SystemAudio } from './SystemAudio.ts';
-
-const sound = (value: number, count: number) =>
-    Array.from({ length: count }, () => {
-        const chunk = Buffer.alloc(4800);
-        for (let offset = 0; offset < 4800; offset += 2) chunk.writeInt16LE(value, offset);
-        return new Uint8Array(chunk);
-    });
-const silence = sound(0, 7);
-/** A sentence and the pause after it. The loudness tells in a request which one it is. */
-const sentence = (loudness = 5000) => [...sound(loudness, 5), ...silence];
-
-/** The transcription service. The test answers each request when it wants to. */
-const serve = Effect.gen(function* () {
-    const requests: {
-        readonly samples: Int16Array;
-        readonly auth: string | undefined;
-        readonly text: string;
-        readonly reply: ServerResponse;
-        isClosed: boolean;
-    }[] = [];
-    const server = createServer((req, reply) => {
-        const parts: Buffer[] = [];
-        req.on('data', part => parts.push(part));
-        req.on('end', () => {
-            const body = Buffer.concat(parts);
-            const start = body.indexOf('WAVEfmt ') + 36;
-            const pcm = Buffer.from(body.subarray(start, start + body.readUInt32LE(start - 4)));
-            const samples = new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2);
-            const request = { samples, auth: req.headers.authorization, text: body.toString('latin1'), reply, isClosed: false };
-            reply.on('close', () => void (request.isClosed = true));
-            requests.push(request);
-        });
-    });
-    yield* Effect.acquireRelease(
-        Effect.promise(() => new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))),
-        () => Effect.sync(() => (server.closeAllConnections(), server.close()))
-    );
-    const address = server.address();
-    return {
-        url: `http://127.0.0.1:${typeof address === 'object' ? address?.port : ''}/`,
-        requests,
-        /** Answers the request of the sentence with this loudness. */
-        reply: (loudness: number, text: string, status = 200) =>
-            Effect.gen(function* () {
-                const find = () => requests.find(({ samples, reply }) => !reply.writableEnded && samples.includes(loudness));
-                yield* until(() => find() !== undefined);
-                const { reply } = find()!;
-                reply.writeHead(status, { 'Content-Type': 'application/json' });
-                reply.end(JSON.stringify(status === 200 ? { text } : { error: { message: text } }));
-                yield* until(() => reply.writableFinished);
-            }),
-    };
-});
 
 /** Everything but the CLI, `parec` and the transcription service is the real thing. */
 const setUp = Effect.fnUntraced(function* (
@@ -120,7 +68,11 @@ const setUp = Effect.fnUntraced(function* (
         dieRecording: Effect.suspend(() => Effect.andThen(Queue.failCause(recorder, Cause.die(new Error('a private detail'))), settle)),
         run: <A, E>(
             folder: string,
-            test: Effect.Effect<A, E, Listener.Listener | Session.Session | Providers.Providers | Layer.Success<ReturnType<typeof storage>>>
+            test: Effect.Effect<
+                A,
+                E,
+                Listener.Listener | Session.Session | Providers.Providers | SoundTest | Layer.Success<ReturnType<typeof storage>>
+            >
         ) =>
             Effect.gen(function* () {
                 const settings = yield* Settings.Settings;
@@ -131,6 +83,7 @@ const setUp = Effect.fnUntraced(function* (
                 Effect.provide(
                     Layer.effect(Listener.Listener, Listener.make({ transcriptionUrl: url })).pipe(
                         Layer.provide(Layer.succeed(SystemAudio, { chunks })),
+                        Layer.merge(noSoundTest),
                         Layer.provideMerge(Session.layer),
                         Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
                         Layer.provideMerge(storage(folder))

@@ -25,6 +25,7 @@ import * as Providers from './provider/Providers.ts';
 import * as Session from './session/Session.ts';
 import * as CallAudio from './speech/CallAudio.ts';
 import * as Listener from './speech/Listener.ts';
+import * as SoundTest from './speech/SoundTest.ts';
 import * as SystemAudio from './speech/SystemAudio.ts';
 import * as History from './storage/History.ts';
 import * as JsonFile from './storage/jsonFile.ts';
@@ -63,7 +64,7 @@ const provider = (id: Provider['id']): Provider => ({
 });
 
 const TestServer = Http.layer(TestHandlers).pipe(
-    Layer.provide(Listener.layer),
+    Layer.provide(Layer.merge(Listener.layer, SoundTest.layer)),
     // Not started in these tests.
     Layer.provide(SystemAudio.layer),
     Layer.provide(CallAudio.layer),
