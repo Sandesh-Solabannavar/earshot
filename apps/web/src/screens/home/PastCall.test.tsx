@@ -50,7 +50,10 @@ beforeEach(() => {
     });
     setState({ history: sessions });
 });
-afterEach(tearDown);
+afterEach(() => {
+    tearDown();
+    vi.useRealTimers();
+});
 
 it('shows a call from before 0.0.1, with the questions as plain text, the answers as Markdown and no long prompt', async () => {
     await open();
@@ -237,6 +240,62 @@ it('copies each answer of a past call, also those to screenshots', async () => {
     await showTab('Screenshots, 1');
     await click('Copy the answer');
     expect(writeText.mock.calls).toEqual([['A lock.'], ['Use `map`.']]);
+});
+
+it('copies the whole call as plain text in its order, with the date, but without the notes, the long prompt and the summary', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    vi.useFakeTimers({ now: createdAt + minutes(60), toFake: ['Date'] });
+    await open({
+        ...{ provider: 'claude', model: 'opus', customPrompt: 'My private notes', summary: '## Summary\nOf the call' },
+        conversationHistory: [
+            ...record.conversationHistory,
+            // An answer without an end must not change the ones after it.
+            { timestamp: createdAt + minutes(3), transcription: '[I said]: Hm.\nAnd **why**?', ai_response: '```js\nlock(' },
+            { timestamp: createdAt + minutes(4), transcription: ' ', ai_response: 'Say **this**.' },
+            { timestamp: createdAt + minutes(5), transcription: 'Stopped?', ai_response: '' },
+        ],
+    });
+    expect(line()).toContain('Today');
+    await showTab('Summary');
+    await click('Copy call');
+    expect(writeText.mock.calls).toEqual([
+        [
+            `Job interview
+Jan 5, 2026 at 09:00, 24 minutes, answered by Claude opus
+
+09:01
+Question: What is <b>a</b> **mutex**?
+Answer: A lock.
+
+09:02
+Screenshot
+Answer: Use \`map\`.
+
+09:03
+Question: [I said]: Hm.
+And **why**?
+Answer: \`\`\`js
+lock(
+
+09:04
+Answer: Say this.
+
+09:05
+Question: Stopped?`,
+        ],
+    ]);
+    expect(button('Copied')).toBeTruthy();
+});
+
+it('says when the call was not copied, and an empty call has nothing to copy', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: () => Promise.reject(new Error('no')) } });
+    await open();
+    await click('Copy call');
+    expect(button('Not copied')).toBeTruthy();
+    vi.mocked(getSession).mockResolvedValue({ ...record, sessionId: '3', conversationHistory: [], screenAnalysisHistory: [] });
+    await click(/^Sales call/);
+    expect(button('Copy call').disabled).toBe(true);
 });
 
 it('a call that a search has found opens at that place, with the words highlighted while they are searched', async () => {
