@@ -103,6 +103,7 @@ const start = Effect.fnUntraced(function* (
         answers,
         close: Scope.close(scope, Exit.void),
         ask: (text: string, more: Partial<Question> = {}) => Effect.tap(conversation.ask({ text, manual: false, ...more }), settle),
+        stopAnswer: Effect.suspend(() => Effect.andThen(conversation.stopAnswer, settle)),
         say: (...texts: string[]) => Effect.forEach(texts, text => Effect.andThen(Queue.offer(latest(), text), settle)),
         end: Effect.suspend(() => Effect.andThen(Queue.end(latest()), settle)),
         fail: (kind: ProviderError['kind']) => Effect.suspend(() => Effect.andThen(Queue.fail(latest(), errorOf(kind)), settle)),
@@ -797,5 +798,204 @@ it.effect('closing the scope during a restart leaves no provider session open', 
         yield* Fiber.join(closing);
         assert.deepStrictEqual(calls, ['open model', 'ask hi', 'close', 'open model', 'close']);
         assert.deepStrictEqual(events, ['answering', 'restarting']);
+    })
+);
+
+it.effect('a stopped answer keeps its text, and the next question is a new one', () =>
+    Effect.gen(function* () {
+        for (const remembersInterrupted of [false, true]) {
+            const { ask, say, end, events, calls, stopAnswer } = yield* start({ remembersInterrupted });
+            // Nothing to stop.
+            yield* stopAnswer;
+            yield* ask('one');
+            yield* say('fir');
+            yield* stopAnswer;
+            assert.deepStrictEqual(events, ['answering', 'text fir', 'answered one -> fir', 'listening']);
+            yield* ask('two');
+            yield* say('second');
+            yield* end;
+            assert.deepStrictEqual(events.slice(4), ['answering', 'text second', 'answered two -> second', 'listening']);
+            yield* ask('three');
+            // A provider that forgets it hears of it once.
+            const before = 'This was said before:\n\n[Interviewer]: one\n[Your answer]: fir\n\nNow answer this:\n\n';
+            assert.deepStrictEqual(calls, ['open model', 'ask one', 'interrupt', `ask ${remembersInterrupted ? '' : before}two`, 'ask three']);
+        }
+    })
+);
+
+it.effect('a question that is stopped before its first text leaves nothing', () =>
+    Effect.gen(function* () {
+        const { ask, say, end, events, calls, stopAnswer } = yield* start();
+        yield* ask('one');
+        yield* stopAnswer;
+        assert.deepStrictEqual(events, ['answering', 'listening']);
+        yield* ask('two');
+        yield* say('second');
+        yield* end;
+        assert.deepStrictEqual(events.slice(2), ['answering', 'text second', 'answered two -> second', 'listening']);
+        assert.deepStrictEqual(calls, ['open model', 'ask one', 'interrupt', 'ask two']);
+    })
+);
+
+it.effect('a stop keeps the unfinished answer that is still shown from the question before', () =>
+    Effect.gen(function* () {
+        const { ask, say, events, stopAnswer } = yield* start();
+        yield* ask('one');
+        yield* say('unfinished');
+        yield* ask('two');
+        yield* stopAnswer;
+        assert.deepStrictEqual(events, ['answering', 'text unfinished', 'answering', 'answered one\ntwo -> unfinished', 'listening']);
+    })
+);
+
+it.effect('a question that waits is answered after a stop, on its own', () =>
+    Effect.gen(function* () {
+        const { ask, say, events, calls, stopAnswer } = yield* start({
+            remembersInterrupted: true,
+            interrupt: Effect.as(Effect.sleep('1 seconds'), true),
+        });
+        yield* ask('typed', { manual: true });
+        yield* say('text');
+        yield* ask('speech');
+        yield* stopAnswer;
+        // A second click changes nothing.
+        yield* stopAnswer;
+        assert.deepStrictEqual(calls, ['open model', 'ask typed', 'interrupt']);
+        yield* wait('3 seconds');
+        assert.deepStrictEqual(calls, ['open model', 'ask typed', 'interrupt', 'close', 'open model', 'ask speech']);
+        assert.deepStrictEqual(events, ['answering', 'text text', 'answered typed -> text', 'restarting', 'answering']);
+    })
+);
+
+it.effect('a stopped answer that fails shows no error, and is asked neither again nor from the fallback', () =>
+    Effect.gen(function* () {
+        for (const kind of ['usageLimit', 'failed', 'toolAttempt'] as const) {
+            const { ask, say, fail, events, calls, stopAnswer } = yield* start({ hasFallback: true, interrupt: Effect.succeed(false) });
+            yield* ask('one');
+            yield* say('text');
+            yield* stopAnswer;
+            yield* fail(kind);
+            assert.deepStrictEqual(events, ['answering', 'text text', 'answered one -> text', 'listening']);
+            assert.deepStrictEqual(calls, ['open model', 'ask one', 'interrupt']);
+        }
+        const { ask, fail, events, stopAnswer } = yield* start({ interrupt: Effect.succeed(false) });
+        yield* ask('one');
+        yield* stopAnswer;
+        yield* fail('signedOut');
+        assert.deepStrictEqual(events, ['answering', 'final message for signedOut']);
+    })
+);
+
+it.effect('a stop while the provider starts again ends the question, and the new process gets to know the text', () =>
+    Effect.gen(function* () {
+        const { ask, say, fail, events, calls, stopAnswer } = yield* start({
+            open: count => (count === 2 ? Effect.sleep('2 seconds') : Effect.void),
+        });
+        yield* ask('one');
+        yield* say('text');
+        yield* fail('stopped');
+        yield* stopAnswer;
+        yield* wait('2 seconds');
+        assert.deepStrictEqual(events, ['answering', 'text text', 'restarting', 'answered one -> text', 'listening']);
+        yield* ask('two');
+        assert.include(calls.at(-1), '[Interviewer]: one\n[Your answer]: text');
+    })
+);
+
+it.effect('a stop while the fallback opens ends only the question that was asked before it', () =>
+    Effect.gen(function* () {
+        for (const works of [true, false]) {
+            const { ask, say, fail, events, calls, stopAnswer } = yield* start({
+                hasFallback: true,
+                open: count => (count === 1 ? Effect.void : Effect.andThen(Effect.sleep('2 seconds'), works ? Effect.void : errorOf('signedOut'))),
+            });
+            yield* ask('one');
+            yield* say('part');
+            yield* fail('usageLimit');
+            yield* ask('two');
+            yield* stopAnswer;
+            yield* wait('2 seconds');
+            assert.deepStrictEqual(events, [
+                'answering',
+                'text part',
+                'switching',
+                'answered one -> part',
+                'answering',
+                ...(works ? ['switched'] : []),
+            ]);
+            assert.include(calls.at(-1), 'two');
+            yield* say('second');
+            assert.strictEqual(events.at(-1), 'text second');
+        }
+    })
+);
+
+it.effect('a provider hears of a stopped answer only until it knows it', () =>
+    Effect.gen(function* () {
+        const before = 'This was said before:\n\n[Interviewer]: one\n[Your answer]: part\n\nNow answer this:\n\n';
+        const remembers = yield* start({
+            remembersInterrupted: true,
+            open: count => (count === 2 ? Effect.sleep('2 seconds') : Effect.void),
+        });
+        yield* remembers.ask('one');
+        yield* remembers.say('part');
+        yield* remembers.fail('stopped');
+        yield* remembers.stopAnswer;
+        yield* wait('2 seconds');
+        yield* remembers.clear;
+        yield* remembers.ask('two');
+        yield* remembers.ask('three');
+        yield* remembers.stopAnswer;
+        yield* remembers.ask('four');
+        assert.deepStrictEqual(remembers.calls, [`ask ${before}two`, 'interrupt', 'ask three', 'interrupt', 'ask four']);
+    })
+);
+
+it.effect('a stopped answer that had ended by itself is known, with what went before it', () =>
+    Effect.gen(function* () {
+        let isCut = true;
+        const { ask, say, end, calls, stopAnswer } = yield* start({ interrupt: Effect.sync(() => isCut) });
+        yield* ask('one');
+        yield* say('part');
+        yield* stopAnswer;
+        yield* end;
+        isCut = false;
+        yield* ask('two');
+        yield* say('whole');
+        yield* stopAnswer;
+        yield* end;
+        yield* ask('three');
+        assert.include(calls.at(-3), '[Your answer]: part');
+        assert.strictEqual(calls.at(-1), 'ask three');
+    })
+);
+
+it.effect('a stop while a new question already interrupts keeps the two apart', () =>
+    Effect.gen(function* () {
+        const { ask, say, end, events, calls, stopAnswer } = yield* start({
+            remembersInterrupted: true,
+            interrupt: Effect.as(Effect.sleep('1 seconds'), true),
+        });
+        yield* ask('one');
+        yield* say('part');
+        yield* ask('two');
+        yield* stopAnswer;
+        yield* end;
+        yield* wait('1 seconds');
+        assert.deepStrictEqual(events, ['answering', 'text part', 'answered one -> part', 'answering']);
+        assert.deepStrictEqual(calls, ['open model', 'ask one', 'interrupt', 'ask two']);
+    })
+);
+
+it.effect('blanks do not take the place of an unfinished answer', () =>
+    Effect.gen(function* () {
+        const { ask, say, events, stopAnswer } = yield* start();
+        yield* ask('one');
+        yield* say('unfinished');
+        yield* ask('two');
+        yield* say('\n');
+        yield* ask('three');
+        yield* stopAnswer;
+        assert.deepStrictEqual(events.slice(-2), ['answered one\ntwo\nthree -> unfinished', 'listening']);
     })
 );

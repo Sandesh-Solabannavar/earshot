@@ -63,7 +63,7 @@ it('refuses a combination of another action or without Ctrl, Alt or Super, and g
     const row = button(/^Start, then take a screenshot/);
     fireEvent.click(row);
     await pressKeys(row, ...E);
-    expect(screen.getByRole('alert').textContent).toBe('Ctrl Shift E is already used for "Erase everything and quit".');
+    expect(screen.getByRole('alert').textContent).toBe('Ctrl Shift E is already used for "Erase everything and quit (press twice)".');
     await pressKeys(row, 'e', 'KeyE');
     expect(screen.getByRole('alert').textContent).toContain('Ctrl, Alt or the Super key');
     expect(updateSettings).not.toHaveBeenCalled();

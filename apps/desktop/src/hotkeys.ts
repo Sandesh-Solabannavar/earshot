@@ -1,4 +1,4 @@
-import { DEFAULT_KEYBINDS, type HotkeyAction } from '@earshot/contracts';
+import { DEFAULT_KEYBINDS, ERASE_AGAIN_MS, type HotkeyAction } from '@earshot/contracts';
 import type { BrowserWindow, GlobalShortcut } from 'electron';
 
 interface Actions {
@@ -22,7 +22,18 @@ interface Actions {
 /** Returns the keybinds that were refused. */
 function registerHotkeys(
     keybinds: Record<HotkeyAction, string>,
-    { globalShortcut, window, show, moveBy, moveStep, toggleClickThrough, forward, eraseAll, quit }: Omit<Actions, 'onTaken'>
+    {
+        globalShortcut,
+        window,
+        show,
+        moveBy,
+        moveStep,
+        toggleClickThrough,
+        forward,
+        isSecondErase,
+        eraseAll,
+        quit,
+    }: Omit<Actions, 'onTaken'> & { isSecondErase(): boolean }
 ) {
     const move = (x: number, y: number) => () => {
         if (window.isVisible()) moveBy(x * moveStep(), y * moveStep());
@@ -40,6 +51,8 @@ function registerHotkeys(
         scrollUp: () => forward('scrollUp'),
         scrollDown: () => forward('scrollDown'),
         emergencyErase: async () => {
+            // The page asks for the second press.
+            if (!isSecondErase()) return forward('emergencyErase');
             window.hide();
             // No hotkey may show the window again or start a second erase.
             globalShortcut.unregisterAll();
@@ -73,6 +86,7 @@ export function startHotkeys(actions: Actions) {
     let keybinds = DEFAULT_KEYBINDS;
     let isPaused = false;
     let isErasing = false;
+    let lastErase = -Infinity;
     let updates = 0;
 
     async function update() {
@@ -82,6 +96,11 @@ export function startHotkeys(actions: Actions) {
         if (isPaused) return actions.globalShortcut.unregisterAll();
         const refused = registerHotkeys(keybinds, {
             ...actions,
+            isSecondErase() {
+                const before = lastErase;
+                lastErase = performance.now();
+                return lastErase - before < ERASE_AGAIN_MS;
+            },
             eraseAll() {
                 isErasing = true;
                 return actions.eraseAll();

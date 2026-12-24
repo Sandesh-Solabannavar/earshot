@@ -2,6 +2,8 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { createWindow } from './window.ts';
 
 const log: unknown[] = [];
+/** What keeps the screen on, and the id with which that ends. */
+const awake: unknown[] = [];
 const AREA = { x: -1920, y: 0, width: 1920, height: 1040 };
 const RIGHT_AREA = { x: 0, y: 0, width: 2560, height: 1400 };
 const NORMAL = { x: -1500, y: 100, width: 1000, height: 720 };
@@ -32,6 +34,7 @@ const { FRAME, SCREENS } = vi.hoisted(() => ({
 vi.mock('electron', () => ({
     screen: { getDisplayMatching: (value: typeof bounds) => (value.x < 0 ? { id: 1, workArea: AREA } : { id: 2, workArea: RIGHT_AREA }) },
     desktopCapturer: { getSources: async () => SCREENS },
+    powerSaveBlocker: { start: (type: string) => (awake.push(type), 7), stop: (id: number) => awake.push(id) },
     BrowserWindow: class {
         constructor(value: object) {
             options = value;
@@ -75,6 +78,7 @@ vi.mock('electron', () => ({
 
 beforeEach(() => {
     log.length = 0;
+    awake.length = 0;
     bounds = NORMAL;
     isMinimized = false;
     isMaximized = false;
@@ -245,4 +249,20 @@ it('gives the page a screen, on Windows the one with the app and the sound of th
     bounds = { ...NORMAL, x: 100 };
     expect(await given(true)).toEqual({ video: SCREENS[0], ...(isWindows && { audio: 'loopback' }) });
     expect(await given(true, { url: FRAME.url })).toBe(null);
+});
+
+it.each([true, false])('keeps the screen on during a session, and not after it or on the error page, Hyprland: %s', isHyprland => {
+    const window = setUp(isHyprland);
+    window.setLive(false);
+    expect(awake).toEqual([]);
+    window.setLive(true);
+    // A page that has loaded again says it a second time.
+    window.setLive(true);
+    expect(awake).toEqual(['prevent-display-sleep']);
+    window.setLive(false);
+    window.setLive(false);
+    expect(awake).toEqual(['prevent-display-sleep', 7]);
+    window.setLive(true);
+    window.showGone();
+    expect(awake).toEqual(['prevent-display-sleep', 7, 'prevent-display-sleep', 7]);
 });

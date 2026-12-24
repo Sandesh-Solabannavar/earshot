@@ -3,7 +3,7 @@ import type { Answer, HotkeyAction, SessionState } from '@earshot/contracts';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../../App.tsx';
-import { ask } from '../../client.ts';
+import { ask, stopAnswer } from '../../client.ts';
 import { NOT_SHARED, setState } from '../../store.ts';
 import { idle, provider, settings } from '../../../test/state.ts';
 
@@ -249,7 +249,7 @@ it('says in words what is going on', async () => {
     expect(screen.queryByText('Starting Claude...')).toBe(null);
     expect(button('Screenshot').disabled).toBe(true);
     await change({ session: running(answer('1', { kind: 'screen', text: '', done: false })) });
-    expect(screen.getByText('Reading your screen')).toBeTruthy();
+    expect(screen.getByText('Reading screen')).toBeTruthy();
     await change({ session: running(answer('1', { kind: 'screen', done: false })) });
     expect(screen.getByText('Answering')).toBeTruthy();
     // No problem, but more than one of the words.
@@ -276,7 +276,7 @@ it('shows the question while its answer is on the way, and leaves the last answe
     expect(region()!.textContent).toBe('And when?A2');
 
     await change({ session: { ...running(), asked: { kind: 'screen', question: 'Solve this' } } });
-    expect(screen.getByText('Reading your screen')).toBeTruthy();
+    expect(screen.getByText('Reading screen')).toBeTruthy();
     expect(screen.queryByText('Solve this')).toBe(null);
 });
 
@@ -424,4 +424,20 @@ it('copies the answer that is shown, and not before it has text', async () => {
     // It is about the other answer.
     await click('Next answer');
     expect(button('Copy the answer')).toBeTruthy();
+});
+
+it('an answer can be stopped from its question to its end', async () => {
+    render(<App />);
+    const stop = () => screen.queryByRole('button', { name: 'Stop the answer' });
+    expect(stop()).toBe(null);
+    await change({ session: { ...running(), asked: { kind: 'question', question: 'Why?' } } });
+    expect(stop()).toBeTruthy();
+    await change({ session: running(answer('1', { done: false })) });
+    await click('Stop the answer');
+    expect(stopAnswer).toHaveBeenCalledOnce();
+    stop()!.focus();
+    await change({ session: { ...live, answers: [answer('1')] } });
+    expect(stop()).toBe(null);
+    // The focus is not lost with the button.
+    expect(document.activeElement).toBe(button('Type a question'));
 });
