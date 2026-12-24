@@ -1,12 +1,13 @@
-import type { SearchHit, SessionRecord, Settings } from '@earshot/contracts';
-import { Trash2 } from 'lucide-react';
+import type { ProviderInfo, SearchHit, SessionRecord, Settings } from '@earshot/contracts';
+import { Check, Copy, Trash2 } from 'lucide-react';
 import { type ComponentProps, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs.tsx';
-import { CopyAnswer } from '../../Copy.tsx';
+import { cn } from '@/utils/tailwind';
+import { CopyAnswer, useCopy, withoutMarker } from '../../Copy.tsx';
 import { Markdown } from '../../Markdown.tsx';
 import { useStore } from '../../store.ts';
-import { answererName, dayLabel, formatLength, formatTime, profileName, wordPattern } from '../../view.ts';
+import { answererName, dayLabel, formatDate, formatLength, formatTime, profileName, wordPattern } from '../../view.ts';
 import { Summary } from './Summary.tsx';
 
 interface Entry {
@@ -91,6 +92,35 @@ function Entries({
     );
 }
 
+/** "Today at 09:00, 24 minutes, answered by Claude Sonnet 5.6" */
+function describe({ createdAt, lastUpdated, provider, model, fallback }: SessionRecord, day: string, providers: ReadonlyArray<ProviderInfo>) {
+    const facts = [
+        `${day} at ${formatTime(createdAt)}`,
+        formatLength(lastUpdated - createdAt),
+        // Versions before 0.0.1 saved none.
+        provider && `answered by ${answererName(providers, provider, model ?? '')}`,
+        fallback && `then ${answererName(providers, fallback.provider, fallback.model)}`,
+    ];
+    return facts.filter(Boolean).join(', ');
+}
+
+/** The call as plain text for other programs. Without the notes: they are private, and the text is often for somebody else. */
+function callText(call: SessionRecord, providers: ReadonlyArray<ProviderInfo>): string {
+    const entries = [
+        ...call.conversationHistory.map(({ timestamp, transcription, ai_response }) => {
+            return { timestamp, title: transcription.trim() && `Question: ${transcription}`, answer: ai_response };
+        }),
+        ...call.screenAnalysisHistory.map(({ timestamp, response }) => ({ timestamp, title: 'Screenshot', answer: response })),
+    ].toSorted((a, b) => a.timestamp - b.timestamp);
+    return [
+        `${profileName(call.profile)}\n${describe(call, formatDate(call.createdAt), providers)}`,
+        ...entries.map(({ timestamp, title, answer }) =>
+            [formatTime(timestamp), title, answer && `Answer: ${withoutMarker(answer)}`].filter(Boolean).join('\n')
+        ),
+    ].join('\n\n');
+}
+
+const ACTION = 'text-[15px] text-muted-foreground';
 const PANEL = 'min-h-0 overflow-y-auto pr-8.5 pb-6 pl-8.5 focus-visible:-outline-offset-2 max-md:px-6';
 
 /** Everything in it comes from the database, so it is untrusted text. */
@@ -121,14 +151,8 @@ export function PastCall({
     const [isAsking, setAsking] = useState(false);
     const trigger = useRef<HTMLButtonElement>(null);
     const id = useId();
-    const { createdAt, lastUpdated, profile, provider, model, fallback, conversationHistory, screenAnalysisHistory } = call;
-    const facts = [
-        `${dayLabel(createdAt, Date.now())} at ${formatTime(createdAt)}`,
-        formatLength(lastUpdated - createdAt),
-        // Versions before 0.0.1 saved none.
-        provider && `answered by ${answererName(providers, provider, model ?? '')}`,
-        fallback && `then ${answererName(providers, fallback.provider, fallback.model)}`,
-    ];
+    const { copied, copy } = useCopy();
+    const { createdAt, profile, conversationHistory, screenAnalysisHistory } = call;
     const answers = conversationHistory.map(({ timestamp, transcription, ai_response }) => ({
         timestamp,
         title: transcription,
@@ -146,14 +170,15 @@ export function PastCall({
         <Tabs defaultValue={place?.kind === 'screen' ? 'screenshots' : 'conversation'} className="min-h-72 flex-1 gap-0">
             <div className="px-8.5 pb-2.5 wrap-anywhere max-md:px-6">
                 <h2 className="text-[25px] leading-tight font-bold tracking-tight">{profileName(profile)}</h2>
-                <p className="mt-1 text-muted-foreground">{facts.filter(Boolean).join(', ')}</p>
+                <p className="mt-1 text-muted-foreground">{describe(call, dayLabel(createdAt, Date.now()), providers)}</p>
                 {error && (
                     <p role="alert" className="mt-2 text-destructive">
                         {error}
                     </p>
                 )}
             </div>
-            <div className="mx-8.5 flex items-center justify-between gap-2 border-b max-md:mx-6">
+            {/* In a small window the buttons go above the tabs, which stay on the line. */}
+            <div className="mx-8.5 flex flex-wrap-reverse items-center gap-x-2 border-b max-md:mx-6">
                 <TabsList variant="line" className="gap-5.5 px-0">
                     {(
                         [
@@ -167,19 +192,32 @@ export function PastCall({
                         </TabsTrigger>
                     ))}
                 </TabsList>
-                {/* Not `disabled`, which would take the focus away. */}
-                <Button
-                    ref={trigger}
-                    variant="ghost"
-                    size="sm"
-                    className="-mr-2.5 text-[15px] text-muted-foreground aria-disabled:opacity-50"
-                    aria-expanded={isAsking}
-                    aria-disabled={isDeleting}
-                    onClick={() => !isDeleting && setAsking(true)}
-                >
-                    <Trash2 />
-                    Delete
-                </Button>
+                <div className="-mr-2.5 ml-auto flex">
+                    <Button
+                        variant="ghost"
+                        size="sm"
+                        className={cn(ACTION, copied && (copied.worked ? 'text-ok hover:text-ok' : 'text-destructive hover:text-destructive'))}
+                        aria-live="polite"
+                        disabled={answers.length + screenshots.length === 0}
+                        onClick={() => copy(callText(call, providers))}
+                    >
+                        {copied?.worked ? <Check /> : <Copy />}
+                        {copied ? (copied.worked ? 'Copied' : 'Not copied') : 'Copy call'}
+                    </Button>
+                    {/* Not `disabled`, which would take the focus away. */}
+                    <Button
+                        ref={trigger}
+                        variant="ghost"
+                        size="sm"
+                        className={cn(ACTION, 'aria-disabled:opacity-50')}
+                        aria-expanded={isAsking}
+                        aria-disabled={isDeleting}
+                        onClick={() => !isDeleting && setAsking(true)}
+                    >
+                        <Trash2 />
+                        Delete
+                    </Button>
+                </div>
             </div>
             {isAsking && (
                 <div
