@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { vi } from 'vitest';
 import { App } from '../src/App.tsx';
-import { deleteHistory, eraseAll, restoreDefaults, setKey, updateSettings } from '../src/client.ts';
+import { deleteHistory, eraseAll, restoreDefaults, searchCalls, setKey, updateSettings } from '../src/client.ts';
 import { getState, setState } from '../src/store.ts';
 import { idle, provider, settings } from './state.ts';
 
@@ -65,6 +65,7 @@ export function setUp() {
     vi.mocked(eraseAll).mockResolvedValue(true);
     vi.mocked(restoreDefaults).mockResolvedValue(true);
     vi.mocked(deleteHistory).mockResolvedValue(true);
+    vi.mocked(searchCalls).mockResolvedValue({ hits: [], error: '' });
     setState({ isConnected: true, settings, providers: [provider], session: idle, history: [], error: '', update: undefined, takenKeys: [] });
 }
 

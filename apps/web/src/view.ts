@@ -156,13 +156,22 @@ export function describeSession({ createdAt, messageCount, screenCount }: Sessio
     return [formatTime(createdAt), ...(parts.length > 0 ? parts : ['empty'])].join(', ');
 }
 
-export function searchSessions(sessions: ReadonlyArray<SessionSummary>, query: string, now: number) {
+/** `found`: the calls that have the words in a question or an answer. */
+export function searchSessions(sessions: ReadonlyArray<SessionSummary>, query: string, now: number, found: ReadonlyMap<string, unknown>) {
     const text = query.trim().toLowerCase();
     return sessions.filter(session => {
         const { profile, createdAt } = session;
         const lines = [profileName(profile), describeSession(session), dayLabel(createdAt, now), formatDate(createdAt)];
-        return lines.some(line => line.toLowerCase().includes(text));
+        return found.has(session.id) || lines.some(line => line.toLowerCase().includes(text));
     });
+}
+
+/** Matches each word of a search, or null without one. Longer ones first: "in" must not take the beginning of "index". */
+export function wordPattern(query: string): RegExp | null {
+    const words = query.split(/\s+/).filter(Boolean);
+    if (words.length === 0) return null;
+    const escaped = words.sort((a, b) => b.length - a.length).map(word => word.replace(/[\\^$.*+?()[\]{}|/]/g, String.raw`\$&`));
+    return new RegExp(`(${escaped.join('|')})`, 'giu');
 }
 
 /** The colours of each are in themes.css. */

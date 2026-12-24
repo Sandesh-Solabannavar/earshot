@@ -16,7 +16,7 @@ Earshot is a desktop app for Windows and Linux. During a call it turns the speec
 - **Sees your screen when you ask.** One shortcut takes a screenshot and explains or solves what is on it.
 - **Stays out of the way.** The bar stays on top and lets clicks through. On Windows it is hidden from screen sharing. On Linux it is not.
 - **Knows your background.** Add your CV, the job post or your notes, and the answers use them.
-- **Keeps past calls** on your computer, with search.
+- **Keeps past calls** on your computer, and finds them by the words in their questions and answers.
 
 ## Install on Windows
 

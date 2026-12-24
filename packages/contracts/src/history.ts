@@ -10,6 +10,17 @@ export const SessionSummary = Schema.Struct({
 });
 export type SessionSummary = typeof SessionSummary.Type;
 
+/** The first place in a session that has the words of a search. */
+export const SearchHit = Schema.Struct({
+    id: Schema.String,
+    kind: Schema.Literals(['question', 'screen']),
+    /** In `conversationHistory`, or in `screenAnalysisHistory` for a screen. */
+    position: Schema.Finite,
+    /** A short part of the question or the answer. */
+    text: Schema.String,
+});
+export type SearchHit = typeof SearchHit.Type;
+
 /** One session. Versions before 0.0.1 saved no `provider` and `model`. */
 export const SessionRecord = Schema.Struct({
     sessionId: Schema.String,

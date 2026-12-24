@@ -2,10 +2,10 @@
 import type { SessionRecord } from '@earshot/contracts';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { aMoment, button, click, setUp, tearDown } from '../../../test/settings.tsx';
+import { aMoment, button, click, field, setUp, tearDown } from '../../../test/settings.tsx';
 import { provider, settings, summary } from '../../../test/state.ts';
 import { App } from '../../App.tsx';
-import { deleteHistory, deleteSession, getSession } from '../../client.ts';
+import { deleteHistory, deleteSession, getSession, searchCalls } from '../../client.ts';
 import { getState, setState } from '../../store.ts';
 
 vi.mock('../../client.ts');
@@ -237,4 +237,59 @@ it('copies each answer of a past call, also those to screenshots', async () => {
     await showTab('Screenshots, 1');
     await click('Copy the answer');
     expect(writeText.mock.calls).toEqual([['A lock.'], ['Use `map`.']]);
+});
+
+it('a call that a search has found opens at that place, with the words highlighted while they are searched', async () => {
+    const highlights = new Map<string, Set<Range>>();
+    const words = () => [...(highlights.get('found') ?? [])].map(String);
+    vi.stubGlobal('CSS', { highlights });
+    vi.stubGlobal('Highlight', Set);
+    // Each question and answer is 100 px high.
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        return new DOMRect(0, this.matches('article') ? 50 + 100 * [...this.parentElement!.children].indexOf(this) : 50);
+    });
+    const [question] = record.conversationHistory;
+    vi.mocked(getSession).mockResolvedValue({
+        ...record,
+        conversationHistory: [
+            question!,
+            { ...question!, transcription: 'And a map?', ai_response: 'A **Map** has keys.\n\n```js\nconsole.log(map);\n```' },
+        ],
+    });
+    const find = async (query: string, kind: 'question' | 'screen', position: number) => {
+        vi.mocked(searchCalls).mockResolvedValue({ hits: [{ id: '2', kind, position, text: `Found ${query}` }], error: '' });
+        fireEvent.change(field('Search your calls'), { target: { value: query } });
+        await screen.findByText((_, element) => element?.tagName === 'SPAN' && element.textContent === `Found ${query}`);
+        await click(/^Job interview/);
+    };
+    render(<App />);
+    await find('map', 'question', 1);
+    expect(panel().scrollTop).toBe(100);
+    expect(words()).toEqual(['map', 'Map', 'map']);
+    // The colours of code cut it into three.
+    expect(panel().querySelector('pre span')?.textContent).toBe('console');
+    fireEvent.change(field('Search your calls'), { target: { value: 'console.log(' } });
+    expect(words()).toEqual(['console.log(']);
+
+    // A second click goes back to it.
+    panel().scrollTop = 0;
+    await showTab('Screenshots, 1');
+    expect(words()).toEqual([]);
+    await click(/^Job interview/);
+    expect(panel().scrollTop).toBe(100);
+
+    // The same call again, at another place.
+    await find('use', 'screen', 0);
+    expect(panel().textContent).toContain('Use map.');
+    expect(panel().scrollTop).toBe(0);
+    expect(words()).toEqual(['Use']);
+
+    fireEvent.change(field('Search your calls'), { target: { value: '' } });
+    expect(highlights.size).toBe(0);
+    expect(panel().textContent).toContain('Use map.');
+
+    fireEvent.change(field('Search your calls'), { target: { value: 'use' } });
+    expect(words()).toEqual(['Use']);
+    await click('New session');
+    expect(highlights.size).toBe(0);
 });

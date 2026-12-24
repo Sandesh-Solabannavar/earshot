@@ -290,7 +290,7 @@ it.effect(
         Effect.gen(function* () {
             save(folder, 'sessions.sqlite', 'What is a process? '.repeat(100));
             const history = yield* History.History;
-            for (const call of [history.list, history.get('1'), history.delete('1'), history.save(record('1'))]) {
+            for (const call of [history.list, history.search('process'), history.get('1'), history.delete('1'), history.save(record('1'))]) {
                 const { message } = yield* Effect.flip<unknown, AppError, never>(call);
                 assert.include(message, 'is damaged. "Delete past calls" in Settings');
                 assert.notInclude(message, 'process');
@@ -460,3 +460,37 @@ it.effect('eraseAll fails when something is left, but deletes the rest', () => {
         { remove }
     )();
 });
+
+it.effect(
+    'finds the first place in each session, but not in the prompt of a screenshot',
+    withHistory(folder =>
+        Effect.gen(function* () {
+            const history = yield* History.History;
+            assert.deepStrictEqual(yield* history.search('process'), []);
+            assert.isFalse(existsSync(folder));
+
+            const first = record('1');
+            yield* history.save({
+                ...first,
+                conversationHistory: [
+                    ...first.conversationHistory,
+                    { timestamp: 1, transcription: 'And a thread?', ai_response: 'A program has many.' },
+                ],
+            });
+            yield* history.save({ ...record('2'), conversationHistory: [] });
+            assert.deepStrictEqual(yield* history.search('Program  RUNNING'), [
+                { id: '1', kind: 'question', position: 0, text: 'A running program.' },
+            ]);
+            // Both turns have it, and then each has only one of the words.
+            assert.deepStrictEqual(yield* history.search('program'), [{ id: '1', kind: 'question', position: 0, text: 'A running program.' }]);
+            assert.deepStrictEqual(yield* history.search('running thread'), []);
+            assert.deepStrictEqual(yield* history.search('thread'), [{ id: '1', kind: 'question', position: 1, text: 'And a thread?' }]);
+            assert.deepStrictEqual(yield* history.search('42'), [
+                { id: '1', kind: 'screen', position: 0, text: '42' },
+                { id: '2', kind: 'screen', position: 0, text: '42' },
+            ]);
+            assert.deepStrictEqual(yield* history.search('solve'), []);
+            assert.deepStrictEqual(yield* history.search('   '), []);
+        })
+    )
+);

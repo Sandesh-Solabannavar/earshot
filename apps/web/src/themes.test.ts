@@ -28,6 +28,8 @@ const PAIRS: [string, string, number][] = [
     ]),
     // The focus ring.
     ...['background', 'side', 'popover'].map((under): [string, string, number] => ['ring', under, 3]),
+    // The words of a search.
+    ['background', 'ring', 4.5],
     // A switch that is off.
     ['muted-foreground', 'input', 3],
     // Lines are decoration, but they must be there.
