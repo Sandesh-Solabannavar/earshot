@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { button, click, minimize, quit, setUp, tearDown } from '../../../test/settings.tsx';
 import { idle, provider, settings } from '../../../test/state.ts';
 import { App } from '../../App.tsx';
+import { loadUsage } from '../../client.ts';
 import { setState } from '../../store.ts';
 
 vi.mock('../../client.ts');
@@ -94,4 +95,72 @@ it('says when another program uses keys of the shortcuts, and leads to them', as
     await act(async () => tell(['Ctrl+Enter', 'Ctrl+J']));
     await click('Ctrl ↵ is taken by another program');
     expect(page()).toBe('Shortcuts');
+});
+
+const usage = (percentLeft: number, resetsAt: number | null = new Date().setHours(23, 59, 0, 0)) => ({
+    usage: { provider: 'claude', model: 'm', askedAt: 0, left: { percentLeft, resetsAt } } as const,
+});
+const codex: ProviderInfo = { ...provider, id: 'codex', name: 'Codex' };
+const withFallback = { ...settings, fallbackModel: DEFAULT_MODELS.codex };
+
+it('asks for the usage of the default model, also after it was changed, and shows what is left', async () => {
+    render(<App />);
+    expect(loadUsage).toHaveBeenLastCalledWith(settings.defaultModel);
+    await change(usage(62));
+    expect(screen.getByText('Claude is signed in, 62% of usage left, renews at 23:59')).toBeTruthy();
+    expect(screen.queryByText('Set a fallback model')).toBe(null);
+    const count = vi.mocked(loadUsage).mock.calls.length;
+    await change({ settings: { ...settings, defaultModel: { ...settings.defaultModel, effort: 'high' } } });
+    expect(loadUsage).toHaveBeenCalledTimes(count);
+    await change({ settings: { ...settings, defaultModel: { ...settings.defaultModel, model: 'other' } } });
+    expect(loadUsage).toHaveBeenLastCalledWith({ ...settings.defaultModel, model: 'other' });
+    // What is known is of the model before.
+    expect(screen.getByText('Claude is signed in')).toBeTruthy();
+    await change({ settings });
+    expect(screen.getByText(/62%/)).toBeTruthy();
+    // Nobody knows it.
+    await change({ usage: { ...usage(0).usage, left: null } });
+    expect(screen.getByText('Claude is signed in')).toBeTruthy();
+});
+
+it('asks for the usage again after a lost connection', async () => {
+    render(<App />);
+    await change({ isConnected: false });
+    const count = vi.mocked(loadUsage).mock.calls.length;
+    await change({ isConnected: true });
+    expect(loadUsage).toHaveBeenCalledTimes(count + 1);
+});
+
+it('does not ask before the provider is ready', () => {
+    vi.mocked(loadUsage).mockClear();
+    setState({ providers: [{ ...provider, state: 'checking' }] });
+    render(<App />);
+    expect(loadUsage).not.toHaveBeenCalled();
+});
+
+it('warns when little usage is left, and leads to the fallback model when there is none', async () => {
+    render(<App />);
+    await change(usage(11));
+    expect(screen.getByText(/^Claude is signed in, 11%/)).toBeTruthy();
+    await change(usage(10));
+    expect(screen.getByText('Claude has 10% of usage left, renews at 23:59')).toBeTruthy();
+    await change({ settings: withFallback, providers: [provider, codex] });
+    expect(screen.queryByText('Set a fallback model')).toBe(null);
+    await change({ settings, ...usage(0) });
+    expect(screen.getByText('Claude has no usage left, renews at 23:59')).toBeTruthy();
+    await click('Set a fallback model');
+    expect(page()).toBe('General');
+});
+
+it('says that the fallback model answers only when it can', async () => {
+    setState({ settings: withFallback, providers: [provider, codex], ...usage(0) });
+    render(<App />);
+    expect(screen.getByText('Claude has no usage left, renews at 23:59. Your fallback model answers until then.')).toBeTruthy();
+    await change(usage(0, null));
+    expect(screen.getByText('Claude has no usage left. Your fallback model answers.')).toBeTruthy();
+    await change({ providers: [provider, { ...codex, state: 'signedOut' }] });
+    expect(screen.getByText('Claude has no usage left')).toBeTruthy();
+    // The same subscription.
+    await change({ settings: { ...settings, fallbackModel: { ...settings.defaultModel, model: 'other' } } });
+    expect(screen.getByText('Claude has no usage left')).toBeTruthy();
 });

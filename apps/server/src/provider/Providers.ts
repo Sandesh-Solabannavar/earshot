@@ -1,10 +1,11 @@
 import { join, resolve } from 'node:path';
-import { AppError, Model, ProviderId, type ProviderInfo, ProviderState } from '@earshot/contracts';
+import { AppError, Model, type ModelChoice, ProviderId, type ProviderInfo, ProviderState, type Usage } from '@earshot/contracts';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
 import * as Fiber from 'effect/Fiber';
 import * as FiberHandle from 'effect/FiberHandle';
+import * as FiberSet from 'effect/FiberSet';
 import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
@@ -26,7 +27,9 @@ export class Providers extends Context.Service<
         readonly refresh: Effect.Effect<ReadonlyArray<ProviderInfo>, AppError>;
         /** Only for a provider with `signIn`. Ends one that is still running. What is known changes with the next `refresh`. */
         readonly signIn: (id: ProviderId) => Effect.Effect<void, AppError>;
-        /** For an erase: a running check or sign-in writes nothing any more. Returns after 2.5 s even if a provider does not stop. */
+        /** Null when it cannot be found out, also once an erase has begun. */
+        readonly usage: (choice: Pick<ModelChoice, 'provider' | 'model'>) => Effect.Effect<Usage | null>;
+        /** For an erase: what is running here writes nothing any more. Returns after 2.5 s even if a provider does not stop. */
         readonly stop: Effect.Effect<void>;
         readonly get: (id: ProviderId) => Provider;
     }
@@ -47,6 +50,7 @@ export const make = Effect.fn('Providers.make')(function* (providers: ReadonlyAr
     const { readJson, writeJson, keepConfigVersion, exclusive, refusal } = yield* JsonFiles;
     const running = yield* FiberHandle.make<void, never>();
     const signingIn = yield* FiberHandle.make<void, AppError>();
+    const readings = yield* FiberSet.make<Usage | null, never>();
     /** Held until a sign-in has really ended. `signingIn` forgets it as soon as the next one begins. */
     const signInLock = Semaphore.makeUnsafe(1);
 
@@ -110,14 +114,30 @@ export const make = Effect.fn('Providers.make')(function* (providers: ReadonlyAr
         yield* FiberHandle.awaitEmpty(running);
     });
 
+    /** In a fiber that `stop` can end: a provider can make its folder for this. */
+    const usage = Effect.fn('Providers.usage')(function* ({ provider, model }: Pick<ModelChoice, 'provider' | 'model'>) {
+        const read = Effect.suspend(() => (refusal() ? Effect.succeed(null) : get(provider).usage(model))).pipe(
+            Effect.catch(() => Effect.succeed(null)),
+            Effect.catchDefect(() => Effect.succeed(null))
+        );
+        const exit = yield* Effect.uninterruptibleMask(restore =>
+            Effect.flatMap(FiberSet.run(readings, restore(read)), fiber =>
+                Effect.onInterrupt(restore(Fiber.await(fiber)), () => Fiber.interrupt(fiber))
+            )
+        );
+        return Exit.isSuccess(exit) ? exit.value : null;
+    });
+
     yield* start;
     return Providers.of({
         list,
         signIn,
+        usage,
         refresh: start.pipe(Effect.andThen(FiberHandle.awaitEmpty(running)), Effect.andThen(Effect.suspend(() => refusal() ?? list))),
-        stop: Effect.all([FiberHandle.clear(running), Effect.andThen(FiberHandle.clear(signingIn), signInLock.withPermit(Effect.void))], {
-            concurrency: 'unbounded',
-        }).pipe(Effect.timeoutOption(STOP_LIMIT), Effect.asVoid),
+        stop: Effect.all(
+            [FiberHandle.clear(running), FiberSet.clear(readings), Effect.andThen(FiberHandle.clear(signingIn), signInLock.withPermit(Effect.void))],
+            { concurrency: 'unbounded' }
+        ).pipe(Effect.timeoutOption(STOP_LIMIT), Effect.asVoid),
         get,
     });
 });

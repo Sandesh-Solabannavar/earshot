@@ -37,3 +37,12 @@ export const ProviderInfo = Schema.Struct({
     models: Schema.Array(Model),
 });
 export type ProviderInfo = typeof ProviderInfo.Type;
+
+/** The limit of a subscription that has the least left, for one model. */
+export const Usage = Schema.Struct({
+    /** 0 only when it is used up. */
+    percentLeft: Schema.Finite,
+    /** Null when nobody knows. */
+    resetsAt: Schema.NullOr(Schema.Finite),
+});
+export type Usage = typeof Usage.Type;

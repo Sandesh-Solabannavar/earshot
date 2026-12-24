@@ -1,10 +1,12 @@
 import { useSyncExternalStore } from 'react';
 import type { UpdateState } from '@earshot/desktop';
-import type { ProviderId, ProviderInfo, SessionEvent, SessionState, SessionSummary, Settings } from '@earshot/contracts';
+import type { ProviderId, ProviderInfo, SessionEvent, SessionState, SessionSummary, Settings, Usage } from '@earshot/contracts';
 
 interface State {
     readonly isConnected: boolean;
     readonly providers: ReadonlyArray<ProviderInfo>;
+    /** What the default model has left when it was last asked for. `left` is null when nobody knows. Null while it is read. */
+    readonly usage: { readonly provider: ProviderId; readonly model: string; readonly askedAt: number; readonly left: Usage | null } | null;
     /** Null until the first connection. */
     readonly settings: Settings | null;
     readonly session: SessionState;
@@ -33,6 +35,7 @@ export const NOT_SHARED: State['screen'] = { status: 'off', message: 'The screen
 let state: State = {
     isConnected: false,
     providers: [],
+    usage: null,
     settings: null,
     session: { status: 'idle', message: '', isError: false, startedAt: null, provider: null, model: null, asked: null, sound: null, answers: [] },
     history: undefined,
@@ -57,7 +60,7 @@ function subscribe(listener: () => void) {
     return () => void listeners.delete(listener);
 }
 
-const asked = { settings: 0, providers: 0, history: 0 };
+const asked = { settings: 0, providers: 0, history: 0, usage: 0 };
 /** For something that is about to be asked for or changed. The answer to it counts only while nothing newer was sent. */
 export function expectNewest<Key extends keyof typeof asked>(key: Key) {
     const turn = ++asked[key];

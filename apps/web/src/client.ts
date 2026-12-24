@@ -1,4 +1,13 @@
-import { Api, type AppError, type ProviderId, type SearchHit, type SessionRecord, type Settings, type SettingsPatch } from '@earshot/contracts';
+import {
+    Api,
+    type AppError,
+    type ModelChoice,
+    type ProviderId,
+    type SearchHit,
+    type SessionRecord,
+    type Settings,
+    type SettingsPatch,
+} from '@earshot/contracts';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
@@ -88,10 +97,33 @@ export async function refreshProviders() {
     const known = getState().providers;
     const shown = known.map(provider => ({ ...provider, state: 'checking' as const, message: 'Checking...' }));
     setState({ providers: shown });
+    // Perhaps another account by now.
+    expectNewest('usage')(null);
     const isChecked = await waitForCheck();
     // Nothing newer came from the server.
     if (!isChecked && getState().providers === shown) setState({ providers: known });
     return isChecked;
+}
+
+const USAGE_MS = 5 * 60_000;
+
+/** Asks only when what is known is for another model, older than 5 minutes, or of a limit that has renewed. Gives what stops it. */
+export function loadUsage({ provider, model }: Pick<ModelChoice, 'provider' | 'model'>) {
+    const { usage } = getState();
+    const askedAt = Date.now();
+    const isNew = usage && askedAt - usage.askedAt < USAGE_MS && (usage.left?.resetsAt ?? Infinity) > askedAt;
+    if (isNew && usage.provider === provider && usage.model === model) return;
+    const show = expectNewest('usage');
+    show(null);
+    if (!client) return;
+    const reading = Effect.runFork(
+        client['providers.usage']({ provider, model }).pipe(
+            Effect.map(left => show({ provider, model, askedAt, left })),
+            // The page then shows no usage, as when nobody knows it.
+            Effect.ignoreCause
+        )
+    );
+    return () => reading.interruptUnsafe();
 }
 
 let cancelled = Deferred.makeUnsafe<void>();

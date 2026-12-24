@@ -8,6 +8,7 @@ import * as Fiber from 'effect/Fiber';
 import * as Layer from 'effect/Layer';
 import * as TestClock from 'effect/testing/TestClock';
 import { settle, storage, withFolder } from '../../test/storage.ts';
+import { JsonFiles } from '../storage/jsonFile.ts';
 import { type Provider, ProviderError } from './Provider.ts';
 import * as Providers from './Providers.ts';
 
@@ -16,7 +17,7 @@ const NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity' };
 const fake = (id: ProviderId, check: Provider['check']): Provider => ({
     id,
     name: NAMES[id],
-    outOfUsage: () => Effect.succeed(null),
+    usage: () => Effect.succeed(null),
     signInCommand: `${id} login`,
     remembersInterrupted: true,
     check,
@@ -248,6 +249,52 @@ it.effect(
                     yield* Fiber.join(stopping);
                     yield* Fiber.join(second);
                     assert.deepStrictEqual(log, ['first gone']);
+                })
+            );
+        })
+    )
+);
+
+it.effect(
+    'tells what is left, or nothing when that fails, and an erase ends it',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const log: string[] = [];
+            const left = { percentLeft: 62, resetsAt: null };
+            const waiting = Effect.onInterrupt(Effect.never, () => Effect.sync(() => void log.push('ended')));
+            const readings: ReturnType<Provider['usage']>[] = [
+                Effect.succeed(left),
+                Effect.fail(new ProviderError({ kind: 'signedOut', message: 'Signed out.' })),
+                Effect.die('a private detail'),
+                waiting,
+                waiting,
+            ];
+            const claude: Provider = { ...ready('claude'), usage: () => Effect.suspend(() => readings.shift()!) };
+            yield* withProviders(
+                folder,
+                [claude],
+                Effect.gen(function* () {
+                    const providers = yield* Providers.Providers;
+                    const usage = providers.usage({ provider: 'claude', model: 'm' });
+                    assert.deepStrictEqual(yield* usage, left);
+                    assert.isNull(yield* usage);
+                    assert.isNull(yield* usage);
+
+                    // The page does not need it any more.
+                    const first = yield* Effect.forkChild(usage);
+                    yield* settle;
+                    yield* Fiber.interrupt(first);
+                    assert.deepStrictEqual(log, ['ended']);
+
+                    const last = yield* Effect.forkChild(usage);
+                    yield* settle;
+                    yield* (yield* JsonFiles).erase(providers.stop);
+                    assert.deepStrictEqual(log, ['ended', 'ended']);
+                    assert.isNull(yield* Fiber.join(last));
+                    // It would make its folder again.
+                    readings.push(Effect.succeed(left));
+                    assert.isNull(yield* usage);
+                    assert.strictEqual(readings.length, 1);
                 })
             );
         })

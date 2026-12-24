@@ -619,16 +619,16 @@ it.live('signed out, not installed and other failures are told apart', () =>
     })
 );
 
-it.live('knows when the subscription is used up, for its own models and for those of others', () =>
+it.live('knows how much of the subscription is left, for its own models and for those of others', () =>
     Effect.gen(function* () {
-        assert.isNull(yield* agy().outOfUsage('gemini-4-neon'));
-        assert.deepStrictEqual(yield* agy().outOfUsage('claude-opus-5-5'), { until: Date.parse('2100-01-01') });
+        assert.deepStrictEqual(yield* agy().usage('gemini-4-neon'), { percentLeft: 50, resetsAt: null });
+        assert.deepStrictEqual(yield* agy().usage('claude-opus-5-5'), { percentLeft: 0, resetsAt: Date.parse('2100-01-01') });
         // A reset time of 0 means that nobody knows it.
-        assert.deepStrictEqual(yield* agy(named('used-up')).outOfUsage('gemini-4-neon'), { until: null });
-        const broken = yield* Effect.flip(agy(named('broken')).outOfUsage('gemini-4-neon'));
+        assert.deepStrictEqual(yield* agy(named('used-up')).usage('gemini-4-neon'), { percentLeft: 0, resetsAt: null });
+        const broken = yield* Effect.flip(agy(named('broken')).usage('gemini-4-neon'));
         assert.strictEqual(broken.kind, 'failed');
         assert.notInclude(broken.message, 'secret');
-        assert.strictEqual((yield* Effect.flip(agy(named('signed-out')).outOfUsage('gemini-4-neon'))).kind, 'signedOut');
+        assert.strictEqual((yield* Effect.flip(agy(named('signed-out')).usage('gemini-4-neon'))).kind, 'signedOut');
     })
 );
 

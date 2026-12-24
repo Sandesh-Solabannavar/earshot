@@ -41,7 +41,7 @@ const makeFake = (folder: string, options: { check?: Effect.Effect<void>; close?
     return {
         id: 'claude',
         name: 'Fake',
-        outOfUsage: () => Effect.succeed(null),
+        usage: () => Effect.succeed(null),
         signInCommand: 'fake login',
         remembersInterrupted: true,
         signIn: write('signIn'),

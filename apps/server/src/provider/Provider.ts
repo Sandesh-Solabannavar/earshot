@@ -1,4 +1,4 @@
-import type { Model, ModelChoice, ProviderId } from '@earshot/contracts';
+import type { Model, ModelChoice, ProviderId, Usage } from '@earshot/contracts';
 import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Schema from 'effect/Schema';
@@ -25,21 +25,22 @@ export interface ProviderSession {
     readonly interrupt: Effect.Effect<boolean>;
 }
 
-/** `until` is null when nobody knows. */
-export interface OutOfUsage {
-    readonly until: number | null;
-}
-
-/** Whether one of these limits is used up now. */
-export const usedUp = (limits: ReadonlyArray<{ readonly usedPercent: number; readonly resetsAt: number | null }>) =>
-    Effect.map(Clock.currentTimeMillis, (now): OutOfUsage | null => {
-        const ends = limits.flatMap(({ usedPercent, resetsAt }) => {
+/** Of these limits the one with the least left now. A percentage that nobody knows is null. */
+export const leastLeft = (limits: ReadonlyArray<{ readonly usedPercent: number | null | undefined; readonly resetsAt: number | null }>) =>
+    Effect.map(Clock.currentTimeMillis, (now): Usage | null => {
+        const running = limits.flatMap(({ usedPercent, resetsAt }) => {
             // A time that is missing can also come as 0, or not be a time at all.
             const end = resetsAt || null;
-            return usedPercent >= 100 && (end ?? Infinity) > now ? [end] : [];
+            return usedPercent == null || (end ?? Infinity) <= now ? [] : [{ left: Math.max(0, 100 - usedPercent), end }];
         });
-        if (ends.length === 0) return null;
-        return { until: ends.reduce((last, end) => (last === null || end === null ? null : Math.max(last, end))) };
+        if (running.length === 0) return null;
+        const least = Math.min(...running.map(({ left }) => left));
+        // All that are used up have to renew.
+        const ends = running.filter(({ left }) => left === least).map(({ end }) => end);
+        return {
+            percentLeft: least === 0 ? 0 : Math.max(1, Math.round(least)),
+            resetsAt: ends.reduce((last, end) => (last === null || end === null ? null : Math.max(last, end))),
+        };
     });
 
 /** The first of the preferred levels that the model has is the one it begins with. */
@@ -58,8 +59,8 @@ export interface Provider {
     /** The CLI keeps a question whose answer was interrupted. */
     readonly remembersInterrupted: boolean;
     readonly check: Effect.Effect<ReadonlyArray<Model>, ProviderError>;
-    /** Null while the subscription still answers with this model. Asks no question. It can take seconds. */
-    readonly outOfUsage: (model: string) => Effect.Effect<OutOfUsage | null, ProviderError>;
+    /** What the subscription has left for this model. Null when nobody knows. Asks no question. It can take seconds. */
+    readonly usage: (model: string) => Effect.Effect<Usage | null, ProviderError>;
     /**
      * Closing the scope ends the process.
      *

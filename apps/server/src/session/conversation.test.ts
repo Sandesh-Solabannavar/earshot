@@ -51,7 +51,7 @@ const start = Effect.fnUntraced(function* (
     const provider: Provider = {
         id: 'claude',
         name: 'Fake',
-        outOfUsage: () => Effect.succeed(null),
+        usage: () => Effect.succeed(null),
         signInCommand: 'fake login',
         remembersInterrupted: options.remembersInterrupted ?? false,
         check: Effect.succeed([]),
@@ -713,7 +713,7 @@ it.effect('a provider that has not opened after 30 s fails the conversation and 
         const provider: Provider = {
             id: 'claude',
             name: 'Fake',
-            outOfUsage: () => Effect.succeed(null),
+            usage: () => Effect.succeed(null),
             signInCommand: 'fake login',
             remembersInterrupted: false,
             check: Effect.succeed([]),

@@ -16,7 +16,7 @@ import { findProgram, sandboxed, sandboxFailure } from '../process/sandbox.ts';
 import { windowsSandboxed } from '../process/windowsSandbox.ts';
 import { windowsSignIn } from '../process/windowsSignIn.ts';
 import { makeJsonRpc } from './jsonRpc.ts';
-import { describeModel, IN_SETTINGS, type Provider, ProviderError, type ProviderSession, TERMINAL, usedUp } from './Provider.ts';
+import { describeModel, IN_SETTINGS, leastLeft, type Provider, ProviderError, type ProviderSession, TERMINAL } from './Provider.ts';
 
 // Codex keeps a few tools even so, and does not always report their use. The sandbox is the real protection.
 const DISABLED = [
@@ -221,14 +221,14 @@ export const makeCodex = ({
         return models.map(({ isDefault: _, ...model }) => model);
     }).pipe(briefly);
 
-    const outOfUsage: Provider['outOfUsage'] = () =>
+    const usage: Provider['usage'] = () =>
         Effect.gen(function* () {
             const { rpc } = yield* connectBriefly;
             const { rateLimits, rateLimitsByLimitId } = yield* Effect.flatMap(rpc.request('account/rateLimits/read', undefined), parseLimits);
             const { limitId, primary, secondary } = rateLimitsByLimitId?.codex ?? rateLimits;
             // The limit of one special model says nothing about the others.
             if (limitId && limitId !== 'codex') return null;
-            return yield* usedUp(
+            return yield* leastLeft(
                 [primary, secondary].flatMap(limit =>
                     limit ? [{ usedPercent: limit.usedPercent, resetsAt: limit.resetsAt ? limit.resetsAt * 1000 : null }] : []
                 )
@@ -386,7 +386,7 @@ export const makeCodex = ({
         ...(isWindows && { signIn }),
         remembersInterrupted: false,
         check,
-        outOfUsage,
+        usage,
         open,
     };
 };

@@ -150,15 +150,16 @@ it.live('check gives the models, or explains a missing or signed-out CLI', () =>
     })
 );
 
-it.live('knows when the subscription is used up, also only for one kind of model', () =>
+it.live('knows how much of the subscription is left, also for one kind of model', () =>
     Effect.gen(function* () {
         const usedUp = claude(copyProgram(FAKE, folder, 'used-up'));
         // Both limits have to be over.
-        assert.deepStrictEqual(yield* usedUp.outOfUsage('claude-haiku-5-5'), { until: Date.parse('2100-01-02') });
-        assert.deepStrictEqual(yield* claude().outOfUsage('claude-opus-5-6'), { until: null });
-        // The end of the full week has passed.
-        assert.isNull(yield* claude().outOfUsage('claude-haiku-5-5'));
-        assert.strictEqual((yield* Effect.flip(claude(copyProgram(FAKE, folder, 'old-version')).outOfUsage('opus'))).kind, 'stopped');
+        assert.deepStrictEqual(yield* usedUp.usage('claude-haiku-5-5'), { percentLeft: 0, resetsAt: Date.parse('2100-01-02') });
+        assert.deepStrictEqual(yield* claude().usage('claude-opus-5-6'), { percentLeft: 0, resetsAt: null });
+        assert.deepStrictEqual(yield* claude().usage('claude-sonnet-5-6'), { percentLeft: 62, resetsAt: Date.parse('2100-01-01') });
+        // The end of the full week has passed, and nobody knows the other limit.
+        assert.isNull(yield* claude().usage('claude-haiku-5-5'));
+        assert.strictEqual((yield* Effect.flip(claude(copyProgram(FAKE, folder, 'old-version')).usage('opus'))).kind, 'stopped');
     })
 );
 

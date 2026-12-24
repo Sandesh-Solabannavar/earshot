@@ -1,4 +1,4 @@
-import type { Answer, ModelChoice, Profile, ProviderInfo, SessionSummary, Settings } from '@earshot/contracts';
+import type { Answer, ModelChoice, Profile, ProviderInfo, SessionSummary, Settings, Usage } from '@earshot/contracts';
 
 export const PROFILES: Record<Profile, string> = {
     interview: 'Job interview',
@@ -128,6 +128,14 @@ export function formatLength(ms: number): string {
 function dayNumber(time: number) {
     const date = new Date(time);
     return Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000;
+}
+
+/** "62% of usage left, renews at 16:40", or "renews Dec 28, 09:00" on another day. */
+export function describeUsage({ percentLeft, resetsAt }: Usage, now: number): string {
+    const left = percentLeft === 0 ? 'no usage left' : `${percentLeft}% of usage left`;
+    if (resetsAt === null) return left;
+    const day = new Date(resetsAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+    return `${left}, renews ${dayNumber(resetsAt) === dayNumber(now) ? 'at' : `${day},`} ${formatTime(resetsAt)}`;
 }
 
 /** Today, Yesterday, the weekday for the five days before, then the date. */

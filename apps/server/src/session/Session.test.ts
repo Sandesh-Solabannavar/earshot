@@ -26,7 +26,7 @@ const errorOf = (kind: ProviderError['kind']) => new ProviderError({ kind, messa
 
 /** A provider whose answers the test gives piece by piece. */
 function makeFake(
-    options: { id?: Provider['id']; outOfUsage?: Provider['outOfUsage']; open?: Effect.Effect<void, ProviderError>; close?: Effect.Effect<void> } = {}
+    options: { id?: Provider['id']; usage?: Provider['usage']; open?: Effect.Effect<void, ProviderError>; close?: Effect.Effect<void> } = {}
 ) {
     const asked: string[] = [];
     const prompts: string[] = [];
@@ -35,7 +35,7 @@ function makeFake(
     const provider: Provider = {
         id: options.id ?? 'claude',
         name: options.id ?? 'Fake',
-        outOfUsage: options.outOfUsage ?? (() => Effect.succeed(null)),
+        usage: options.usage ?? (() => Effect.succeed(null)),
         signInCommand: 'fake login',
         remembersInterrupted: false,
         check: Effect.succeed([]),
@@ -226,12 +226,12 @@ it.effect(
 
 const CODEX = { provider: 'codex', model: 'gpt-x', effort: 'high' } as const;
 /** Both out of usage until a time, not at all, or with a reading that goes wrong. Gives the models that were opened, and what was shown. */
-const startWithFallback = (first: ReturnType<Provider['outOfUsage']>, second: ReturnType<Provider['outOfUsage']>, check = Effect.succeed([])) =>
+const startWithFallback = (first: ReturnType<Provider['usage']>, second: ReturnType<Provider['usage']>, check = Effect.succeed([])) =>
     withFolder(folder => {
         const read: string[] = [];
         const reading = (result: typeof first) => (model: string) => Effect.suspend(() => (read.push(model), result));
-        const claude = makeFake({ outOfUsage: reading(first) });
-        const codex = makeFake({ id: 'codex', outOfUsage: reading(second) });
+        const claude = makeFake({ usage: reading(first) });
+        const codex = makeFake({ id: 'codex', usage: reading(second) });
         return Effect.gen(function* () {
             yield* (yield* Settings.Settings).update({ fallbackModel: CODEX });
             yield* (yield* Providers.Providers).refresh;
@@ -256,7 +256,10 @@ const startWithFallback = (first: ReturnType<Provider['outOfUsage']>, second: Re
 
 it.effect('starts with the fallback model while the default one is out of usage, and says so until the first question', () =>
     Effect.gen(function* () {
-        const started = yield* startWithFallback(Effect.succeed({ until: new Date(1970, 5, 1, 14, 5).getTime() }), Effect.succeed(null));
+        const started = yield* startWithFallback(
+            Effect.succeed({ percentLeft: 0, resetsAt: new Date(1970, 5, 1, 14, 5).getTime() }),
+            Effect.succeed(null)
+        );
         const reason = 'Your default model is out of usage until Jun 1, 14:05.';
         assert.deepStrictEqual(started, {
             read: ['claude-sonnet-5-6', 'gpt-x'],
@@ -267,15 +270,16 @@ it.effect('starts with the fallback model while the default one is out of usage,
             messages: ['', 'Checking your usage...', `${reason} Starting codex...`, `${reason} The fallback model answers.`],
         });
         // Nobody knows until when.
-        const { message } = yield* startWithFallback(Effect.succeed({ until: null }), Effect.succeed(null));
+        const { message } = yield* startWithFallback(Effect.succeed({ percentLeft: 0, resetsAt: null }), Effect.succeed(null));
         assert.strictEqual(message, 'Your default model is out of usage. The fallback model answers.');
     })
 );
 
-const usedUp = Effect.succeed({ until: null });
+const usedUp = Effect.succeed({ percentLeft: 0, resetsAt: null });
 const unreadable = Effect.fail(errorOf('failed'));
 it.effect.each<[string, ...Parameters<typeof startWithFallback>]>([
-    ['it has usage left', Effect.succeed(null), Effect.succeed(null)],
+    ['it has usage left', Effect.succeed({ percentLeft: 1, resetsAt: null }), Effect.succeed(null)],
+    ['nobody knows what is left', Effect.succeed(null), Effect.succeed(null)],
     ['the fallback is out of usage too', usedUp, usedUp],
     ['the usage cannot be read', unreadable, Effect.succeed(null)],
     ['reading the usage breaks', Effect.die('a private detail'), Effect.succeed(null)],
@@ -346,7 +350,7 @@ it.effect(
 
 it.effect('stop ends the start while it still looks at the usage', () => {
     let isReading = false;
-    const { provider, counts } = makeFake({ outOfUsage: () => Effect.suspend(() => ((isReading = true), Effect.never)) });
+    const { provider, counts } = makeFake({ usage: () => Effect.suspend(() => ((isReading = true), Effect.never)) });
     return withFolder(folder =>
         withSession(
             folder,
@@ -366,7 +370,7 @@ it.effect('stop ends the start while it still looks at the usage', () => {
 });
 
 it.effect('does not look at the usage without a fallback model', () => {
-    const { provider, counts } = makeFake({ outOfUsage: () => Effect.die('not asked in this test') });
+    const { provider, counts } = makeFake({ usage: () => Effect.die('not asked in this test') });
     return withFolder(folder =>
         withSession(
             folder,

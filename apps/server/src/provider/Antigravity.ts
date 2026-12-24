@@ -20,7 +20,7 @@ import { findProgram, sandboxed, sandboxFailure } from '../process/sandbox.ts';
 import { windowsSandboxed } from '../process/windowsSandbox.ts';
 import { windowsSignIn } from '../process/windowsSignIn.ts';
 import { makeJsonRpc } from './jsonRpc.ts';
-import { describeModel, IN_SETTINGS, type Provider, ProviderError, type ProviderSession, TERMINAL, usedUp } from './Provider.ts';
+import { describeModel, IN_SETTINGS, leastLeft, type Provider, ProviderError, type ProviderSession, TERMINAL } from './Provider.ts';
 
 /** Makes agy keep its sign-in in files of its home folder instead of the credential store of Windows. */
 const FILE_SIGN_IN = { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: 'true' };
@@ -270,15 +270,15 @@ export const makeAntigravity = ({
         return models.length > 0 ? groupModels(models) : yield* checkFailed;
     }).pipe(Effect.scoped, withFolder);
 
-    const outOfUsage: Provider['outOfUsage'] = model =>
+    const usage: Provider['usage'] = model =>
         Effect.gen(function* () {
             const { groups } = (yield* parseUsage(yield* read(['usage', '--json']))).command.data;
             // Google's models and those of others have limits of their own.
             const other = /^(claude|gpt)/.test(model) ? 'gemini-' : '3p-';
             const limits = groups.flatMap(({ buckets }) => buckets).filter(({ id }) => !id.startsWith(other));
-            return yield* usedUp(
+            return yield* leastLeft(
                 limits.map(({ remaining_fraction, reset_time }) => ({
-                    usedPercent: 100 * (1 - (remaining_fraction ?? 1)),
+                    usedPercent: remaining_fraction == null ? null : 100 * (1 - remaining_fraction),
                     resetsAt: reset_time ? Date.parse(reset_time) : null,
                 }))
             );
@@ -471,7 +471,7 @@ export const makeAntigravity = ({
         ...(isWindows && { signIn }),
         remembersInterrupted: true,
         check,
-        outOfUsage,
+        usage,
         open,
     };
 };

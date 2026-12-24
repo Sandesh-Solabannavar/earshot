@@ -6,6 +6,7 @@ import {
     type SessionRecord,
     type SessionState,
     type Settings as AppSettings,
+    type Usage,
 } from '@earshot/contracts';
 import * as Clock from 'effect/Clock';
 import * as Context from 'effect/Context';
@@ -21,7 +22,7 @@ import * as Scope from 'effect/Scope';
 import * as Stream from 'effect/Stream';
 import * as SubscriptionRef from 'effect/SubscriptionRef';
 import { STOP_LIMIT } from '../process/lineProcess.ts';
-import type { OutOfUsage, ProviderError } from '../provider/Provider.ts';
+import type { ProviderError } from '../provider/Provider.ts';
 import * as Providers from '../provider/Providers.ts';
 import { namesIn } from '../speech/names.ts';
 import * as History from '../storage/History.ts';
@@ -181,12 +182,13 @@ const make = Effect.gen(function* () {
     );
 
     /**
-     * When this cannot be found out, the model counts as usable: a start must not fail because of it.
+     * The limit that is used up. When this cannot be found out, the model counts as usable: a start must not fail because of it.
      * `notReady` is the result for a provider that could not start at all.
      */
-    const outOfUsage = ({ provider, model }: ModelChoice, notReady: OutOfUsage | null) =>
-        Effect.suspend(() => providers.get(provider).outOfUsage(model)).pipe(
+    const outOfUsage = ({ provider, model }: ModelChoice, notReady: Usage | null) =>
+        Effect.suspend(() => providers.get(provider).usage(model)).pipe(
             Effect.timeout('15 seconds'),
+            Effect.map(usage => (usage?.percentLeft === 0 ? usage : null)),
             Effect.catch(error => Effect.succeed('kind' in error && NOT_READY.includes(error.kind) ? notReady : null)),
             Effect.catchDefect(() => Effect.succeed(null))
         );
@@ -199,8 +201,8 @@ const make = Effect.gen(function* () {
         const limit = yield* outOfUsage(chosen, null);
         if (!limit) return asChosen;
         const state = (yield* providers.list).find(({ id }) => id === fallback.provider)?.state;
-        if ((state !== 'ready' && state !== 'checking') || (yield* outOfUsage(fallback, { until: null }))) return asChosen;
-        const until = limit.until === null ? '' : ` until ${timeText(limit.until, yield* Clock.currentTimeMillis)}`;
+        if ((state !== 'ready' && state !== 'checking') || (yield* outOfUsage(fallback, { percentLeft: 0, resetsAt: null }))) return asChosen;
+        const until = limit.resetsAt === null ? '' : ` until ${timeText(limit.resetsAt, yield* Clock.currentTimeMillis)}`;
         return { choice: fallback, reason: `${OUT_OF_USAGE}${until}.` };
     });
 

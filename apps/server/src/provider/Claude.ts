@@ -12,7 +12,7 @@ import * as Stream from 'effect/Stream';
 import { claudeEnvironment } from '../process/environment.ts';
 import { runCommand, startLineProcess } from '../process/lineProcess.ts';
 import { findProgram } from '../process/sandbox.ts';
-import { describeModel, type Provider, ProviderError, type ProviderSession, TERMINAL, usedUp } from './Provider.ts';
+import { describeModel, leastLeft, type Provider, ProviderError, type ProviderSession, TERMINAL } from './Provider.ts';
 
 // Call audio is untrusted, so everything that could act on the computer is off.
 const SAFE_ARGS = [
@@ -197,14 +197,14 @@ export const makeClaude = ({ command = 'claude', workDir }: { readonly command?:
         return listed.size > 0 ? [...listed.values()] : MODELS;
     });
 
-    const outOfUsage: Provider['outOfUsage'] = Effect.fn('Claude.outOfUsage')(function* (model) {
+    const usage: Provider['usage'] = Effect.fn('Claude.usage')(function* (model) {
         const { rate_limits: limits } = yield* Effect.catchTag(Effect.flatMap(control('get_usage'), parseUsage), 'SchemaError', () => stopped);
         // Some limits are only for one kind of model, such as "Opus" or "Opus 5.6".
         const ofModel =
             limits?.model_scoped?.filter(({ display_name }) => model.includes(display_name.toLowerCase().replace(/[^a-z0-9]+/g, '-'))) ?? [];
-        return yield* usedUp(
+        return yield* leastLeft(
             [limits?.five_hour, limits?.seven_day, ...ofModel].flatMap(limit =>
-                limit ? [{ usedPercent: limit.utilization ?? 0, resetsAt: limit.resets_at ? Date.parse(limit.resets_at) : null }] : []
+                limit ? [{ usedPercent: limit.utilization, resetsAt: limit.resets_at ? Date.parse(limit.resets_at) : null }] : []
             )
         );
     });
@@ -333,7 +333,7 @@ export const makeClaude = ({ command = 'claude', workDir }: { readonly command?:
         signInCommand: SIGN_IN_COMMAND,
         remembersInterrupted: true,
         check,
-        outOfUsage,
+        usage,
         open,
     };
 };

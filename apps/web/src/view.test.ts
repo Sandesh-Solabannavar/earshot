@@ -8,6 +8,7 @@ import {
     cardAfter,
     choiceName,
     describeSession,
+    describeUsage,
     elapsed,
     formatLength,
     groupByDay,
@@ -187,4 +188,14 @@ it.each([
     [121 * 60, '2 hours 1 minute'],
 ])('a length of %d s is "%s"', (seconds, words) => {
     expect(formatLength(seconds * 1000)).toBe(words);
+});
+
+it.each([
+    [62, '2026-12-24T16:40', '62% of usage left, renews at 16:40'],
+    [45, '2026-12-28T09:00', '45% of usage left, renews Dec 28, 09:00'],
+    [0, '2026-12-25T00:05', 'no usage left, renews Dec 25, 00:05'],
+    [8, null, '8% of usage left'],
+])('says that %d%% are left until %s', (percentLeft, end, text) => {
+    const resetsAt = end && new Date(end).getTime();
+    expect(describeUsage({ percentLeft, resetsAt: resetsAt || null }, new Date('2026-12-24T14:00').getTime())).toBe(text);
 });

@@ -63,7 +63,7 @@ You can change all of them in Settings. The app tells you there and on Home when
 - The sound goes to OpenAI or Groq. The text, your notes and the screenshots go to the AI you picked. The app also asks GitHub whether there is a new version. Nothing else leaves your computer.
 - With **Listen for names from your notes** in Settings, names and terms from your notes also go to OpenAI or Groq with the sound, so that they are spelled right. It is off until you switch it on. Email addresses, links and phone numbers are left out.
 - The copy buttons put text on the normal clipboard, where other programs can read it. **Delete everything** does not empty it.
-- With a fallback model, the app asks Claude Code, Codex or Antigravity at each start whether your subscription is used up. It does not store the answer.
+- To show on Home how much usage is left, the app asks Claude Code, Codex or Antigravity, at most every 5 minutes. With a fallback model it also asks at the start of a call whether your subscription is used up. It does not store the answers.
 - When the usage runs out during a call, your notes, the last questions and answers, and the screenshot that is being answered also go to the AI of the fallback model. The past call then names both models.
 - Codex and Antigravity run in a sandbox that cannot open your files. Claude runs without any tools.
 - **Delete everything** in Settings, or `Ctrl` + `Shift` + `E`, removes everything the app has stored.

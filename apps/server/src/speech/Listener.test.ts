@@ -83,7 +83,7 @@ const setUp = Effect.fnUntraced(function* (
     const provider: Provider = {
         id: 'claude',
         name: 'Fake',
-        outOfUsage: () => Effect.succeed(null),
+        usage: () => Effect.succeed(null),
         signInCommand: 'fake login',
         remembersInterrupted: true,
         check: Effect.succeed([]),
