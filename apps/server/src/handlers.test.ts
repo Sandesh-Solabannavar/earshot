@@ -15,6 +15,7 @@ import { settle, storage, until, withFolder } from '../test/storage.ts';
 import type { Provider } from './provider/Provider.ts';
 import * as Providers from './provider/Providers.ts';
 import * as Session from './session/Session.ts';
+import * as Summary from './session/Summary.ts';
 import type { SoundTest } from './speech/SoundTest.ts';
 import * as History from './storage/History.ts';
 import { JsonFiles } from './storage/jsonFile.ts';
@@ -26,7 +27,7 @@ const told = vi.hoisted(() => {
     Object.assign(process, { parentPort: { postMessage: (message: unknown) => messages.push(message), on: () => {} } });
     return messages;
 });
-const { eraseAll } = await import('./handlers.ts');
+const { deletePastCalls, eraseAll } = await import('./handlers.ts');
 
 beforeEach(() => void (told.length = 0));
 afterEach(() => void vi.unstubAllEnvs());
@@ -34,7 +35,10 @@ afterEach(() => void vi.unstubAllEnvs());
 const REFUSED = 'All data is being deleted, so nothing can be saved or started any more.';
 
 /** Like the real ones, it makes its folder before it does anything. `check` and `close` run after that. */
-const makeFake = (folder: string, options: { check?: Effect.Effect<void>; close?: Effect.Effect<void> } = {}): Provider => {
+const makeFake = (
+    folder: string,
+    options: { check?: Effect.Effect<void>; close?: Effect.Effect<void>; ask?: Stream.Stream<string> } = {}
+): Provider => {
     const write = (name: string) =>
         Effect.sync(() => {
             mkdirSync(join(folder, 'providers', 'claude'), { recursive: true });
@@ -52,7 +56,7 @@ const makeFake = (folder: string, options: { check?: Effect.Effect<void>; close?
             Effect.gen(function* () {
                 yield* Effect.addFinalizer(() => options.close ?? Effect.void);
                 yield* write('open');
-                return { ask: () => Stream.never, interrupt: Effect.succeed(true) };
+                return { ask: () => options.ask ?? Stream.make('An answer.'), interrupt: Effect.succeed(true) };
             }),
     };
 };
@@ -60,12 +64,11 @@ const makeFake = (folder: string, options: { check?: Effect.Effect<void>; close?
 const withServer = <A, E>(
     folder: string,
     provider: Provider,
-    test: Effect.Effect<A, E, Session.Session | Providers.Providers | SoundTest | Layer.Success<ReturnType<typeof storage>>>
+    test: Effect.Effect<A, E, Session.Session | Summary.Summary | Providers.Providers | SoundTest | Layer.Success<ReturnType<typeof storage>>>
 ) =>
     test.pipe(
         Effect.provide(
-            Session.layer.pipe(
-                Layer.merge(noSoundTest),
+            Layer.mergeAll(Session.layer, Summary.layer, noSoundTest).pipe(
                 Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
                 Layer.provideMerge(storage(folder))
             )
@@ -76,7 +79,7 @@ const record = {
     ...{ sessionId: '1', createdAt: 1, lastUpdated: 1, profile: null, customPrompt: null, screenAnalysisHistory: [] },
     conversationHistory: [{ timestamp: 1, transcription: 'What is a process?', ai_response: 'A running program.' }],
 };
-type Services = History.History | Session.Session | Providers.Providers | Settings.Settings;
+type Services = History.History | Session.Session | Summary.Summary | Providers.Providers | Settings.Settings;
 const WRITERS: [string, Effect.Effect<unknown, AppError, Services>][] = [
     ['settings.update', Effect.flatMap(Settings.Settings, settings => settings.update({ profile: 'exam' }))],
     ['settings.setKey', Effect.flatMap(Settings.Settings, settings => settings.setKey('openai', 'sk-made-up'))],
@@ -84,6 +87,7 @@ const WRITERS: [string, Effect.Effect<unknown, AppError, Services>][] = [
     ['providers.refresh', Effect.flatMap(Providers.Providers, providers => providers.refresh)],
     ['providers.signIn', Effect.flatMap(Providers.Providers, providers => providers.signIn('claude'))],
     ['history.save', Effect.flatMap(History.History, history => history.save(record))],
+    ['history.summarize', Effect.flatMap(Summary.Summary, summary => summary.write('1'))],
     ['session.start', Effect.flatMap(Session.Session, session => session.start)],
 ];
 const listOf = (folder: string) => (existsSync(folder) ? readdirSync(folder) : []);
@@ -198,6 +202,31 @@ it.effect(
             );
         })
     )
+);
+
+it.effect.each([
+    ['an erase', eraseAll],
+    ['deleting all past calls', deletePastCalls],
+] as const)('%s ends a summary that is being written, and nothing of it is left', ([, remove]) =>
+    withFolder(folder => {
+        const steps: string[] = [];
+        const add = (step: string) => Effect.sync(() => void steps.push(step));
+        return withServer(
+            folder,
+            makeFake(folder, { ask: Stream.unwrap(Effect.as(add('asked'), Stream.never)), close: add('closed') }),
+            Effect.gen(function* () {
+                yield* (yield* Providers.Providers).refresh;
+                yield* (yield* History.History).save(record);
+                const writing = yield* Effect.forkChild(Effect.flip((yield* Summary.Summary).write('1')));
+                yield* until(() => steps.length === 1);
+                yield* remove;
+                assert.deepStrictEqual(steps, ['asked', 'closed']);
+                assert.strictEqual((yield* Fiber.join(writing)).message, 'The summary was stopped.');
+                assert.deepStrictEqual(yield* (yield* History.History).list, []);
+                if (remove === eraseAll) assert.deepStrictEqual(listOf(folder), []);
+            })
+        );
+    })()
 );
 
 it.effect(

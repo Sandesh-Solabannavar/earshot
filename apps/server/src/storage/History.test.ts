@@ -120,7 +120,7 @@ it.effect(
 );
 
 it.effect(
-    'keeps which model took over, also in a database from before that',
+    'keeps which model took over and the summary, also in a database from before both',
     withHistory(folder =>
         Effect.gen(function* () {
             const old = record('1700000000000');
@@ -134,7 +134,8 @@ it.effect(
             database.exec(`
                 ALTER TABLE sessions DROP COLUMN fallback_provider;
                 ALTER TABLE sessions DROP COLUMN fallback_model;
-                DELETE FROM effect_sql_migrations WHERE migration_id = 2;
+                ALTER TABLE sessions DROP COLUMN summary;
+                DELETE FROM effect_sql_migrations WHERE migration_id > 1;
             `);
             database.close();
 
@@ -144,6 +145,14 @@ it.effect(
             const switched = { ...old, fallback: { provider: 'codex', model: 'gpt-x' } };
             yield* history.save(switched);
             assert.deepStrictEqual(yield* history.get('1700000000000'), switched);
+            yield* history.saveSummary('1700000000000', '- First.');
+            yield* history.saveSummary('1700000000000', '- Second.');
+            // A session that still saves an answer leaves it alone.
+            yield* history.save(switched);
+            assert.deepStrictEqual(yield* history.get('1700000000000'), { ...switched, summary: '- Second.' });
+            yield* history.delete('1700000000000');
+            yield* history.saveSummary('1700000000000', '- Too late.');
+            assert.deepStrictEqual(savedSessions(folder), []);
         })
     )
 );
@@ -258,11 +267,12 @@ it.effect(
             const conversationHistory = [{ timestamp: 1, transcription: 'What is a process?', ai_response: long }];
             yield* history.save({ ...record('1'), customPrompt: 'I am a nurse.', conversationHistory });
             yield* history.save({ ...record('2'), conversationHistory: [], screenAnalysisHistory: [] });
-            for (const text of ['running program', 'a process', 'a nurse', 'Solve this']) assert.include(contents(folder), text);
+            yield* history.saveSummary('1', '- They want desks.');
+            for (const text of ['running program', 'a process', 'a nurse', 'Solve this', 'want desks']) assert.include(contents(folder), text);
             yield* history.delete('1');
             assert.deepStrictEqual(savedSessions(folder), ['2']);
             assert.deepStrictEqual(savedAnswers(folder), []);
-            assert.notMatch(contents(folder), /running program|a process|a nurse|Solve this/);
+            assert.notMatch(contents(folder), /running program|a process|a nurse|Solve this|want desks/);
         })
     )
 );

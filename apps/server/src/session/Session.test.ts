@@ -13,13 +13,14 @@ import * as Scheduler from 'effect/Scheduler';
 import * as Stream from 'effect/Stream';
 import * as TestClock from 'effect/testing/TestClock';
 import { savedAnswers, savedSessions, settle, storage, until, withFolder } from '../../test/storage.ts';
-import { noSoundTest } from '../../test/speech.ts';
+import { noSoundTest, noSummary } from '../../test/speech.ts';
 import { eraseAll } from '../handlers.ts';
 import { type Provider, ProviderError } from '../provider/Provider.ts';
 import * as Providers from '../provider/Providers.ts';
 import * as History from '../storage/History.ts';
 import { JsonFiles } from '../storage/jsonFile.ts';
 import type { SoundTest } from '../speech/SoundTest.ts';
+import type { Summary } from './Summary.ts';
 import * as Settings from '../storage/Settings.ts';
 import * as Session from './Session.ts';
 
@@ -71,13 +72,13 @@ function makeFake(
     };
 }
 
-type Services = Session.Session | Providers.Providers | SoundTest | Layer.Success<ReturnType<typeof storage>>;
+type Services = Session.Session | Providers.Providers | SoundTest | Summary | Layer.Success<ReturnType<typeof storage>>;
 
 const withSession = <A, E>(folder: string, provider: Provider, test: Effect.Effect<A, E, Services>) =>
     test.pipe(
         Effect.provide(
             Session.layer.pipe(
-                Layer.merge(noSoundTest),
+                Layer.merge(Layer.merge(noSoundTest, noSummary)),
                 Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
                 Layer.provideMerge(storage(folder))
             )

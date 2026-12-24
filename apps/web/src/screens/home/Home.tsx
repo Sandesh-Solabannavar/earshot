@@ -12,6 +12,7 @@ import { PastCall } from './PastCall.tsx';
 import { Sentence } from './Sentence.tsx';
 import { type Found, Sidebar } from './Sidebar.tsx';
 import { SoundTest } from './SoundTest.tsx';
+import { useSummaries } from './Summary.tsx';
 
 type OnSettings = (target: SettingsTarget) => void;
 
@@ -180,6 +181,7 @@ export function Home({
     const lastClick = useRef(0);
     const [query, setQuery] = useState('');
     const found = useSearch(query.trim());
+    const { writings, write } = useSummaries((id, summary) => onPastCall(current => (current?.sessionId === id ? { ...current, summary } : current)));
     /** Which click opened the call, and where it begins when a search has found it. */
     const [opened, setOpened] = useState<{ readonly click: number; readonly place?: SearchHit | undefined }>({ click: 0 });
 
@@ -206,8 +208,11 @@ export function Home({
     }
     async function remove(id: string) {
         setDeleting(true);
-        // Another one can be open by now.
-        if (await deleteSession(id)) onPastCall(current => (current?.sessionId === id ? null : current));
+        if (await deleteSession(id)) {
+            writings[id]?.stop?.();
+            // Another one can be open by now.
+            onPastCall(current => (current?.sessionId === id ? null : current));
+        }
         setDeleting(false);
     }
 
@@ -231,7 +236,9 @@ export function Home({
                         call={pastCall}
                         place={opened.place}
                         query={query}
-                        hasMarker={settings.marker}
+                        settings={settings}
+                        writing={writings[pastCall.sessionId]}
+                        onSummarize={() => write(pastCall.sessionId)}
                         isDeleting={isDeleting}
                         onDelete={() => remove(pastCall.sessionId)}
                     />

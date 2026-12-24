@@ -20,6 +20,7 @@ import {
     signIn,
     testSound,
     updateSettings,
+    writeSummary,
 } from './client.ts';
 import { getState, setState } from './store.ts';
 
@@ -334,6 +335,23 @@ it('a sound test gives its error apart from the others, and the server learns wh
     await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(2));
     stop();
     expect(await ended).toBe('');
+    await vi.waitFor(() => expect(AnsweringSocket.last.got).toContain('Interrupt'));
+});
+
+it('a summary gives its text or its error back, and stopping it stops the server without an error', async () => {
+    const answer = vi.fn();
+    await connectTo([['history.summarize', answer]]);
+    answer.mockResolvedValueOnce('- A');
+    expect(await writeSummary('1').ended).toEqual({ summary: '- A', error: '' });
+    answer.mockRejectedValueOnce(new AppError({ message: 'No usage.' }));
+    expect(await writeSummary('1').ended).toEqual({ summary: '', error: 'No usage.' });
+    expect(getState().error).toBe('');
+
+    answer.mockReturnValue(new Promise(() => {}));
+    const { ended, stop } = writeSummary('1');
+    await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(3));
+    stop();
+    expect(await ended).toEqual({ summary: '', error: '' });
     await vi.waitFor(() => expect(AnsweringSocket.last.got).toContain('Interrupt'));
 });
 

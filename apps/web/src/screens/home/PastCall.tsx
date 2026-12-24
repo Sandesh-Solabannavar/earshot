@@ -1,12 +1,13 @@
-import type { SearchHit, SessionRecord } from '@earshot/contracts';
+import type { SearchHit, SessionRecord, Settings } from '@earshot/contracts';
 import { Trash2 } from 'lucide-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ComponentProps, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs.tsx';
 import { CopyAnswer } from '../../Copy.tsx';
 import { Markdown } from '../../Markdown.tsx';
 import { useStore } from '../../store.ts';
 import { answererName, dayLabel, formatLength, formatTime, profileName, wordPattern } from '../../view.ts';
+import { Summary } from './Summary.tsx';
 
 interface Entry {
     readonly timestamp: number;
@@ -90,12 +91,16 @@ function Entries({
     );
 }
 
+const PANEL = 'min-h-0 overflow-y-auto pr-8.5 pb-6 pl-8.5 focus-visible:-outline-offset-2 max-md:px-6';
+
 /** Everything in it comes from the database, so it is untrusted text. */
 export function PastCall({
     call,
     place,
     query,
-    hasMarker,
+    settings,
+    writing,
+    onSummarize,
     isDeleting,
     onDelete,
 }: {
@@ -104,7 +109,10 @@ export function PastCall({
     place: SearchHit | undefined;
     /** Its words are highlighted. */
     query: string;
-    hasMarker: boolean;
+    settings: Settings;
+    /** Of its summary. */
+    writing: ComponentProps<typeof Summary>['writing'];
+    onSummarize: () => void;
     /** This one or another. */
     isDeleting: boolean;
     onDelete: () => void;
@@ -151,6 +159,7 @@ export function PastCall({
                         [
                             ['conversation', 'Conversation'],
                             ['screenshots', `Screenshots, ${screenshots.length}`],
+                            ['summary', 'Summary'],
                         ] as const
                     ).map(([value, name]) => (
                         <TabsTrigger key={value} value={value} className="px-0 text-[15px] font-semibold">
@@ -205,14 +214,13 @@ export function PastCall({
                     ['screenshots', screenshots, 'screen'],
                 ] as const
             ).map(([value, entries, kind]) => (
-                <TabsContent
-                    key={value}
-                    value={value}
-                    className="min-h-0 overflow-y-auto pr-8.5 pb-6 pl-8.5 focus-visible:-outline-offset-2 max-md:px-6"
-                >
-                    <Entries entries={entries} hasMarker={hasMarker} query={query} start={place?.kind === kind ? place.position : undefined} />
+                <TabsContent key={value} value={value} className={PANEL}>
+                    <Entries entries={entries} hasMarker={settings.marker} query={query} start={place?.kind === kind ? place.position : undefined} />
                 </TabsContent>
             ))}
+            <TabsContent value="summary" className={PANEL}>
+                <Summary call={call} settings={settings} writing={writing} onWrite={onSummarize} />
+            </TabsContent>
         </Tabs>
     );
 }
