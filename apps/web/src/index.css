@@ -100,8 +100,7 @@
         border-left: 3px solid var(--border);
         padding-left: 1em;
     }
-    /* Too wide for the window: these scroll by themselves. */
-    pre,
+    /* Too wide for the window: it scrolls by itself. */
     table {
         display: block;
         overflow-x: auto;
@@ -120,7 +119,10 @@
     pre {
         background: var(--well);
         border-radius: 0.5em;
-        padding: 0.75em 1em;
+        /* On the right there is the button that copies it. */
+        padding: 0.75em 2.75rem 0.75em 1em;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
     }
     pre code {
         padding: 0;
