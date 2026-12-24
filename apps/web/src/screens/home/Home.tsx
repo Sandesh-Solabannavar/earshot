@@ -24,7 +24,7 @@ const Ready = ({ children }: { children: ReactNode }) => (
 const Missing = ({ label, onClick }: { label: string; onClick: () => void }) => (
     <div className="flex items-center gap-2.5">
         <CircleAlert aria-hidden className="size-4.5 shrink-0 text-warn" />
-        <Button variant="link" className="h-auto p-0 text-base underline" onClick={onClick}>
+        <Button variant="link" className="h-auto shrink p-0 text-left text-base whitespace-normal underline" onClick={onClick}>
             {label}
         </Button>
     </div>
@@ -32,10 +32,11 @@ const Missing = ({ label, onClick }: { label: string; onClick: () => void }) => 
 
 /** What a start needs, or what went wrong. */
 function Readiness({ settings, onSettings }: { settings: Settings; onSettings: OnSettings }) {
-    const { isConnected, providers, session, error } = useStore();
+    const { isConnected, providers, session, error, takenKeys } = useStore();
     const provider = providers.find(({ id }) => id === settings.defaultModel.provider);
     const service = SERVICES[settings.transcriptionProvider];
     const hasKey = settings.hasKey[settings.transcriptionProvider];
+    const taken = Object.values(settings.keybinds).filter(keybind => takenKeys.includes(keybind));
     const problem = error || (session.isError ? session.message : '');
 
     return (
@@ -61,6 +62,16 @@ function Readiness({ settings, onSettings }: { settings: Settings; onSettings: O
                 </>
             )}
             {!hasKey && <Missing label={`Add ${service.key}`} onClick={() => onSettings({ page: 'listening' })} />}
+            {taken.length > 0 && (
+                <Missing
+                    label={
+                        taken.length === 1
+                            ? `${showKeys(taken[0]!)} is taken by another program`
+                            : `${taken.length} shortcuts are taken by other programs`
+                    }
+                    onClick={() => onSettings({ page: 'shortcuts' })}
+                />
+            )}
         </div>
     );
 }

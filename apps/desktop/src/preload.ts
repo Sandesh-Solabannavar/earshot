@@ -24,6 +24,11 @@ const bridge: DesktopBridge = {
         ipcRenderer.send('showUpdate');
         return stop;
     },
+    onTaken(listener) {
+        const stop = subscribe('taken', listener);
+        ipcRenderer.send('showTaken');
+        return stop;
+    },
     onHotkey: listener => subscribe('hotkey', listener),
     onClickThrough: listener => subscribe('clickThrough', listener),
 };

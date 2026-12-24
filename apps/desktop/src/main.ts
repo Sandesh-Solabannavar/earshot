@@ -101,6 +101,7 @@ async function start() {
     });
     server = run();
 
+    let taken: string[] = [];
     const hotkeys = startHotkeys({
         globalShortcut: shortcuts,
         window,
@@ -111,6 +112,10 @@ async function start() {
             return Math.floor(Math.min(width, height) * 0.1);
         },
         toggleClickThrough,
+        onTaken(keybinds) {
+            taken = keybinds;
+            if (!window.isDestroyed()) window.webContents.send('taken', taken);
+        },
         forward: action => window.webContents.send('hotkey', action),
         async eraseAll() {
             // Nothing may show the window again.
@@ -165,6 +170,7 @@ async function start() {
         if (isKeybinds(keybinds)) hotkeys.setKeybinds(keybinds);
     });
     on('pauseHotkeys', isPaused => hotkeys.setPaused(isPaused === true));
+    on('showTaken', () => window.webContents.send('taken', taken));
     on('showUpdate', () => window.webContents.send('update', updates.getState()));
     on('update', action => {
         if (action === 'check' || action === 'download' || action === 'install') void updates.run(action);

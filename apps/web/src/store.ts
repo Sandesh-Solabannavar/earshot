@@ -24,6 +24,8 @@ interface State {
     readonly callSound: string;
     /** Of the desktop app itself. Undefined for the first moment. */
     readonly update: UpdateState | undefined;
+    /** The keybinds that another program uses. Some may be from an earlier set of shortcuts. */
+    readonly takenKeys: ReadonlyArray<string>;
 }
 
 export const NOT_SHARED: State['screen'] = { status: 'off', message: 'The screen is not shared, so screenshots are off.' };
@@ -41,6 +43,7 @@ let state: State = {
     microphone: '',
     callSound: '',
     update: undefined,
+    takenKeys: [],
 };
 const listeners = new Set<() => void>();
 

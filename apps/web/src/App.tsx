@@ -110,6 +110,7 @@ export function App() {
     useEffect(() => desktop?.onHotkey(action => onHotkey(action)), [desktop]);
     useEffect(() => desktop?.onClickThrough(setClickThrough), [desktop]);
     useEffect(() => desktop?.onUpdate(update => setState({ update })), [desktop]);
+    useEffect(() => desktop?.onTaken(takenKeys => setState({ takenKeys })), [desktop]);
 
     function showSettings(target: SettingsTarget | null) {
         setTarget(target);

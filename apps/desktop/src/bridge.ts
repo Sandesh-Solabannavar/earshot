@@ -35,6 +35,8 @@ export interface DesktopBridge {
     update(action: UpdateAction): void;
     /** Called with the state at once, and after each change. */
     onUpdate(listener: (state: UpdateState) => void): () => void;
+    /** Called at once and after each change with the keybinds that another program uses, as far as the system tells. */
+    onTaken(listener: (keybinds: string[]) => void): () => void;
     onHotkey(listener: (action: HotkeyAction) => void): () => void;
     onClickThrough(listener: (isOn: boolean) => void): () => void;
 }

@@ -2,7 +2,12 @@ import { DEFAULT_KEYBINDS, type HotkeyAction } from '@earshot/contracts';
 import type { BrowserWindow, GlobalShortcut } from 'electron';
 
 interface Actions {
-    globalShortcut: Pick<GlobalShortcut, 'register' | 'unregisterAll'>;
+    globalShortcut: Pick<GlobalShortcut, 'register' | 'unregisterAll'> & {
+        /** Where `register` also takes keys that something else uses: which of these are. */
+        findTaken?(keybinds: string[]): Promise<string[]>;
+    };
+    /** Called after each change with the keybinds that something else uses. */
+    onTaken(keybinds: string[]): void;
     window: Pick<BrowserWindow, 'isVisible' | 'hide'>;
     show(): void;
     moveBy(x: number, y: number): void;
@@ -14,9 +19,10 @@ interface Actions {
     quit(): void;
 }
 
+/** Returns the keybinds that were refused. */
 function registerHotkeys(
     keybinds: Record<HotkeyAction, string>,
-    { globalShortcut, window, show, moveBy, moveStep, toggleClickThrough, forward, eraseAll, quit }: Actions
+    { globalShortcut, window, show, moveBy, moveStep, toggleClickThrough, forward, eraseAll, quit }: Omit<Actions, 'onTaken'>
 ) {
     const move = (x: number, y: number) => () => {
         if (window.isVisible()) moveBy(x * moveStep(), y * moveStep());
@@ -47,6 +53,7 @@ function registerHotkeys(
     };
 
     globalShortcut.unregisterAll();
+    const refused: string[] = [];
     for (const action of Object.keys(actions) as HotkeyAction[]) {
         let isRegistered = false;
         try {
@@ -54,8 +61,11 @@ function registerHotkeys(
         } catch {
             // Thrown for a keybind Electron cannot read.
         }
-        if (!isRegistered) console.warn(`Could not register the hotkey ${keybinds[action]} for ${action}.`);
+        if (isRegistered) continue;
+        console.warn(`Could not register the hotkey ${keybinds[action]} for ${action}.`);
+        refused.push(keybinds[action]);
     }
+    return refused;
 }
 
 /** Registers the default hotkeys until the page sends others. */
@@ -63,31 +73,35 @@ export function startHotkeys(actions: Actions) {
     let keybinds = DEFAULT_KEYBINDS;
     let isPaused = false;
     let isErasing = false;
+    let updates = 0;
 
-    function update() {
+    async function update() {
         // An emergency erase has turned the hotkeys off for good.
         if (isErasing) return;
+        const turn = ++updates;
         if (isPaused) return actions.globalShortcut.unregisterAll();
-        registerHotkeys(keybinds, {
+        const refused = registerHotkeys(keybinds, {
             ...actions,
             eraseAll() {
                 isErasing = true;
                 return actions.eraseAll();
             },
         });
+        const taken = (await actions.globalShortcut.findTaken?.(Object.values(keybinds)).catch(() => [])) ?? [];
+        if (turn === updates) actions.onTaken([...refused, ...taken]);
     }
-    update();
+    void update();
 
     return {
         setKeybinds(value: Record<HotkeyAction, string>) {
             keybinds = value;
-            update();
+            void update();
         },
         /** While the page records a combination, no hotkey may act on it or take the keys away. */
         setPaused(value: boolean) {
             if (value === isPaused) return;
             isPaused = value;
-            update();
+            void update();
         },
     };
 }

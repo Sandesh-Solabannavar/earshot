@@ -51,6 +51,7 @@ export function setUp() {
         onHotkey: () => () => {},
         onClickThrough: () => () => {},
         onUpdate: () => () => {},
+        onTaken: () => () => {},
         update,
         quit,
         minimize,
@@ -64,7 +65,7 @@ export function setUp() {
     vi.mocked(eraseAll).mockResolvedValue(true);
     vi.mocked(restoreDefaults).mockResolvedValue(true);
     vi.mocked(deleteHistory).mockResolvedValue(true);
-    setState({ isConnected: true, settings, providers: [provider], session: idle, history: [], error: '', update: undefined });
+    setState({ isConnected: true, settings, providers: [provider], session: idle, history: [], error: '', update: undefined, takenKeys: [] });
 }
 
 export function tearDown() {

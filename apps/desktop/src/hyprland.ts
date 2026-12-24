@@ -219,8 +219,26 @@ export interface Monitor {
     reserved: [left: number, top: number, right: number, bottom: number];
 }
 
-async function askMonitors(): Promise<Monitor[]> {
-    const { stdout } = await promisify(execFile)('hyprctl', ['monitors', '-j'], { timeout: 2000 });
+/** What this file reads of `hyprctl binds -j`. */
+export interface Bind {
+    modmask: number;
+    /** Empty when the key was named by its place on the keyboard, the keycode. */
+    key: string;
+    keycode: number;
+    submap: string;
+}
+
+const MASKS = new Map([
+    ['SHIFT', 1],
+    ['CTRL', 4],
+    ['ALT', 8],
+    ['SUPER', 64],
+]);
+// shortcut: of the keycodes only the row of digits, add others when people bind them that way
+const keyOf = ({ key, keycode }: Bind) => key || '1234567890'[keycode - 10];
+
+async function ask(what: 'monitors' | 'binds') {
+    const { stdout } = await promisify(execFile)('hyprctl', [what, '-j'], { timeout: 2000 });
     return JSON.parse(stdout);
 }
 
@@ -229,9 +247,10 @@ export type Hyprland = ReturnType<typeof startHyprland>;
 /** On Hyprland, Electron's global hotkeys, always on top, moving and resizing the window do nothing. This asks Hyprland itself. */
 export function startHyprland({
     run = lua => promisify(execFile)('hyprctl', ['eval', lua], { timeout: 2000 }),
-    getMonitors = askMonitors,
+    getMonitors = (): Promise<Monitor[]> => ask('monitors'),
+    getBinds = (): Promise<Bind[]> => ask('binds'),
     events = connect(`${process.env.XDG_RUNTIME_DIR}/hypr/${process.env.HYPRLAND_INSTANCE_SIGNATURE}/.socket2.sock`),
-}: { run?(lua: string): Promise<unknown>; getMonitors?: typeof askMonitors; events?: Readable } = {}) {
+}: { run?(lua: string): Promise<unknown>; getMonitors?(): Promise<Monitor[]>; getBinds?(): Promise<Bind[]>; events?: Readable } = {}) {
     const callbacks = new Map<string, () => void>();
     let isLive = false;
     let isClickThrough = false;
@@ -294,6 +313,19 @@ export function startHyprland({
             callbacks.set(keys, callback);
             void sync();
             return true;
+        },
+        /** Of the registered ones, those that something else has bound as well. Hyprland then does both. */
+        async findTaken(keybinds: string[]) {
+            await last;
+            const binds = await getBinds();
+            return keybinds.filter(keybind => {
+                const parts = toHyprlandKeys(keybind)?.split(' + ') ?? [];
+                const key = parts.pop()?.toLowerCase();
+                const modmask = parts.reduce((mask, part) => mask | MASKS.get(part)!, 0);
+                const same = binds.filter(bind => !bind.submap && bind.modmask === modmask && keyOf(bind)?.toLowerCase() === key);
+                // One is the app's own.
+                return key !== undefined && same.length > 1;
+            });
         },
         unregisterAll() {
             callbacks.clear();

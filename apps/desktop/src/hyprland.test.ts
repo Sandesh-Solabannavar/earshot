@@ -1,10 +1,12 @@
 import { PassThrough } from 'node:stream';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DEFAULT_KEYBINDS } from '@earshot/contracts';
-import { type Monitor, startHyprland, toHyprlandKeys } from './hyprland.ts';
+import { type Bind, type Monitor, startHyprland, toHyprlandKeys } from './hyprland.ts';
 
 /** What `hyprctl monitors -j` answers. */
 let monitors: Monitor[];
+/** What `hyprctl binds -j` answers. */
+let getBinds: () => Promise<Bind[]>;
 /** What Hyprland knows of the window, while it is open or hidden: x, y, width, height. */
 let at: number[];
 
@@ -24,6 +26,7 @@ function start(run: (lua: string) => Promise<unknown>) {
             return run(lua);
         },
         getMonitors: async () => monitors,
+        getBinds: () => getBinds(),
         events,
     });
     return { hyprland, events, sent };
@@ -51,6 +54,7 @@ const settle = () => new Promise(resolve => setImmediate(resolve));
 
 beforeEach(() => {
     monitors = [];
+    getBinds = async () => [];
     at = [];
 });
 afterEach(() => {
@@ -329,4 +333,19 @@ it('resizes where no edge can be above or left of zero, and moves to the right p
         expect.stringMatching(/window\.resize\(.*, x = width, y = height }/),
         expect.stringMatching(/window\.move\(.*, x = x, y = y }/),
     ]);
+});
+
+it('finds the keys that something else has bound as well', async () => {
+    const bind = (modmask: number, key: string, keycode = 0, submap = ''): Bind => ({ modmask, key, keycode, submap });
+    const { hyprland, sent } = await setUp();
+    const keybinds = ['Ctrl+M', 'Ctrl+Up', 'Ctrl+Shift+Up', 'Super+Alt+1', 'Ctrl+[', 'Ctrl+E', 'Ctrl+Nope'];
+    const own = [bind(4, 'M'), bind(4, 'Up'), bind(5, 'Up'), bind(72, '1'), bind(4, 'bracketleft'), bind(4, 'E')];
+    getBinds = async () => {
+        // The app's own are there by then.
+        expect(boundKeys(sent.at(-1))).toHaveLength(6);
+        // The digits are often bound by the place of the key. A bind of a submap works only in there.
+        return [bind(4, 'm'), bind(5, 'UP'), bind(72, '', 10), bind(4, 'E', 0, 'resize'), bind(64, 'bracketleft'), bind(4, '', 99), ...own];
+    };
+    for (const keybind of keybinds) hyprland.register(keybind, () => {});
+    expect(await hyprland.findTaken(keybinds)).toEqual(['Ctrl+M', 'Ctrl+Shift+Up', 'Super+Alt+1']);
 });

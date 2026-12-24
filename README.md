@@ -55,7 +55,7 @@ The app looks for a new version when it starts and every hour. When there is one
 | `Ctrl` + `Up`, `Down`, `Left` or `Right` | Move the window               |
 | `Ctrl` + `Shift` + `E`                   | Erase everything and quit     |
 
-You can change all of them in Settings.
+You can change all of them in Settings. The app tells you there and on Home when another program uses the same keys. Some Linux desktops do not let it find out.
 
 ## Your data
 
