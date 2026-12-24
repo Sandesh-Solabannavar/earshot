@@ -7,12 +7,12 @@ import { updateSettings } from '../../client.ts';
 import { articleOf, PROFILES } from '../../view.ts';
 import { Page, save } from './rows.tsx';
 
-type Texts = Record<'customPrompt' | Profile, string>;
-/** What was typed in About you and in the notes for each kind of call. It can be as it was saved: a save that still runs may change that. */
+type Texts = Record<'customPrompt' | 'screenshotPrompt' | Profile, string>;
+/** What was typed on this page. It can be as it was saved: a save that still runs may change that. */
 export type Draft = Partial<Texts>;
 export type OnDraft = (change: (draft: Draft) => Draft) => void;
 
-const textsOf = ({ customPrompt, notes }: Settings): Texts => ({ customPrompt, ...notes });
+const textsOf = ({ customPrompt, screenshotPrompt, notes }: Settings): Texts => ({ customPrompt, screenshotPrompt, ...notes });
 
 export const isUnsaved = (draft: Draft, settings: Settings) =>
     Object.entries(draft).some(([key, text]) => text !== textsOf(settings)[key as keyof Texts]);
@@ -68,8 +68,8 @@ export function Context({ settings, draft, onDraft }: { settings: Settings; draf
 
     async function submit(event: FormEvent) {
         event.preventDefault();
-        const { customPrompt, ...notes } = texts;
-        if (!(await updateSettings({ customPrompt, notes }))) return;
+        const { customPrompt, screenshotPrompt, ...notes } = texts;
+        if (!(await updateSettings({ customPrompt, screenshotPrompt, notes }))) return;
         // What was typed in the meantime stays.
         onDraft(current => Object.fromEntries(Object.entries(current).filter(([key, text]) => text !== texts[key as keyof Texts])));
     }
@@ -113,6 +113,13 @@ export function Context({ settings, draft, onDraft }: { settings: Settings; draf
                     placeholder={EXAMPLES[profile]}
                     value={texts[profile]}
                     onChange={change(profile)}
+                />
+                <Text
+                    label="For screenshots"
+                    hint="Used with every screenshot, in every kind of call"
+                    placeholder="How to answer, such as: only the code, in Python"
+                    value={texts.screenshotPrompt}
+                    onChange={change('screenshotPrompt')}
                 />
                 <div className="mt-2 flex items-center justify-between gap-4">
                     <p className="text-sm text-muted-foreground">Used from the next session on. Keep it short.</p>

@@ -17,6 +17,8 @@ type FileContent = { readonly [key: string]: unknown } | null;
 
 // The custom context goes to a CLI as one argument, which Linux limits to 128 KiB.
 const MAX_PROMPT_BYTES = 100_000;
+// It is sent again with each screenshot, and the last questions go to a provider that has to start anew.
+const MAX_SCREENSHOT_PROMPT = 2000;
 
 /** What the user wrote for a kind of call. The notes for the other kinds never leave the settings. */
 export const contextOf = ({ customPrompt, notes }: Pick<Contracts.Settings, 'customPrompt' | 'notes'>, profile: Contracts.Profile) =>
@@ -39,6 +41,7 @@ const CLAUDE_NAMES = { sonnet: 'claude-sonnet-5-6', opus: 'claude-opus-5-6', hai
 const DEFAULT_PREFERENCES = {
     customPrompt: '',
     notes: Contracts.NO_NOTES,
+    screenshotPrompt: '',
     profile: 'interview',
     language: 'en-US',
     imageQuality: 'medium',
@@ -98,6 +101,7 @@ function toSettings(config: FileContent, preferences: FileContent, credentials: 
         hasKey: { openai: keyIn(credentials, 'openai') !== null, groq: keyIn(credentials, 'groq') !== null },
         customPrompt: validOr(fields.customPrompt, preferences?.customPrompt, DEFAULT_PREFERENCES.customPrompt),
         notes: Record.map(Contracts.NO_NOTES, (none, profile) => validOr(Schema.String, notes[profile], none)),
+        screenshotPrompt: validOr(fields.screenshotPrompt, preferences?.screenshotPrompt, DEFAULT_PREFERENCES.screenshotPrompt),
         profile: validOr(fields.profile, preferences?.selectedProfile, DEFAULT_PREFERENCES.profile),
         language: validOr(fields.language, preferences?.selectedLanguage, DEFAULT_PREFERENCES.language),
         imageQuality: validOr(fields.imageQuality, preferences?.selectedImageQuality, DEFAULT_PREFERENCES.imageQuality),
@@ -139,6 +143,10 @@ const make = Effect.gen(function* () {
             if (patch.customPrompt !== undefined || patch.notes) {
                 const { customPrompt, notes } = { ...(yield* load), ...patch };
                 for (const profile of Contracts.Profile.literals) yield* checkPromptSize(contextOf({ customPrompt, notes }, profile));
+            }
+            if (patch.screenshotPrompt && patch.screenshotPrompt.length > MAX_SCREENSHOT_PROMPT) {
+                const message = 'The text for screenshots is over the limit of 2,000 characters. Shorten it and save again.';
+                return yield* new Contracts.AppError({ message });
             }
             const { onboarded, defaultModel, fallbackModel, transcriptionProvider, keybinds, profile, language, imageQuality, opacity, ...sameName } =
                 patch;

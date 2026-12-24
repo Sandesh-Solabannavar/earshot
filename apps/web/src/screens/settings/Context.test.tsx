@@ -20,7 +20,7 @@ it('shows a refused context and keeps the typed text', async () => {
     expect(screen.getByRole('alert').textContent).toBe('The custom context is over the limit.');
     expect(field('About you').value).toBe('Far too long');
     await click('Save');
-    expect(vi.mocked(updateSettings).mock.lastCall).toEqual([{ customPrompt: 'Far too long', notes: NO_NOTES }]);
+    expect(vi.mocked(updateSettings).mock.lastCall).toEqual([{ customPrompt: 'Far too long', screenshotPrompt: '', notes: NO_NOTES }]);
     expect(button('Save').disabled).toBe(true);
 });
 
@@ -58,7 +58,9 @@ it.each([
     for (const name of ['About you', 'Only for a job interview']) expect(field(name).value).toBe(later);
     await click('Context (not saved)');
     await click('Save');
-    expect(vi.mocked(updateSettings).mock.lastCall).toEqual([{ customPrompt: later, notes: { ...NO_NOTES, interview: later } }]);
+    expect(vi.mocked(updateSettings).mock.lastCall).toEqual([
+        { customPrompt: later, screenshotPrompt: '', notes: { ...NO_NOTES, interview: later } },
+    ]);
     expect(button('Context')).toBeTruthy();
 });
 
@@ -84,7 +86,7 @@ it('each kind of call has notes of its own, and all unsaved texts are saved toge
     type('About you', 'Me');
     await click('Save');
     const notes = { ...NO_NOTES, interview: 'Another job', sales: 'Our prices' };
-    expect(vi.mocked(updateSettings).mock.lastCall).toEqual([{ customPrompt: 'Me', notes }]);
+    expect(vi.mocked(updateSettings).mock.lastCall).toEqual([{ customPrompt: 'Me', screenshotPrompt: '', notes }]);
     expect(button('Context')).toBeTruthy();
     // The dot of the kinds that have some.
     expect(screen.getAllByRole('radio', { name: /has notes/ })).toHaveLength(2);
@@ -99,4 +101,16 @@ it('is saved again once a text is as it was before', async () => {
     type('Only for a job interview', '');
     expect(button('Context')).toBeTruthy();
     expect(button('Save').disabled).toBe(true);
+});
+
+it('the instruction for screenshots is one for every kind of call', async () => {
+    setState({ settings: { ...settings, screenshotPrompt: 'Only the code' } });
+    await open('Context');
+    expect(field('For screenshots').value).toBe('Only the code');
+    type('For screenshots', 'Only the code, in Python');
+    await choose('Exam');
+    expect(field('For screenshots').value).toBe('Only the code, in Python');
+    await click('Save');
+    expect(vi.mocked(updateSettings).mock.lastCall).toEqual([{ customPrompt: '', screenshotPrompt: 'Only the code, in Python', notes: NO_NOTES }]);
+    expect(button('Context')).toBeTruthy();
 });

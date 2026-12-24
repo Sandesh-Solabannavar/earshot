@@ -21,7 +21,7 @@ it('restores the defaults only after confirming, and Restore says that About you
     await open('Your data');
     await click('Restore default settings');
     expect(
-        screen.getByText(/General.*Shortcuts.*listened to.*speech language.*kind of call.*empties About you and the notes.*keys.*stay/)
+        screen.getByText(/General.*Shortcuts.*listened to.*speech language.*kind of call.*empties About you, the notes.*for screenshots.*keys.*stay/)
     ).toBeTruthy();
     expect(restoreDefaults).not.toHaveBeenCalled();
     // The safe choice has the focus.

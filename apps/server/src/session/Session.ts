@@ -29,7 +29,7 @@ import * as History from '../storage/History.ts';
 import { JsonFiles } from '../storage/jsonFile.ts';
 import * as Settings from '../storage/Settings.ts';
 import { type ConversationEvent, makeConversation } from './conversation.ts';
-import { recapPrompt, shorterPrompt, systemPrompt } from './prompts.ts';
+import { recapPrompt, screenshotQuestion, shorterPrompt, systemPrompt } from './prompts.ts';
 
 const MAX_OWN_WORDS = 10;
 const MAX_HEARD = 30;
@@ -135,6 +135,8 @@ interface Current {
     /** How the start ended. */
     readonly started: Deferred.Deferred<void, AppError>;
     conversation: Effect.Success<ReturnType<typeof makeConversation>> | undefined;
+    /** What the user wrote for screenshots, as it was at the start. */
+    screenshotPrompt: string;
     /** Not sent yet, in the order it was said. */
     lines: ReadonlyArray<Line>;
     /** What is being answered now. */
@@ -246,6 +248,7 @@ const make = Effect.gen(function* () {
         const saved = yield* settings.get;
         const { defaultModel, fallbackModel, profile, hearNames, onlyWhenAsked, audioMode, language, transcriptionProvider } = saved;
         const context = Settings.contextOf(saved, profile);
+        session.screenshotPrompt = saved.screenshotPrompt;
         yield* Settings.checkPromptSize(context);
         const { choice, reason } = yield* choose(defaultModel, fallbackModel);
         const { provider: id, model, effort } = choice;
@@ -383,6 +386,7 @@ const make = Effect.gen(function* () {
             scope: Scope.makeUnsafe(),
             started: Deferred.makeUnsafe(),
             conversation: undefined,
+            screenshotPrompt: '',
             lines: [],
             question: { question: '', kind: 'question' },
             answerId: undefined,
@@ -408,10 +412,12 @@ const make = Effect.gen(function* () {
     yield* Effect.addFinalizer(() => Effect.suspend(() => (current ? Scope.close(current.scope, Exit.void) : Effect.void)));
 
     const noSession = new AppError({ message: 'No session is running.' });
-    const ask: Session['Service']['ask'] = Effect.fn('Session.ask')(function* ({ text, jpeg, source }) {
+    const ask: Session['Service']['ask'] = Effect.fn('Session.ask')(function* (question) {
         // Words said while it starts are kept.
         if (!current?.conversation) return yield* noSession;
-        const { conversation, lines } = current;
+        const { jpeg, source } = question;
+        const { conversation, lines, screenshotPrompt } = current;
+        const text = source === 'screen' ? screenshotQuestion(question.text, screenshotPrompt) : question.text;
         // Both before the question is sent. Afterwards there can be new words, a new error or no session any more.
         current.lines = [];
         if (state.isError) showStatus(state.status, MESSAGES[state.status]);

@@ -9,6 +9,7 @@ export const settings: Settings = {
     hasKey: { openai: true, groq: false },
     customPrompt: '',
     notes: NO_NOTES,
+    screenshotPrompt: '',
     profile: 'interview',
     language: 'en',
     imageQuality: 'low',
