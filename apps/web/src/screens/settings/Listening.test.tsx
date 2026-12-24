@@ -39,7 +39,7 @@ it('without a key Start is off and Home says what to do', async () => {
     await click('Close');
     expect(button('Start session').disabled).toBe(false);
     expect(screen.getByText('Groq key saved for listening')).toBeTruthy();
-    expect(screen.queryByRole('button', { name: /^Add/ })).toBe(null);
+    expect(screen.queryByRole('button', { name: /^Add .* key/ })).toBe(null);
 });
 
 it('empties the key field only when the key was saved, and never keeps the key in the store', async () => {

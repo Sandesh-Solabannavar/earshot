@@ -18,10 +18,19 @@ type FileContent = { readonly [key: string]: unknown } | null;
 // The custom context goes to a CLI as one argument, which Linux limits to 128 KiB.
 const MAX_PROMPT_BYTES = 100_000;
 
+/** What the user wrote for a kind of call. The notes for the other kinds never leave the settings. */
+export const contextOf = ({ customPrompt, notes }: Pick<Contracts.Settings, 'customPrompt' | 'notes'>, profile: Contracts.Profile) =>
+    // Without the line between them, a job post would read as if it were about the user.
+    notes[profile].trim() ? `${customPrompt}\n\nWhat the user wrote for this call:\n${notes[profile]}` : customPrompt;
+
 /** Also needed for a context that was saved by versions before 0.0.1, which has no limit. */
-export const checkPromptSize = (customPrompt: string) =>
-    Buffer.byteLength(customPrompt) > MAX_PROMPT_BYTES
-        ? Effect.fail(new Contracts.AppError({ message: 'The custom context is over the limit of 100,000 bytes. Shorten it and save again.' }))
+export const checkPromptSize = (context: string) =>
+    Buffer.byteLength(context) > MAX_PROMPT_BYTES
+        ? Effect.fail(
+              new Contracts.AppError({
+                  message: 'About you and the notes for one kind of call are together over the limit of 100,000 bytes. Shorten them and save again.',
+              })
+          )
         : Effect.void;
 
 const KEY_FIELDS = { openai: 'openaiKey', groq: 'groqApiKey' } as const;
@@ -29,6 +38,7 @@ const KEY_FIELDS = { openai: 'openaiKey', groq: 'groqApiKey' } as const;
 const CLAUDE_NAMES = { sonnet: 'claude-sonnet-5-6', opus: 'claude-opus-5-6', haiku: 'claude-haiku-5-5' };
 const DEFAULT_PREFERENCES = {
     customPrompt: '',
+    notes: Contracts.NO_NOTES,
     profile: 'interview',
     language: 'en-US',
     imageQuality: 'medium',
@@ -79,6 +89,7 @@ function oldModel(config: FileContent): Contracts.ModelChoice {
 
 function toSettings(config: FileContent, preferences: FileContent, credentials: FileContent, keybinds: FileContent): Contracts.Settings {
     const { fields } = Contracts.Settings;
+    const notes: { readonly [key: string]: unknown } = Predicate.isObject(preferences?.notes) ? preferences.notes : {};
     return {
         onboarded: validOr(fields.onboarded, config?.onboarded, false),
         defaultModel: validOr(fields.defaultModel, config?.defaultModel, oldModel(config)),
@@ -86,6 +97,7 @@ function toSettings(config: FileContent, preferences: FileContent, credentials: 
         transcriptionProvider: validOr(fields.transcriptionProvider, config?.transcriptionProvider, 'openai'),
         hasKey: { openai: keyIn(credentials, 'openai') !== null, groq: keyIn(credentials, 'groq') !== null },
         customPrompt: validOr(fields.customPrompt, preferences?.customPrompt, DEFAULT_PREFERENCES.customPrompt),
+        notes: Record.map(Contracts.NO_NOTES, (none, profile) => validOr(Schema.String, notes[profile], none)),
         profile: validOr(fields.profile, preferences?.selectedProfile, DEFAULT_PREFERENCES.profile),
         language: validOr(fields.language, preferences?.selectedLanguage, DEFAULT_PREFERENCES.language),
         imageQuality: validOr(fields.imageQuality, preferences?.selectedImageQuality, DEFAULT_PREFERENCES.imageQuality),
@@ -124,7 +136,10 @@ const make = Effect.gen(function* () {
 
     const update = Effect.fn('Settings.update')(
         function* (patch: Contracts.SettingsPatch) {
-            yield* checkPromptSize(patch.customPrompt ?? '');
+            if (patch.customPrompt !== undefined || patch.notes) {
+                const { customPrompt, notes } = { ...(yield* load), ...patch };
+                for (const profile of Contracts.Profile.literals) yield* checkPromptSize(contextOf({ customPrompt, notes }, profile));
+            }
             const { onboarded, defaultModel, fallbackModel, transcriptionProvider, keybinds, profile, language, imageQuality, opacity, ...sameName } =
                 patch;
             yield* keepConfigVersion;

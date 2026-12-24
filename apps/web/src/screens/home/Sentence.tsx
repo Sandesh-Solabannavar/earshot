@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu.tsx';
 import { updateSettings } from '../../client.ts';
 import { useStore } from '../../store.ts';
-import { AUDIO_MODES, choiceName, PROFILES } from '../../view.ts';
+import { articleOf, AUDIO_MODES, choiceName, PROFILES } from '../../view.ts';
 import { ModelPicker } from '../ModelPicker.tsx';
 import type { SettingsTarget } from '../settings/SettingsDialog.tsx';
 
@@ -52,7 +52,7 @@ export function Sentence({ settings, onSettings }: { settings: Settings; onSetti
 
     return (
         <div className="text-[33px] leading-[1.52] font-semibold tracking-[-0.015em] text-soft in-data-[theme=light]:text-foreground max-md:text-[26px]">
-            Help me in {/^[aeiou]/.test(kind) ? 'an' : 'a'}{' '}
+            Help me in {articleOf(kind)}{' '}
             <Pick text={kind}>
                 {Object.entries(PROFILES).map(([id, name]) => (
                     <Choice key={id} isChosen={id === profile} onChoose={() => updateSettings({ profile: id as Profile })}>

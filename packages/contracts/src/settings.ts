@@ -5,6 +5,8 @@ import { ModelChoice } from './provider.ts';
 export const Profile = Schema.Literals(['interview', 'sales', 'meeting', 'presentation', 'negotiation', 'exam']);
 export type Profile = typeof Profile.Type;
 
+export const NO_NOTES: Record<Profile, string> = { interview: '', sales: '', meeting: '', presentation: '', negotiation: '', exam: '' };
+
 export const HotkeyAction = Schema.Literals([
     'moveUp',
     'moveDown',
@@ -49,7 +51,10 @@ export const Settings = Schema.Struct({
     fallbackModel: Schema.NullOr(ModelChoice),
     transcriptionProvider: Schema.Literals(['openai', 'groq']),
     hasKey: Schema.Struct({ openai: Schema.Boolean, groq: Schema.Boolean }),
+    /** About the user, for every call. */
     customPrompt: Schema.String,
+    /** Only for calls of one kind. */
+    notes: Schema.Record(Profile, Schema.String),
     profile: Profile,
     language: Schema.String,
     imageQuality: Schema.Literals(['high', 'medium', 'low']),
@@ -57,7 +62,7 @@ export const Settings = Schema.Struct({
     fontSize: Schema.Finite,
     opacity: Schema.Finite,
     marker: Schema.Boolean,
-    /** Sends names from the custom context to the transcription service. */
+    /** Sends names from what the user wrote for the call to the transcription service. */
     hearNames: Schema.Boolean,
     /** What is heard waits until the user wants an answer. Otherwise each sentence is answered. */
     onlyWhenAsked: Schema.Boolean,

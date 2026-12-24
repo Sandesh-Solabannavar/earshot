@@ -17,10 +17,12 @@ beforeEach(() => {
 });
 afterEach(tearDown);
 
-it('restores the defaults only after confirming, and Restore says that About you is emptied', async () => {
+it('restores the defaults only after confirming, and Restore says that About you and the notes are emptied', async () => {
     await open('Your data');
     await click('Restore default settings');
-    expect(screen.getByText(/General.*Shortcuts.*listened to.*speech language.*kind of call.*empties About you.*keys.*stay/)).toBeTruthy();
+    expect(
+        screen.getByText(/General.*Shortcuts.*listened to.*speech language.*kind of call.*empties About you and the notes.*keys.*stay/)
+    ).toBeTruthy();
     expect(restoreDefaults).not.toHaveBeenCalled();
     // The safe choice has the focus.
     expect(document.activeElement).toBe(button('Keep'));
@@ -42,6 +44,7 @@ it.each([
     vi.mocked(eraseAll).mockResolvedValueOnce(false);
     await open('Context');
     type('About you', 'Not saved');
+    type('Only for a job interview', 'Not saved');
     await click('Your data');
     await click(name);
     await click(yes);
@@ -50,13 +53,14 @@ it.each([
     await click(yes);
     await click('Context');
     expect(field('About you').value).toBe('');
+    expect(field('Only for a job interview').value).toBe('');
 });
 
 it('on Windows names both sign-ins that go with the rest', async () => {
     Object.assign(window.desktop!, { isWindows: true });
     await open('Your data');
     await click('Delete everything');
-    expect(screen.getByText(/About you and this app's Codex and Antigravity sign-ins\. Then the app closes/)).toBeTruthy();
+    expect(screen.getByText(/About you, your notes and this app's Codex and Antigravity sign-ins\. Then the app closes/)).toBeTruthy();
 });
 
 it('deletes all data only after confirming, and then quits', async () => {

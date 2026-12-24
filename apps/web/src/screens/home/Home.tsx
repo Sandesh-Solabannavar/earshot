@@ -1,11 +1,11 @@
 import type { ProviderInfo, SearchHit, SessionRecord, Settings } from '@earshot/contracts';
-import { AudioLines, Check, CircleAlert } from 'lucide-react';
+import { AudioLines, Check, CircleAlert, Plus } from 'lucide-react';
 import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { deleteSession, getSession, loadUsage, searchCalls } from '../../client.ts';
 import { Keys } from '../../Keys.tsx';
 import { setState, useStore } from '../../store.ts';
-import { describeUsage, SERVICES } from '../../view.ts';
+import { articleOf, describeUsage, PROFILES, SERVICES } from '../../view.ts';
 import type { SettingsTarget } from '../settings/SettingsDialog.tsx';
 import { WindowStrip } from '../WindowStrip.tsx';
 import { PastCall } from './PastCall.tsx';
@@ -29,11 +29,15 @@ const Warning = ({ children }: { children: ReactNode }) => (
     </div>
 );
 
-const Missing = ({ label, onClick }: { label: ReactNode; onClick: () => void }) => (
+const LinkButton = ({ label, onClick }: { label: ReactNode; onClick: () => void }) => (
+    <Button variant="link" className="h-auto shrink p-0 text-left text-base whitespace-normal underline" onClick={onClick}>
+        {label}
+    </Button>
+);
+
+const Missing = (props: { label: ReactNode; onClick: () => void }) => (
     <Warning>
-        <Button variant="link" className="h-auto shrink p-0 text-left text-base whitespace-normal underline" onClick={onClick}>
-            {label}
-        </Button>
+        <LinkButton {...props} />
     </Warning>
 );
 
@@ -76,6 +80,7 @@ function Readiness({ settings, onSettings }: { settings: Settings; onSettings: O
     const service = SERVICES[settings.transcriptionProvider];
     const hasKey = settings.hasKey[settings.transcriptionProvider];
     const taken = Object.values(settings.keybinds).filter(keybind => takenKeys.includes(keybind));
+    const kind = PROFILES[settings.profile].toLowerCase();
     const problem = error || (session.isError ? session.message : '');
 
     return (
@@ -115,6 +120,17 @@ function Readiness({ settings, onSettings }: { settings: Settings; onSettings: O
                     onClick={() => onSettings({ page: 'shortcuts' })}
                 />
             )}
+            {!problem &&
+                (settings.notes[settings.profile].trim() ? (
+                    <Ready>
+                        Answers use {settings.customPrompt.trim() && 'About you and '}your {kind} notes
+                    </Ready>
+                ) : (
+                    <div className="flex items-center gap-2.5">
+                        <Plus aria-hidden className="size-4.5 shrink-0" />
+                        <LinkButton label={`Add notes for ${articleOf(kind)} ${kind}`} onClick={() => onSettings({ page: 'context' })} />
+                    </div>
+                ))}
         </div>
     );
 }

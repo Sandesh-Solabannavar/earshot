@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button.tsx';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog.tsx';
 import { eraseAll } from '../../client.ts';
 import { useStore } from '../../store.ts';
-import { Context, type OnDraft } from './Context.tsx';
+import { Context, type Draft, isUnsaved, type OnDraft } from './Context.tsx';
 import { type Dragged, General, type OnDrag } from './General.tsx';
 import { Listening } from './Listening.tsx';
 import { Providers } from './Providers.tsx';
@@ -44,8 +44,7 @@ export function SettingsDialog({
     onClose: () => void;
     dragged: Dragged;
     onDrag: OnDrag;
-    /** The unsaved text of About you, or null. */
-    draft: string | null;
+    draft: Draft;
     onDraft: OnDraft;
 }) {
     const { isConnected, error } = useStore();
@@ -64,7 +63,7 @@ export function SettingsDialog({
         setErasing(true);
         const isErased = await eraseAll();
         if (isErased) {
-            onDraft(() => null);
+            onDraft(() => ({}));
             window.desktop?.quit();
         } else setErasing(false);
         return isErased;
@@ -111,7 +110,7 @@ export function SettingsDialog({
                                 <Icon />
                                 <span>
                                     {name}
-                                    {id === 'context' && draft !== null && <span className="text-[13px] font-normal"> (not saved)</span>}
+                                    {id === 'context' && isUnsaved(draft, settings) && <span className="text-[13px] font-normal"> (not saved)</span>}
                                 </span>
                             </Button>
                         ))}
@@ -133,7 +132,7 @@ export function SettingsDialog({
                             {page === 'context' && <Context settings={settings} draft={draft} onDraft={onDraft} />}
                             {page === 'shortcuts' && <Shortcuts keybinds={settings.keybinds} />}
                             {page === 'data' && (
-                                <YourData eraseKeys={settings.keybinds.emergencyErase} onRestored={() => onDraft(() => null)} onErase={erase} />
+                                <YourData eraseKeys={settings.keybinds.emergencyErase} onRestored={() => onDraft(() => ({}))} onErase={erase} />
                             )}
                         </fieldset>
                     </div>

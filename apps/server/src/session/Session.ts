@@ -229,9 +229,10 @@ const make = Effect.gen(function* () {
     });
 
     const open = Effect.fn('Session.open')(function* (session: Current) {
-        const { defaultModel, fallbackModel, profile, customPrompt, hearNames, onlyWhenAsked, audioMode, language, transcriptionProvider } =
-            yield* settings.get;
-        yield* Settings.checkPromptSize(customPrompt);
+        const saved = yield* settings.get;
+        const { defaultModel, fallbackModel, profile, hearNames, onlyWhenAsked, audioMode, language, transcriptionProvider } = saved;
+        const context = Settings.contextOf(saved, profile);
+        yield* Settings.checkPromptSize(context);
         const { choice, reason } = yield* choose(defaultModel, fallbackModel);
         const { provider: id, model, effort } = choice;
         const provider = providers.get(id);
@@ -244,7 +245,7 @@ const make = Effect.gen(function* () {
             createdAt,
             lastUpdated: createdAt,
             profile,
-            customPrompt: customPrompt || null,
+            customPrompt: context || null,
             provider: id,
             model,
             conversationHistory: [],
@@ -340,7 +341,7 @@ const make = Effect.gen(function* () {
             model,
             effort,
             fallback,
-            systemPrompt: systemPrompt(profile, customPrompt, onlyWhenAsked),
+            systemPrompt: systemPrompt(profile, context, onlyWhenAsked),
             onEvent: handle,
         }).pipe(
             Scope.provide(session.scope),
@@ -357,7 +358,7 @@ const make = Effect.gen(function* () {
             // It stays until the first question.
             const message = reason ? `${reason} ${FALLBACK_ANSWERS}` : MESSAGES.listening;
             showState({ ...IDLE, status: 'listening', message, startedAt, provider: id, model });
-            const names = hearNames ? namesIn(customPrompt) : [];
+            const names = hearNames ? namesIn(context) : [];
             yield* SubscriptionRef.set(running, { audioMode, language, transcriptionProvider, onlyWhenAsked, names });
             yield* Deferred.succeed(session.started, undefined);
         }).pipe(Effect.uninterruptible, atomic);

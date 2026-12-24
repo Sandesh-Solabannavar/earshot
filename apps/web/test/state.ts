@@ -1,4 +1,4 @@
-import { DEFAULT_KEYBINDS, type SessionState, type SessionSummary, type Settings } from '@earshot/contracts';
+import { DEFAULT_KEYBINDS, NO_NOTES, type SessionState, type SessionSummary, type Settings } from '@earshot/contracts';
 
 /** With everything a start needs. */
 export const settings: Settings = {
@@ -8,6 +8,7 @@ export const settings: Settings = {
     transcriptionProvider: 'openai',
     hasKey: { openai: true, groq: false },
     customPrompt: '',
+    notes: NO_NOTES,
     profile: 'interview',
     language: 'en',
     imageQuality: 'low',
