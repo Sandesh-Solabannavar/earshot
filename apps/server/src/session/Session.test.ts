@@ -22,6 +22,7 @@ import { JsonFiles } from '../storage/jsonFile.ts';
 import type { SoundTest } from '../speech/SoundTest.ts';
 import type { Summary } from './Summary.ts';
 import * as Settings from '../storage/Settings.ts';
+import { screenshotQuestion } from './prompts.ts';
 import * as Session from './Session.ts';
 
 const jpeg = new Uint8Array([1]);
@@ -571,6 +572,33 @@ it.effect(
                 const { conversationHistory, screenAnalysisHistory } = yield* readRecord(folder);
                 assert.deepStrictEqual(conversationHistory, []);
                 assert.deepStrictEqual(screenAnalysisHistory, [{ timestamp: 0, prompt: 'Solve this', response: '42', model: 'claude-sonnet-5-6' }]);
+            })
+        );
+    })
+);
+
+it.effect(
+    'only a screenshot goes with the instruction for screenshots, as it was when the session started',
+    withFolder(folder => {
+        const { provider, asked } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                const { update } = yield* Settings.Settings;
+                yield* update({ screenshotPrompt: 'Only the code' });
+                yield* session.start;
+                yield* update({ screenshotPrompt: 'Only in German' });
+                yield* ask('What is a process?');
+                yield* session.stop;
+                yield* session.start;
+                yield* ask('Solve this', { jpeg, source: 'screen' });
+                yield* update({ screenshotPrompt: '' });
+                yield* session.stop;
+                yield* session.start;
+                yield* ask('Solve this', { jpeg, source: 'screen' });
+                assert.deepStrictEqual(asked, ['What is a process?', screenshotQuestion('Solve this', 'Only in German'), 'Solve this']);
             })
         );
     })

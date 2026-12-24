@@ -15,7 +15,7 @@ Earshot is a desktop app for Windows and Linux. During a call it turns the speec
 - **Hears the call and, if you want, your microphone.** Works with any call app, because it uses the sound of the computer.
 - **Answers every sentence, or only when you ask.** With **Answer only when I ask** in Settings, one shortcut answers what was just said.
 - **Shorter and Recap.** Below each answer, one button makes it shorter and one gives you the main points of the call so far.
-- **Sees your screen when you ask.** One shortcut takes a screenshot and explains or solves what is on it.
+- **Sees your screen when you ask.** One shortcut takes a screenshot and explains or solves what is on it. You can say how, such as only the code, in Python.
 - **Stays out of the way.** The bar stays on top and lets clicks through. On Windows it is hidden from screen sharing. On Linux it is not.
 - **Knows your background.** Add your CV for every call, and notes of their own for each kind of call, such as the job post for an interview.
 - **Keeps past calls** on your computer, and finds them by the words in their questions and answers. **Copy call** copies a whole one as text.
@@ -66,7 +66,7 @@ You can change all of them in Settings. The app tells you there and on Home when
 ## Your data
 
 - Settings, your notes, keys and past calls are in the folder `.config/earshot` in your user folder, and are not encrypted. Past calls are in the database `sessions.sqlite`, the rest are plain files.
-- The sound goes to OpenAI or Groq. The text, your notes and the screenshots go to the AI you picked. Of your notes these are **About you** and those for the kind of call you chose, never those for another kind. They are also saved with the past call. The app also asks GitHub whether there is a new version. Nothing else leaves your computer.
+- The sound goes to OpenAI or Groq. The text, your notes and the screenshots go to the AI you picked. Of your notes these are **About you** and those for the kind of call you chose, never those for another kind. They are also saved with the past call. What you wrote **For screenshots** goes with each screenshot, and is saved with it in the past call. The app also asks GitHub whether there is a new version. Nothing else leaves your computer.
 - **Test the sound** on Home listens for up to 10 seconds, and sends that sound to OpenAI or Groq as in a call. It shows the text, but does not save it or send it to the AI you picked.
 - With **Answer only when I ask** in Settings, the sound still goes to OpenAI or Groq. The text waits in memory, and goes to the AI you picked with your next question. Only then is it also saved in the past call. **Recap** sends it too, but leaves it waiting.
 - What **Shorter** and **Recap** give you is saved with the past call like every answer.

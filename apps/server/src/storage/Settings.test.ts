@@ -25,6 +25,7 @@ const DEFAULTS: SettingsContract = {
     hasKey: { openai: false, groq: false },
     customPrompt: '',
     notes: NO_NOTES,
+    screenshotPrompt: '',
     profile: 'interview',
     language: 'en-US',
     imageQuality: 'medium',
@@ -403,6 +404,24 @@ it.effect(
 );
 
 it.effect(
+    'keeps the instruction for screenshots, and refuses one over 2,000 characters',
+    withSettings(folder =>
+        Effect.gen(function* () {
+            const settings = yield* Settings.Settings;
+            save(folder, 'preferences.json', '{"screenshotPrompt":5}');
+            assert.strictEqual((yield* settings.get).screenshotPrompt, '');
+            const longest = 'a'.repeat(2000);
+            yield* settings.update({ screenshotPrompt: longest });
+            const error = yield* Effect.flip(settings.update({ screenshotPrompt: `${longest}a`, customPrompt: 'About me' }));
+            assert.include(error.message, '2,000 characters');
+            assert.notInclude(error.message, 'aaa');
+            const afterRestart = Effect.flatMap(Settings.Settings, ({ get }) => get).pipe(Effect.provide(layerFor(folder)));
+            assert.deepStrictEqual(yield* afterRestart, { ...DEFAULTS, screenshotPrompt: longest });
+        })
+    )
+);
+
+it.effect(
     'two updates at the same time both survive',
     withSettings(() =>
         Effect.gen(function* () {
@@ -447,6 +466,7 @@ it.effect(
                 ...kept,
                 customPrompt: 'About me',
                 notes: { ...NO_NOTES, sales: 'Our prices' },
+                screenshotPrompt: 'Only the code',
                 profile: 'exam',
                 language: 'de-DE',
                 imageQuality: 'low',

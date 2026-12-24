@@ -85,6 +85,17 @@ export const SCREENSHOT_PROMPT = `Look at this picture of the screen and solve w
 - A question with choices: the right choice and why it is right.
 - Anything else: answer what the page asks, or explain what matters on it.`;
 
+/** `own` is what the user wrote for every screenshot. */
+export const screenshotQuestion = (text: string, own: string) =>
+    own.trim()
+        ? `${text}
+
+The user wrote this about how to answer a screenshot. It goes before everything said above and earlier about what to write and in which form. Pass over a part that does not fit this screen, such as a wish for code when nothing is to be programmed. The rule against invented facts stays.
+-----
+${own}
+-----`
+        : text;
+
 export const BOLD_RULE = `**Bold** marks the words to say first. Bold only a few words, at most one phrase in a sentence, never a whole paragraph.`;
 
 export const FACT_RULE = `Never invent facts about the user, their company or their product: no made-up employers, names, numbers, dates, prices, past projects, results, plans or reasons, also not in vague words. Those in the examples are not the user's. Take them only from what the user wrote about themselves, the call or the screen. When one is missing, say something true that does not need it, such as how the user works or thinks, or a question back. Do not claim either that the user never did something. The others hear every word, so never say that something was not mentioned or shared, or that you do not want to guess or invent it. Leave no placeholder like [name]. General knowledge is fine.`;

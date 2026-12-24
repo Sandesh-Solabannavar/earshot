@@ -59,6 +59,8 @@ export const Settings = Schema.Struct({
     customPrompt: Schema.String,
     /** Only for calls of one kind. */
     notes: Schema.Record(Profile, Schema.String),
+    /** How to answer a screenshot, in every call. */
+    screenshotPrompt: Schema.String,
     profile: Profile,
     language: Schema.String,
     imageQuality: Schema.Literals(['high', 'medium', 'low']),
