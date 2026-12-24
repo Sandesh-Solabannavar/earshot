@@ -12,22 +12,28 @@ import * as Stream from 'effect/Stream';
 import { atomic, Session, type SessionConfig } from '../session/Session.ts';
 import { Settings } from '../storage/Settings.ts';
 import { LocalSpeech } from './LocalSpeech.ts';
-import { makeSegmenter } from './segmenter.ts';
+import { isQuestion } from './question.ts';
+import { makeSegmenter, type Piece } from './segmenter.ts';
 import { makeChunker, SystemAudio } from './SystemAudio.ts';
 import { checkTranscriber, openTranscriber } from './transcriber.ts';
 
 // Each source has these for itself. When more sentences wait, the oldest ones are dropped: their answers would come far too late.
 const MAX_TRANSCRIPTIONS = 4;
 const MAX_WAITING = 16;
-/** With the marks of Chinese, Japanese and Arabic. Groq often leaves them out in Japanese and Chinese, where a last word such as か or 吗 shows it too. */
-const QUESTION = /[?？؟]|[か吗嗎呢][。.]?$/;
+/** Longer than it takes to know whether the speaker goes on, unless the sound breaks off. */
+const GOES_ON_LIMIT = '2 seconds';
+/** So long a question waits for its rest. Then it is asked, also while the others go on talking. */
+const MAX_HOLD_MS = 10_000;
 /** A typed question or a screenshot goes without what takes longer to turn into text. */
 const HEARD_LIMIT = '3 seconds';
 
 interface Sentence {
     /** Without it, `use` only waits for its turn. */
     pcm?: Uint8Array | undefined;
-    use: (text: string) => Effect.Effect<unknown, AppError>;
+    /** Only when `use` has to know it. */
+    readonly goesOn?: Piece['goesOn'] | undefined;
+    /** The text is empty when nothing was understood. */
+    readonly use: (text: string, goesOn: boolean) => Effect.Effect<unknown, AppError>;
 }
 
 export class Listener extends Context.Service<
@@ -85,10 +91,20 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
             const { audioMode, answerTo } = config;
             const clock = yield* Clock.Clock;
             const transcribe = yield* openTranscriber(services, config, transcriptionUrl);
-            const useSpoken = (text: string) =>
-                answerTo === 'everything' || (answerTo === 'questions' && QUESTION.test(text))
-                    ? session.ask({ text, source: 'speech' })
-                    : session.addHeard(text);
+            /** A question whose rest is still being said. The next sentence always comes, so it never stays here. */
+            let held: { readonly text: string; readonly since: number } | undefined;
+            const useSpoken = (text: string, goesOn: boolean) =>
+                Effect.suspend(() => {
+                    const whole = [held?.text, text].filter(Boolean).join(' ');
+                    if (!whole) return Effect.void;
+                    const now = clock.currentTimeMillisUnsafe();
+                    const since = held?.since ?? now;
+                    held = undefined;
+                    if (answerTo === 'asked' || (answerTo === 'questions' && !isQuestion(whole))) return session.addHeard(whole);
+                    if (!goesOn || now - since >= MAX_HOLD_MS) return session.ask({ text: whole, source: 'speech' });
+                    held = { text: whole, since };
+                    return Effect.void;
+                });
             // Ended together, so that nothing is transcribed any more while the recorder still ends.
             const tasks: Effect.Effect<void>[] = [];
 
@@ -110,52 +126,63 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                 tasks.push(
                     Stream.fromQueue(queue).pipe(
                         Stream.mapEffect(
-                            Effect.fnUntraced(function* ({ pcm, use }) {
-                                if (!pcm) return { use, result: Result.succeed(null) };
+                            Effect.fnUntraced(function* ({ pcm, goesOn, use }) {
+                                if (!pcm) return { use, result: Result.succeed(''), goesOn: false };
                                 waiting.shift();
-                                return { use, result: yield* Effect.result(transcribe(pcm)) };
+                                const result = yield* Effect.result(transcribe(pcm));
+                                const isKnown = goesOn && (yield* Effect.timeoutOption(Deferred.await(goesOn), GOES_ON_LIMIT));
+                                return { use, result, goesOn: isKnown ? Option.getOrElse(isKnown, () => false) : false };
                             }),
                             { concurrency: MAX_TRANSCRIPTIONS }
                         ),
-                        Stream.runForEach(({ use, result }) => {
-                            if (Result.isFailure(result)) return inSession(config, session.report(result.failure.message));
-                            return result.success === '' ? Effect.void : inSession(config, use(result.success ?? ''));
-                        })
+                        Stream.runForEach(({ use, result, goesOn }) =>
+                            inSession(
+                                config,
+                                Result.isFailure(result)
+                                    ? // A question that was held hides the message.
+                                      Effect.ensuring(use('', goesOn), session.report(result.failure.message))
+                                    : use(result.success, goesOn)
+                            )
+                        )
                     )
                 );
                 return (sentence: Sentence) => {
                     if (sentence.pcm) waiting.push(sentence);
                     // Only the sound: a request between the sentences keeps its place.
-                    if (waiting.length > MAX_WAITING) Object.assign(waiting.shift()!, { pcm: undefined, use: () => Effect.void });
+                    if (waiting.length > MAX_WAITING) waiting.shift()!.pcm = undefined;
                     Queue.offerUnsafe(queue, sentence);
                 };
             });
             /** One for both sources when not everything is answered: what was said stays in order, and a request waits for all of it. */
             const addShared = answerTo !== 'everything' ? yield* makeQueue : undefined;
             /** The sources whose sentence a request ends. */
-            const sources: { readonly cut: () => Uint8Array | null; readonly add: (pcm: Uint8Array | null) => void }[] = [];
+            const sources: { readonly cut: () => Piece | null; readonly add: (piece: Piece | null) => void }[] = [];
 
             /** Gives a function that takes the chunks of one source. */
             const hear = Effect.fnUntraced(function* (use: Sentence['use'], isOwn: boolean) {
-                const isQuestion = use === useSpoken;
+                const isAsked = use === useSpoken;
                 // Only where the questions come from: the user's own voice would hide that the call is silent.
-                const segment = makeSegmenter(isQuestion ? isSpeech => Queue.offerUnsafe(speech, isSpeech) : undefined);
+                const segment = makeSegmenter(isAsked ? isSpeech => Queue.offerUnsafe(speech, isSpeech) : undefined);
                 const addSentence = addShared ?? (yield* makeQueue);
-                const add = (pcm: Uint8Array | null) => {
-                    if (!pcm) return;
+                const add = (piece: Piece | null) => {
+                    if (!piece) return;
                     const timestamp = clock.currentTimeMillisUnsafe();
                     // Kept last: a question hides the message about a save that failed.
-                    addSentence({ pcm, use: text => Effect.ensuring(use(text), session.keep({ timestamp, isOwn, text })) });
+                    addSentence({
+                        pcm: piece.pcm,
+                        goesOn: isAsked && answerTo !== 'asked' ? piece.goesOn : undefined,
+                        use: (text, goesOn) => Effect.ensuring(use(text, goesOn), text ? session.keep({ timestamp, isOwn, text }) : Effect.void),
+                    });
                 };
-                if (isQuestion || addShared) sources.push({ cut: () => segment(), add });
+                if (isAsked || addShared) sources.push({ cut: () => segment(), add });
                 return (chunk: Uint8Array) => add(segment(chunk));
             });
             const endSentences = () =>
                 sources
-                    .map(({ cut, add }) => ({ pcm: cut(), add }))
+                    .map(({ cut, add }) => ({ piece: cut(), add }))
                     // All end now, so the longest one began first.
-                    .sort((one, other) => (other.pcm?.length ?? 0) - (one.pcm?.length ?? 0))
-                    .forEach(({ pcm, add }) => add(pcm));
+                    .sort((one, other) => (other.piece?.pcm.length ?? 0) - (one.piece?.pcm.length ?? 0))
+                    .forEach(({ piece, add }) => add(piece));
             answerNow = () => {
                 endSentences();
                 addShared?.({ use: () => session.answerHeard });
@@ -186,7 +213,7 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
 
             if (audioMode !== 'speaker_only') {
                 const cut = makeChunker();
-                const hearChunk = yield* hear(audioMode === 'both' ? session.addOwnWords : useSpoken, true);
+                const hearChunk = yield* hear(audioMode === 'both' ? text => (text ? session.addOwnWords(text) : Effect.void) : useSpoken, true);
                 // Half a sample at the end would shift everything after it.
                 hearMicrophone = pcm => cut(pcm.subarray(0, pcm.length - (pcm.length % 2))).forEach(hearChunk);
             }

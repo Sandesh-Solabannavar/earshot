@@ -1,5 +1,9 @@
 import { assert, describe, it } from '@effect/vitest';
-import { makeSegmenter } from './segmenter.ts';
+import * as Deferred from 'effect/Deferred';
+import * as Effect from 'effect/Effect';
+import * as Exit from 'effect/Exit';
+import * as Option from 'effect/Option';
+import { makeSegmenter, type Piece } from './segmenter.ts';
 import { makeWav } from './transcribe.ts';
 
 const FRAME_16K = 1600 * 2; // bytes in 0.1 s after resampling
@@ -13,14 +17,30 @@ function frame(level: number) {
 function collect() {
     const push = makeSegmenter();
     const segments: Uint8Array[] = [];
-    const add = (chunk: Uint8Array) => {
-        const segment = push(chunk);
-        if (segment) segments.push(segment);
+    const pieces: Piece[] = [];
+    const add = (chunk?: Uint8Array) => {
+        const piece = push(chunk);
+        if (!piece) return;
+        pieces.push(piece);
+        segments.push(piece.pcm);
     };
     const feed = (level: number, count: number) => {
         for (let i = 0; i < count; i++) add(frame(level));
     };
-    return { segments, add, feed };
+    /** Undefined while nobody can know it. */
+    const goesOn = () =>
+        pieces.map(({ goesOn }) => {
+            const exit = Effect.runSyncExit(
+                Effect.flatten(
+                    Effect.map(
+                        Deferred.poll(goesOn),
+                        Option.getOrElse(() => Effect.succeed(undefined))
+                    )
+                )
+            );
+            return Exit.isSuccess(exit) ? exit.value : assert.fail('it never fails');
+        });
+    return { segments, add, feed, goesOn };
 }
 
 describe('makeSegmenter', () => {
@@ -57,7 +77,7 @@ describe('makeSegmenter', () => {
         for (let i = 0; i < 20; i++) segment(frame(0));
         assert.isNull(segment());
         for (let i = 0; i < 10; i++) assert.isNull(segment(frame(8000)));
-        const length = segment()?.length ?? 0;
+        const length = segment()?.pcm.length ?? 0;
         // 2 quiet frames of lead-in + 10 spoken
         assert.isBelow(Math.abs(length - 12 * FRAME_16K), 100, `got ${length / FRAME_16K} frames`);
         assert.isNull(segment());
@@ -68,6 +88,57 @@ describe('makeSegmenter', () => {
         feed(8000, 650);
         assert.strictEqual(segments.length, 2);
         assert.strictEqual(segments[0]?.length, 300 * FRAME_16K);
+    });
+
+    it('cuts very long speech in its longest gap, and loses nothing', () => {
+        const { segments, feed, goesOn } = collect();
+        feed(8000, 240);
+        feed(0, 1);
+        feed(8000, 20);
+        feed(0, 3);
+        feed(8000, 36);
+        assert.deepStrictEqual(goesOn(), [true]);
+        feed(8000, 30);
+        feed(0, 12);
+        // In the middle of the three quiet frames.
+        assert.deepStrictEqual(
+            segments.map(({ length }) => length / FRAME_16K),
+            [263, 1 + 36 + 30 + 7]
+        );
+        assert.deepStrictEqual(goesOn(), [true, false]);
+    });
+
+    it('gives no piece of silence when very long speech ends right at the limit', () => {
+        const { segments, feed, goesOn } = collect();
+        feed(8000, 296);
+        feed(0, 30);
+        assert.strictEqual(segments.length, 1);
+        assert.deepStrictEqual(goesOn(), [false]);
+    });
+
+    it('tells whether the speaker goes on after a pause', () => {
+        const { add, feed, goesOn } = collect();
+        feed(8000, 10);
+        feed(0, 11);
+        assert.deepStrictEqual(goesOn(), [undefined]);
+        // A click is no speech, and the pause begins again.
+        feed(8000, 1);
+        feed(0, 11);
+        assert.deepStrictEqual(goesOn(), [undefined]);
+        feed(8000, 3);
+        assert.deepStrictEqual(goesOn(), [true]);
+        feed(8000, 5);
+        feed(0, 12);
+        assert.deepStrictEqual(goesOn(), [true, false]);
+
+        // Who asks for the rest does not wait for more.
+        feed(8000, 5);
+        feed(0, 8);
+        add();
+        assert.deepStrictEqual(goesOn(), [true, false, false]);
+        feed(8000, 5);
+        add();
+        assert.deepStrictEqual(goesOn(), [true, false, false, false]);
     });
 
     it('tells with every chunk whether it takes the sound for speech', () => {

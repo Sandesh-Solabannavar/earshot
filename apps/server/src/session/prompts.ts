@@ -102,7 +102,7 @@ export const FACT_RULE = `Never invent facts about the user, their company or th
 
 export const ASKED_RULE = `The user decides when to get an answer. You then get everything that was heard since the last one. Lines with [I said] are the user's own words. Answer only what the others asked or said last. The rest is background.`;
 
-export const QUESTIONS_RULE = `Only questions are sent to you by themselves. With a question you also get what was heard since the last one, in lines with [Heard] and [I said]. Those with [I said] are the user's own words. All of that is background. Answer every question that has no answer yet. Without a question, answer what the others said last.`;
+export const QUESTIONS_RULE = `Only questions, and requests such as "Tell me about...", are sent to you by themselves. With one you also get what was heard since the last one, in lines with [Heard] and [I said]. Those with [I said] are the user's own words. All of that is background. Answer every question and request that has no answer yet. Without any, answer what the others said last.`;
 
 const ANSWER_RULES = { everything: '', questions: QUESTIONS_RULE, asked: ASKED_RULE };
 

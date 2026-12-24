@@ -219,7 +219,9 @@ it('answers every sentence at first, says what waits otherwise, and saves', asyn
     ]);
     screen.getByText(/^Every sentence is answered/);
     await select('What to answer', 'questions');
-    expect(screen.getByText(/^A sentence with a question mark/).textContent).toContain('or until you press Ctrl + Shift + ↵');
+    expect(screen.getByText(/^Questions are answered at once, in English also requests/).textContent).toContain(
+        'or until you press Ctrl + Shift + ↵'
+    );
     await select('What to answer', 'asked');
     expect(screen.getByText(/^What is heard waits until you press/).textContent).toContain('Ctrl + Shift + ↵');
     expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ answerTo: 'questions' }], [{ answerTo: 'asked' }]]);

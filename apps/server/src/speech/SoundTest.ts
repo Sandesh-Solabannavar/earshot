@@ -66,10 +66,10 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                     Stream.map(chunk => segment(chunk)),
                     // What is still being said at the end.
                     Stream.concat(Stream.sync(() => segment())),
-                    Stream.filter(pcm => pcm !== null),
+                    Stream.filter(piece => piece !== null),
                     // Goes on listening while a sentence is turned into text.
                     Stream.buffer({ capacity: 'unbounded' }),
-                    Stream.mapEffect(transcribe),
+                    Stream.mapEffect(({ pcm }) => transcribe(pcm)),
                     Stream.takeUntil(text => text !== ''),
                     Stream.runForEach(text => Effect.sync(() => change({ text }))),
                     Effect.catch(({ message }) => Effect.sync(() => change({ error: message })))
