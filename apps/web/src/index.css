@@ -140,6 +140,12 @@
     }
 }
 
+/* The words of a search in a past call. */
+::highlight(found) {
+    background: var(--ring);
+    color: var(--background);
+}
+
 /* The colours of highlighted code. */
 .hljs-comment,
 .hljs-quote {

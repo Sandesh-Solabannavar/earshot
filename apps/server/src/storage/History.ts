@@ -1,7 +1,7 @@
 import { existsSync, lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { AppError, SessionRecord, SessionSummary } from '@earshot/contracts';
+import { AppError, type SearchHit, SessionRecord, SessionSummary } from '@earshot/contracts';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
@@ -14,6 +14,7 @@ import { ServerConfig } from '../config.ts';
 import { deleteFolder } from '../process/deleteFolder.ts';
 import { deleteWindowsSandbox, PRIVATE_FOLDERS } from '../process/windowsSandbox.ts';
 import * as Database from './Database.ts';
+import { findWords, toLower } from './findWords.ts';
 import { isMissing, JsonFiles, StorageError, toAppError } from './jsonFile.ts';
 
 export class History extends Context.Service<
@@ -21,6 +22,8 @@ export class History extends Context.Service<
     {
         /** Newest first. */
         readonly list: Effect.Effect<ReadonlyArray<SessionSummary>, AppError>;
+        /** The first place in each session that has all words, in a question and its answer. */
+        readonly search: (query: string) => Effect.Effect<ReadonlyArray<SearchHit>, AppError>;
         readonly get: (id: string) => Effect.Effect<SessionRecord, AppError>;
         readonly delete: (id: string) => Effect.Effect<void, AppError>;
         readonly deleteAll: Effect.Effect<void, AppError>;
@@ -48,6 +51,14 @@ const AnswerRow = Schema.Struct({
     question: Schema.String,
     answer: Schema.String,
     model: Schema.NullOr(Schema.String),
+});
+
+const SearchRow = Schema.Struct({
+    id: Schema.String,
+    kind: AnswerRow.fields.kind,
+    position: Schema.Finite,
+    question: Schema.String,
+    answer: Schema.String,
 });
 
 const make = Effect.gen(function* () {
@@ -182,6 +193,34 @@ const make = Effect.gen(function* () {
         return yield* failedTo('read')(find(undefined));
     });
 
+    // Not in SQL: there only the letters of English have an upper and a lower case.
+    // shortcut: reads all answers each time, use an index (FTS5) when that gets slow, which "Delete everything" then has to empty as well
+    const search = Effect.fn('History.search')(
+        function* (query: string) {
+            const words = toLower(query).split(/\s+/).filter(Boolean);
+            const sql = words.length > 0 ? yield* openExisting : null;
+            if (!sql) return [];
+            const find = SqlSchema.findAll({
+                Request: Schema.Void,
+                Result: SearchRow,
+                // The question of a screenshot is the app's own long prompt.
+                execute: () => sql`
+                    SELECT session_id AS "id", kind, position, CASE kind WHEN 'question' THEN question ELSE '' END AS "question", answer
+                    FROM answers
+                    ORDER BY session_id, kind, position
+                `,
+            });
+            const hits = new Map<string, SearchHit>();
+            for (const { id, kind, position, question, answer } of yield* failedTo('read')(find(undefined))) {
+                const text = hits.has(id) ? null : findWords(words, question, answer);
+                if (text !== null) hits.set(id, { id, kind, position, text });
+            }
+            return [...hits.values()];
+        },
+        exclusive,
+        Effect.mapError(toAppError)
+    );
+
     const read = Effect.fn('History.read')(function* (sql: SqlClient.SqlClient, id: string) {
         const findSession = SqlSchema.findOneOption({
             Request: Schema.String,
@@ -286,6 +325,7 @@ const make = Effect.gen(function* () {
 
     return History.of({
         list: list.pipe(exclusive, Effect.mapError(toAppError)),
+        search,
         get,
         delete: remove,
         deleteAll: Effect.andThen(database.delete, empty(folder)).pipe(exclusive, Effect.mapError(toAppError)),

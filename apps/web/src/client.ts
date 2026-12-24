@@ -1,4 +1,4 @@
-import { Api, type AppError, type ProviderId, type SessionRecord, type Settings, type SettingsPatch } from '@earshot/contracts';
+import { Api, type AppError, type ProviderId, type SearchHit, type SessionRecord, type Settings, type SettingsPatch } from '@earshot/contracts';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
@@ -141,6 +141,17 @@ export async function loadHistory(): Promise<void> {
         client => Effect.map(client['history.list'](), list => show(list)),
         historyError => show(null, { historyError })
     );
+}
+
+/** Gives its error back: by then the page can show something else. */
+export async function searchCalls(query: string): Promise<{ hits: ReadonlyArray<SearchHit>; error: string }> {
+    let hits: ReadonlyArray<SearchHit> = [];
+    let error = '';
+    await run(
+        client => Effect.map(client['history.search']({ query }), found => void (hits = found)),
+        reason => (error = reason)
+    );
+    return { hits, error };
 }
 
 /** Undefined when it failed. */

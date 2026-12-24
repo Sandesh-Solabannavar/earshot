@@ -52,6 +52,7 @@ export const layer = Api.toLayer(
             'session.callAudio': ({ pcm }) => callAudio.receive(pcm),
             'session.events': () => session.events,
             'history.list': () => history.list,
+            'history.search': ({ query }) => history.search(query),
             'history.get': ({ id }) => history.get(id),
             'history.delete': ({ id }) => history.delete(id),
             'history.deleteAll': () => history.deleteAll,

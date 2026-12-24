@@ -1,8 +1,8 @@
-import type { SessionRecord, Settings } from '@earshot/contracts';
+import type { SearchHit, SessionRecord, Settings } from '@earshot/contracts';
 import { Check, CircleAlert } from 'lucide-react';
 import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
-import { deleteSession, getSession } from '../../client.ts';
+import { deleteSession, getSession, searchCalls } from '../../client.ts';
 import { showKeys } from '../../keybind.ts';
 import { setState, useStore } from '../../store.ts';
 import { SERVICES } from '../../view.ts';
@@ -10,7 +10,7 @@ import type { SettingsTarget } from '../settings/SettingsDialog.tsx';
 import { WindowStrip } from '../WindowStrip.tsx';
 import { PastCall } from './PastCall.tsx';
 import { Sentence } from './Sentence.tsx';
-import { Sidebar } from './Sidebar.tsx';
+import { type Found, Sidebar } from './Sidebar.tsx';
 
 type OnSettings = (target: SettingsTarget) => void;
 
@@ -76,6 +76,28 @@ function Readiness({ settings, onSettings }: { settings: Settings; onSettings: O
     );
 }
 
+const NOTHING: Found = { query: '', hits: new Map(), error: '' };
+
+/** Asks when no key was pressed for a moment, and again after a lost connection. */
+function useSearch(query: string) {
+    const { isConnected } = useStore();
+    const [found, setFound] = useState(NOTHING);
+    useEffect(() => {
+        if (!query) return setFound(NOTHING);
+        if (!isConnected) return;
+        let isNewest = true;
+        const timer = setTimeout(async () => {
+            const { hits, error } = await searchCalls(query);
+            if (isNewest) setFound({ query, hits: new Map(hits.map(hit => [hit.id, hit])), error });
+        }, 150);
+        return () => {
+            isNewest = false;
+            clearTimeout(timer);
+        };
+    }, [query, isConnected]);
+    return found;
+}
+
 export function Home({
     settings,
     pastCall,
@@ -95,6 +117,10 @@ export function Home({
     /** One at a time, also after a look at another call. */
     const [isDeleting, setDeleting] = useState(false);
     const lastClick = useRef(0);
+    const [query, setQuery] = useState('');
+    const found = useSearch(query.trim());
+    /** Which click opened the call, and where it begins when a search has found it. */
+    const [opened, setOpened] = useState<{ readonly click: number; readonly place?: SearchHit | undefined }>({ click: 0 });
 
     // A call that is found only when a session runs must not be there after it.
     useEffect(() => () => void lastClick.current++, []);
@@ -111,8 +137,11 @@ export function Home({
     }
     async function open(id: string) {
         const click = ++lastClick.current;
-        const found = await getSession(id);
-        if (click === lastClick.current) onPastCall(found ?? null);
+        const place = found.hits.get(id);
+        const call = await getSession(id);
+        if (click !== lastClick.current) return;
+        setOpened({ click, place });
+        onPastCall(call ?? null);
     }
     async function remove(id: string) {
         setDeleting(true);
@@ -123,13 +152,24 @@ export function Home({
 
     return (
         <div className="flex h-full text-[15px]">
-            <Sidebar openId={pastCall?.sessionId} onNew={showNew} onOpen={open} onSettings={() => onSettings({ page: 'general' })} />
+            <Sidebar
+                query={query}
+                onQuery={setQuery}
+                found={found}
+                openId={pastCall?.sessionId}
+                onNew={showNew}
+                onOpen={open}
+                onSettings={() => onSettings({ page: 'general' })}
+            />
             <div className="flex min-w-0 flex-1 flex-col overflow-y-auto">
                 <WindowStrip />
                 {pastCall ? (
                     <PastCall
-                        key={pastCall.sessionId}
+                        // Each click begins at its place again, also in the same call.
+                        key={opened.click}
                         call={pastCall}
+                        place={opened.place}
+                        query={query}
                         hasMarker={settings.marker}
                         isDeleting={isDeleting}
                         onDelete={() => remove(pastCall.sessionId)}

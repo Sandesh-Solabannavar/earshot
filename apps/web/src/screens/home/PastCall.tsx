@@ -1,12 +1,12 @@
-import type { SessionRecord } from '@earshot/contracts';
+import type { SearchHit, SessionRecord } from '@earshot/contracts';
 import { Trash2 } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs.tsx';
 import { CopyAnswer } from '../../Copy.tsx';
 import { Markdown } from '../../Markdown.tsx';
 import { useStore } from '../../store.ts';
-import { answererName, dayLabel, formatLength, formatTime, profileName } from '../../view.ts';
+import { answererName, dayLabel, formatLength, formatTime, profileName, wordPattern } from '../../view.ts';
 
 interface Entry {
     readonly timestamp: number;
@@ -14,32 +14,96 @@ interface Entry {
     readonly answer: string;
 }
 
-function Entries({ entries, hasMarker }: { entries: ReadonlyArray<Entry>; hasMarker: boolean }) {
+/** Colours the words in the questions and answers, without a change to the elements. The colour is in index.css. */
+function highlight(root: Element, query: string) {
+    const pattern = wordPattern(query);
+    if (!pattern) return;
+    const found = new Highlight();
+    for (const element of root.querySelectorAll('[data-searched]')) {
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        const nodes: Text[] = [];
+        while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+        let index = 0;
+        let before = 0;
+        /** The node with this place of the whole text. It only goes forward. */
+        const seek = (place: number) => {
+            while (place > before + nodes[index]!.length) before += nodes[index++]!.length;
+            return [nodes[index]!, place - before] as const;
+        };
+        // All nodes together: the colours of code cut "console.log" into three.
+        for (const match of nodes
+            .map(({ data }) => data)
+            .join('')
+            .matchAll(pattern)) {
+            const range = new Range();
+            range.setStart(...seek(match.index));
+            range.setEnd(...seek(match.index + match[0].length));
+            found.add(range);
+        }
+    }
+    CSS.highlights.set('found', found);
+    return () => void CSS.highlights.delete('found');
+}
+
+function Entries({
+    entries,
+    hasMarker,
+    query,
+    start,
+}: {
+    entries: ReadonlyArray<Entry>;
+    hasMarker: boolean;
+    query: string;
+    /** The one to begin at. */
+    start: number | undefined;
+}) {
+    const list = useRef<HTMLDivElement>(null);
+    useLayoutEffect(() => {
+        const entry = start === undefined ? undefined : list.current?.children[start];
+        // Not scrollIntoView: that also moves what is around the panel.
+        const panel = entry?.closest('[role=tabpanel]');
+        if (entry && panel) panel.scrollTop += entry.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+    }, [start]);
+    useEffect(() => (list.current ? highlight(list.current, query) : undefined), [query]);
     if (entries.length === 0) return <p className="py-4 text-soft">Nothing was saved here.</p>;
-    return entries.map(({ timestamp, title, answer }, index) => (
-        <article key={index} className="grid grid-cols-[3.6rem_minmax(0,1fr)] border-t py-4 first:border-t-0">
-            <p className="pt-0.5 text-sm text-muted-foreground tabular-nums">{formatTime(timestamp)}</p>
-            <div className="wrap-anywhere">
-                <div className="mb-1.5 flex items-start gap-2">
-                    {title.trim() && <h3 className="flex-1 text-[16.5px] leading-snug font-semibold whitespace-pre-wrap">{title}</h3>}
-                    <CopyAnswer text={answer} className="-my-1 ml-auto" />
-                </div>
-                <div className="text-soft">
-                    <Markdown text={answer} hasMarker={hasMarker} />
-                </div>
-            </div>
-        </article>
-    ));
+    return (
+        <div ref={list}>
+            {entries.map(({ timestamp, title, answer }, index) => (
+                <article key={index} className="grid grid-cols-[3.6rem_minmax(0,1fr)] border-t py-4 first:border-t-0">
+                    <p className="pt-0.5 text-sm text-muted-foreground tabular-nums">{formatTime(timestamp)}</p>
+                    <div className="wrap-anywhere">
+                        <div className="mb-1.5 flex items-start gap-2">
+                            {title.trim() && (
+                                <h3 data-searched className="flex-1 text-[16.5px] leading-snug font-semibold whitespace-pre-wrap">
+                                    {title}
+                                </h3>
+                            )}
+                            <CopyAnswer text={answer} className="-my-1 ml-auto" />
+                        </div>
+                        <div data-searched className="text-soft">
+                            <Markdown text={answer} hasMarker={hasMarker} />
+                        </div>
+                    </div>
+                </article>
+            ))}
+        </div>
+    );
 }
 
 /** Everything in it comes from the database, so it is untrusted text. */
 export function PastCall({
     call,
+    place,
+    query,
     hasMarker,
     isDeleting,
     onDelete,
 }: {
     call: SessionRecord;
+    /** Where to begin. Without one, at the top. */
+    place: SearchHit | undefined;
+    /** Its words are highlighted. */
+    query: string;
     hasMarker: boolean;
     /** This one or another. */
     isDeleting: boolean;
@@ -71,7 +135,7 @@ export function PastCall({
     }
 
     return (
-        <Tabs defaultValue="conversation" className="min-h-72 flex-1 gap-0">
+        <Tabs defaultValue={place?.kind === 'screen' ? 'screenshots' : 'conversation'} className="min-h-72 flex-1 gap-0">
             <div className="px-8.5 pb-2.5 wrap-anywhere max-md:px-6">
                 <h2 className="text-[25px] leading-tight font-bold tracking-tight">{profileName(profile)}</h2>
                 <p className="mt-1 text-muted-foreground">{facts.filter(Boolean).join(', ')}</p>
@@ -137,16 +201,16 @@ export function PastCall({
             )}
             {(
                 [
-                    ['conversation', answers],
-                    ['screenshots', screenshots],
+                    ['conversation', answers, 'question'],
+                    ['screenshots', screenshots, 'screen'],
                 ] as const
-            ).map(([value, entries]) => (
+            ).map(([value, entries, kind]) => (
                 <TabsContent
                     key={value}
                     value={value}
                     className="min-h-0 overflow-y-auto pr-8.5 pb-6 pl-8.5 focus-visible:-outline-offset-2 max-md:px-6"
                 >
-                    <Entries entries={entries} hasMarker={hasMarker} />
+                    <Entries entries={entries} hasMarker={hasMarker} query={query} start={place?.kind === kind ? place.position : undefined} />
                 </TabsContent>
             ))}
         </Tabs>

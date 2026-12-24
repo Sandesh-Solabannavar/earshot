@@ -1,13 +1,15 @@
 import * as Schema from 'effect/Schema';
 import * as Rpc from 'effect/rpc/Rpc';
 import * as RpcGroup from 'effect/rpc/RpcGroup';
-import { SessionRecord, SessionSummary } from './history.ts';
+import { SearchHit, SessionRecord, SessionSummary } from './history.ts';
 import { ProviderId, ProviderInfo } from './provider.ts';
 import { SessionEvent } from './session.ts';
 import { Settings, SettingsPatch } from './settings.ts';
 
 /** The only error on the wire. Its message is always safe to show. */
 export class AppError extends Schema.TaggedError<AppError>()('AppError', { message: Schema.String }) {}
+
+export const MAX_QUERY = 200;
 
 const error = AppError;
 const historyId = { id: Schema.String.check(Schema.isPattern(/^\d{1,20}$/)) };
@@ -30,6 +32,12 @@ export const Api = RpcGroup.make(
     Rpc.make('session.callAudio', { payload: { pcm: Schema.Uint8Array.check(Schema.isMaxLength(48_000)) }, error }),
     Rpc.make('session.events', { success: SessionEvent, error, stream: true }),
     Rpc.make('history.list', { success: Schema.Array(SessionSummary), error }),
+    /** Finds the words of the query in the questions and answers. */
+    Rpc.make('history.search', {
+        payload: { query: Schema.String.check(Schema.isMaxLength(MAX_QUERY)) },
+        success: Schema.Array(SearchHit),
+        error,
+    }),
     Rpc.make('history.get', { payload: historyId, success: SessionRecord, error }),
     Rpc.make('history.delete', { payload: historyId, error }),
     Rpc.make('history.deleteAll', { error }),

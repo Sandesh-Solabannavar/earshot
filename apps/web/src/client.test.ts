@@ -13,6 +13,7 @@ import {
     deleteSession,
     eraseAll,
     loadHistory,
+    searchCalls,
     refreshProviders,
     sendMicAudio,
     signIn,
@@ -349,4 +350,16 @@ it('a connection that is lost during "Check again" gives the known state back', 
     expect(await refreshed).toBe(false);
     expect(getState().providers).toEqual([provider]);
     expect(getState().error).toBe(NO_CONNECTION);
+});
+
+it('a search gives back what it found or why it failed, and leaves the error of the page alone', async () => {
+    const hit = { id: '1', kind: 'question', position: 0, text: 'A mutex' } as const;
+    const find = vi.fn(async () => [hit]);
+    await connectTo([['history.search', find]]);
+    await loaded();
+    setState({ error: 'The session ended.' });
+    expect(await searchCalls('mutex')).toEqual({ hits: [hit], error: '' });
+    find.mockImplementation(() => fail('Could not read history.'));
+    expect(await searchCalls('mutex')).toEqual({ hits: [], error: 'Could not read history.' });
+    expect(getState().error).toBe('The session ended.');
 });
