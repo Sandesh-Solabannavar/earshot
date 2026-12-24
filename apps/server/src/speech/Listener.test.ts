@@ -505,8 +505,9 @@ it.effect(
                     yield* until(() => asked.length === 1);
                     assert.deepStrictEqual(asked, ['5001\n5002\n5003\n5004']);
                     yield* until(() => requests.length === 8);
-                    // 16 of the 18 are left.
-                    assert.isTrue(requests[4]!.samples.includes(6003));
+                    // 16 of the 18 are left. These four are sent together, so any of them can arrive first.
+                    const next = requests.slice(4).map(({ samples }) => samples.find(sample => sample > 6000));
+                    assert.sameMembers(next, [6003, 6004, 6005, 6006]);
                 })
             );
         }).pipe(Effect.scoped)
