@@ -3,7 +3,7 @@ import { Check, CircleAlert } from 'lucide-react';
 import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { deleteSession, getSession, loadUsage, searchCalls } from '../../client.ts';
-import { showKeys } from '../../keybind.ts';
+import { Keys } from '../../Keys.tsx';
 import { setState, useStore } from '../../store.ts';
 import { describeUsage, SERVICES } from '../../view.ts';
 import type { SettingsTarget } from '../settings/SettingsDialog.tsx';
@@ -28,7 +28,7 @@ const Warning = ({ children }: { children: ReactNode }) => (
     </div>
 );
 
-const Missing = ({ label, onClick }: { label: string; onClick: () => void }) => (
+const Missing = ({ label, onClick }: { label: ReactNode; onClick: () => void }) => (
     <Warning>
         <Button variant="link" className="h-auto shrink p-0 text-left text-base whitespace-normal underline" onClick={onClick}>
             {label}
@@ -103,9 +103,13 @@ function Readiness({ settings, onSettings }: { settings: Settings; onSettings: O
             {taken.length > 0 && (
                 <Missing
                     label={
-                        taken.length === 1
-                            ? `${showKeys(taken[0]!)} is taken by another program`
-                            : `${taken.length} shortcuts are taken by other programs`
+                        taken.length === 1 ? (
+                            <span>
+                                <Keys keybind={taken[0]!} /> is taken by another program
+                            </span>
+                        ) : (
+                            `${taken.length} shortcuts are taken by other programs`
+                        )
                     }
                     onClick={() => onSettings({ page: 'shortcuts' })}
                 />
@@ -222,7 +226,7 @@ export function Home({
                             onClick={onStart}
                         >
                             Start session
-                            <span className="text-sm font-medium">{showKeys(settings.keybinds.nextStep)}</span>
+                            <Keys keybind={settings.keybinds.nextStep} />
                         </Button>
                         <Readiness settings={settings} onSettings={onSettings} />
                     </div>

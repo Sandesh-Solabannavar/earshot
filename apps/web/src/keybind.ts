@@ -73,7 +73,7 @@ const SIGNS = new Map([
     ['left', '←'],
     ['right', '→'],
 ]);
-/** Short, as it stands in the bar: "Ctrl ↵". */
+/** As people read it: "Ctrl + ↵". */
 export const showKeys = (keybind: string) =>
     keybind
         .split('+')
@@ -81,4 +81,4 @@ export const showKeys = (keybind: string) =>
             const same = SAME.get(part.toLowerCase()) ?? part;
             return SIGNS.get(same.toLowerCase()) ?? same.charAt(0).toUpperCase() + same.slice(1);
         })
-        .join(' ');
+        .join(' + ');

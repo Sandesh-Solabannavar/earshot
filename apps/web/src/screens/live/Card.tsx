@@ -100,6 +100,7 @@ export function Card({
                             variant="ghost"
                             size="icon-sm"
                             aria-label="Previous answer"
+                            title="Previous answer"
                             disabled={index <= 0}
                             onClick={() => onChange('previous')}
                         >
@@ -113,6 +114,7 @@ export function Card({
                             variant="ghost"
                             size="icon-sm"
                             aria-label="Next answer"
+                            title="Next answer"
                             disabled={index >= count - 1}
                             onClick={() => onChange('next')}
                         >
@@ -120,7 +122,14 @@ export function Card({
                         </Button>
                     </>
                 )}
-                <Button type="button" variant="ghost" size="icon-sm" aria-label="Close the answer" onClick={() => onChange('close')}>
+                <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label="Close the answer"
+                    title="Close the answer"
+                    onClick={() => onChange('close')}
+                >
                     <X />
                 </Button>
             </form>

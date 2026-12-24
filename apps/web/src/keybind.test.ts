@@ -63,13 +63,13 @@ it('compares combinations by their keys, also those of earlier versions', () => 
 });
 
 it.each([
-    ['Ctrl+Enter', 'Ctrl ↵'],
-    ['Alt+Shift+PageDown', 'Alt Shift PageDown'],
-    ['Ctrl+\\', 'Ctrl \\'],
+    ['Ctrl+Enter', 'Ctrl + ↵'],
+    ['Alt+Shift+PageDown', 'Alt + Shift + PageDown'],
+    ['Ctrl+\\', 'Ctrl + \\'],
     // As versions before 0.0.1 saved them, or written into the file by hand.
-    ['Cmd+Shift+Up', 'Super Shift ↑'],
-    ['CmdOrCtrl+Return', 'Ctrl ↵'],
-    ['control+e', 'Ctrl E'],
+    ['Cmd+Shift+Up', 'Super + Shift + ↑'],
+    ['CmdOrCtrl+Return', 'Ctrl + ↵'],
+    ['control+e', 'Ctrl + E'],
 ])('shows %s as "%s"', (keybind, shown) => {
     expect(showKeys(keybind)).toBe(shown);
 });

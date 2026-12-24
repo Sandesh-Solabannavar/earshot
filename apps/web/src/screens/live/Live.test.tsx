@@ -302,14 +302,35 @@ it('the sound sign moves only while something is heard', async () => {
 
 it('the bar shows the changed key combination', async () => {
     render(<App />);
-    expect(button('Screenshot').textContent).toBe('Ctrl ↵');
-    expect(button('Hide').textContent).toBe('Ctrl \\');
+    expect(button('Screenshot').textContent).toBe('Ctrl + ↵');
+    expect(button('Hide').textContent).toBe('Ctrl + \\');
     const keybinds = { ...settings.keybinds, nextStep: 'Ctrl+J', toggleVisibility: 'Alt+Shift+Up', toggleClickThrough: 'F9' };
     await change({ settings: { ...settings, keybinds } });
-    expect(button('Screenshot').textContent).toBe('Ctrl J');
-    expect(button('Hide').textContent).toBe('Alt Shift ↑');
+    expect(button('Screenshot').textContent).toBe('Ctrl + J');
+    expect(button('Hide').textContent).toBe('Alt + Shift + ↑');
     await act(async () => clickThrough(true));
-    expect(screen.getByText('Clicks pass through. F9 turns that off.')).toBeTruthy();
+    expect(screen.getByText(/^Clicks pass through/).textContent).toBe('Clicks pass through. F9 turns that off.');
+});
+
+it('every button of the call says what it does under the mouse, with its keys', async () => {
+    render(<App />);
+    await change({ session: running(answer('1', { text: '```\ncode\n```', done: false })), screen: NOT_SHARED });
+    expect(screen.getAllByRole('button').map(({ title }) => title)).toEqual([
+        'Stop the answer',
+        'Type a question',
+        'Share screen (Ctrl + ↵)',
+        'Hide (Ctrl + \\)',
+        'End the session',
+        'Close the message',
+        'Copy the code',
+        'Copy the answer',
+        'Previous answer',
+        'Next answer',
+        'Close the answer',
+    ]);
+    // Without the mouse there is no tooltip.
+    expect(button('Next answer').disabled).toBe(true);
+    expect(button('Next answer').className).not.toContain('disabled:pointer-events-none');
 });
 
 it('a closed message comes back only when it is another one', async () => {

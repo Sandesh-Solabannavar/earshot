@@ -12,7 +12,8 @@ const buttonVariants = cva(
                 destructive: 'bg-secondary text-destructive hover:bg-secondary/80',
                 outline: 'border bg-background shadow-xs hover:bg-accent hover:text-accent-foreground',
                 secondary: 'bg-secondary text-secondary-foreground hover:bg-secondary/80',
-                ghost: 'hover:bg-accent hover:text-accent-foreground',
+                // Most are only an icon, so the tooltip has to come while they are disabled too.
+                ghost: 'hover:bg-accent hover:text-accent-foreground disabled:pointer-events-auto disabled:hover:bg-transparent',
                 link: 'text-primary underline-offset-4 hover:underline',
             },
             size: {

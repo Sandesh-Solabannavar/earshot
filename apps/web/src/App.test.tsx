@@ -724,7 +724,7 @@ it.each([
     render(<App />);
     expect(screen.queryByRole('alert')).toBe(null);
     await press('emergencyErase');
-    expect(screen.getByRole('alert').textContent).toBe('Press Ctrl Shift E again to erase everything and quit.');
+    expect(screen.getByRole('alert').textContent).toBe('Press Ctrl + Shift + E again to erase everything and quit.');
     await act(() => vi.advanceTimersByTimeAsync(4000));
     // This one counts as a first press again.
     await press('emergencyErase');
@@ -739,5 +739,5 @@ it('the erase message is not hidden by the settings', async () => {
     await click('Settings');
     await press('emergencyErase');
     // Finds only what a screen reader can reach.
-    expect(screen.getByRole('alert').textContent).toContain('Ctrl Shift E');
+    expect(screen.getByRole('alert').textContent).toContain('Ctrl + Shift + E');
 });

@@ -2,7 +2,8 @@ import { type ReactNode, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '@/components/ui/button.tsx';
 import { deleteHistory, restoreDefaults } from '../../client.ts';
-import { Keys, Page, Row } from './rows.tsx';
+import { Keys } from '../../Keys.tsx';
+import { Page, Row } from './rows.tsx';
 
 /** Asks before it does something that cannot be undone. */
 function ConfirmRow({
@@ -117,9 +118,7 @@ export function YourData({
                 />
                 {window.desktop && (
                     <Row label="In a hurry" hint="Press this twice within 5 seconds. It deletes everything and quits.">
-                        <div className="flex gap-1">
-                            <Keys keybind={eraseKeys} />
-                        </div>
+                        <Keys keybind={eraseKeys} />
                     </Row>
                 )}
             </div>

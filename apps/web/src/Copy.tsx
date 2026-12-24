@@ -45,6 +45,7 @@ export function CopyButton({
             // Relative, or its hidden label makes the page around a long call higher than the window.
             className={cn('relative text-soft select-none', copied?.worked && 'text-ok hover:text-ok', hasFailed && 'text-destructive', className)}
             aria-live="polite"
+            title={label}
             disabled={disabled}
             onClick={() => copy(getText())}
         >

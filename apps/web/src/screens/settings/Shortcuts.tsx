@@ -1,9 +1,10 @@
 import { DEFAULT_KEYBINDS, type HotkeyAction, type Settings } from '@earshot/contracts';
-import { type KeyboardEvent, useEffect, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
-import { isSameKeybind, readKeybind, showKeys } from '../../keybind.ts';
+import { isSameKeybind, readKeybind } from '../../keybind.ts';
+import { Keys } from '../../Keys.tsx';
 import { useStore } from '../../store.ts';
-import { Keys, Page, save, Section } from './rows.tsx';
+import { Page, save, Section } from './rows.tsx';
 
 const ACTIONS: Record<HotkeyAction, string> = {
     nextStep: 'Start, then take a screenshot',
@@ -32,7 +33,7 @@ interface Recording {
     readonly action: HotkeyAction;
     /** Pressed and not released yet, with the `code` of its main key. */
     readonly pressed?: { readonly keybind: string; readonly code: string };
-    readonly problem?: string;
+    readonly problem?: ReactNode;
 }
 
 export function Shortcuts({ keybinds }: { keybinds: Settings['keybinds'] }) {
@@ -61,7 +62,14 @@ export function Shortcuts({ keybinds }: { keybinds: Settings['keybinds'] }) {
         const owner = ACTION_IDS.find(other => other !== action && isSameKeybind(keybinds[other], keybind));
         setRecording(
             owner
-                ? { action, problem: `${showKeys(keybind)} is already used for "${ACTIONS[owner]}".` }
+                ? {
+                      action,
+                      problem: (
+                          <>
+                              <Keys keybind={keybind} /> is already used for "{ACTIONS[owner]}".
+                          </>
+                      ),
+                  }
                 : { action, pressed: { keybind, code: event.code } }
         );
     }
@@ -83,7 +91,7 @@ export function Shortcuts({ keybinds }: { keybinds: Settings['keybinds'] }) {
                     <span>{ACTIONS[action]}</span>
                     <button
                         type="button"
-                        className="flex shrink-0 gap-1 rounded-md"
+                        className="flex min-h-7 shrink-0 items-center rounded-md"
                         aria-label={`${ACTIONS[action]}: ${keybind ?? RECORDING}`}
                         aria-describedby={takenId}
                         aria-pressed={own !== null}

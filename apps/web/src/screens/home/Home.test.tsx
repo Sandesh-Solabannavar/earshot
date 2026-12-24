@@ -64,9 +64,9 @@ it('an error stands in place of what is ready, and what is missing stays', async
 
 it('Start shows the current key combination', async () => {
     render(<App />);
-    expect(button('Start session').textContent).toBe('Start sessionCtrl ↵');
+    expect(button('Start session').textContent).toBe('Start sessionCtrl + ↵');
     await change({ settings: { ...settings, keybinds: { ...DEFAULT_KEYBINDS, nextStep: 'Alt+S' } } });
-    expect(button('Start session').textContent).toBe('Start sessionAlt S');
+    expect(button('Start session').textContent).toBe('Start sessionAlt + S');
 });
 
 it('has buttons for the window, but not in a browser', async () => {
@@ -93,7 +93,7 @@ it('says when another program uses keys of the shortcuts, and leads to them', as
     expect(button('2 shortcuts are taken by other programs')).toBeTruthy();
     // Ctrl+J is from an earlier set of shortcuts.
     await act(async () => tell(['Ctrl+Enter', 'Ctrl+J']));
-    await click('Ctrl ↵ is taken by another program');
+    await click('Ctrl + ↵ is taken by another program');
     expect(page()).toBe('Shortcuts');
 });
 
