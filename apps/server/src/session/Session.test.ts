@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from 'node:path';
 import { NO_NOTES, type SessionEvent, type SessionState } from '@earshot/contracts';
 import { assert, it } from '@effect/vitest';
-import type * as Cause from 'effect/Cause';
+import * as Cause from 'effect/Cause';
 import * as Clock from 'effect/Clock';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
@@ -650,6 +650,175 @@ it.effect(
                 yield* ask('What does that mean?');
                 const heard = Array.from({ length: 30 }, (_, index) => `[Heard]: word ${index + 2}`).join('\n');
                 assert.deepStrictEqual(asked, [`[I said]: Hello.\n${heard}\n\nWhat does that mean?`]);
+            })
+        );
+    })
+);
+
+it.effect(
+    'makes an older answer shorter and gives a recap, shown and saved in a few words, and what was heard still waits for its answer',
+    withFolder(folder => {
+        const { provider, asked, say, end } = makeFake();
+        const finish = (count: number) =>
+            Effect.andThen(
+                end,
+                Effect.andThen(
+                    until(() => savedAnswers(folder).length === count),
+                    settle
+                )
+            );
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                yield* session.addOwnWords('Hello.');
+                yield* ask('Why us?');
+                yield* say('A very long answer.');
+                yield* finish(1);
+                yield* ask('And money?');
+                yield* say('Another one.');
+                yield* finish(2);
+                yield* session.addHeard('When can you start?');
+
+                const [first] = (yield* currentState).answers;
+                yield* session.shorten(first!.id);
+                yield* settle;
+                assert.include(asked[2], 'A very long answer.');
+                assert.notInclude(asked[2], 'When can you start?');
+                assert.deepStrictEqual((yield* currentState).asked, { kind: 'aside', question: 'Shorter: Why us?' });
+                yield* say('Short.');
+                yield* finish(3);
+                yield* session.shorten((yield* currentState).answers[2]!.id);
+                yield* settle;
+                assert.deepStrictEqual((yield* currentState).asked, { kind: 'aside', question: 'Shorter: Why us?' });
+                yield* say('Shortest.');
+                yield* finish(4);
+
+                yield* session.recap;
+                yield* settle;
+                assert.include(asked[4], '[Heard]: When can you start?');
+                assert.deepStrictEqual((yield* currentState).asked, { kind: 'aside', question: 'Recap' });
+                yield* say('- They ask for a date.');
+                yield* finish(5);
+
+                yield* session.answerHeard;
+                yield* settle;
+                assert.strictEqual(asked[5], 'When can you start?');
+                assert.deepStrictEqual(
+                    (yield* readRecord(folder)).conversationHistory.map(({ transcription }) => transcription),
+                    ['[I said]: Hello.\n\nWhy us?', 'And money?', 'Shorter: Why us?', 'Shorter: Why us?', 'Recap']
+                );
+            })
+        );
+    })
+);
+
+it.effect(
+    'a recap that is asked for while the call ends changes nothing, wherever the end cuts into it',
+    withFolder(folder => {
+        const { provider } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                for (let steps = 0; steps < 30; steps++) {
+                    yield* session.start;
+                    yield* session.addHeard('Why?');
+                    const asking = yield* Effect.forkChild(inSmallSteps(Effect.exit(session.recap)));
+                    yield* Effect.repeat(Effect.yieldNow, { times: steps });
+                    yield* session.stop;
+                    const exit = yield* Fiber.join(asking);
+                    assert.isTrue(exit._tag === 'Success' || !Cause.hasDies(exit.cause), `after ${steps} steps`);
+                    yield* settle;
+                    assert.isTrue(isIdle(yield* currentState), `after ${steps} steps`);
+                }
+            })
+        );
+    })
+);
+
+it.effect(
+    'only the name of an answer that was made shorter is not added again',
+    withFolder(folder => {
+        const { provider, say, end } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                yield* ask('Shorter: is that better?');
+                yield* say('Yes.');
+                yield* end;
+                yield* until(() => savedAnswers(folder).length === 1);
+                yield* settle;
+                yield* session.shorten((yield* currentState).answers[0]!.id);
+                yield* settle;
+                assert.deepStrictEqual((yield* currentState).asked, { kind: 'aside', question: 'Shorter: Shorter: is that better?' });
+            })
+        );
+    })
+);
+
+it.effect(
+    'an answer to a screenshot can be made shorter',
+    withFolder(folder => {
+        const { provider, asked, say, end } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                yield* ask('The long prompt', { source: 'screen', jpeg: new Uint8Array([1]) });
+                yield* say('Use a map.');
+                yield* end;
+                yield* until(() => savedAnswers(folder).length === 1);
+                yield* settle;
+                yield* session.shorten((yield* currentState).answers[0]!.id);
+                yield* settle;
+                assert.include(asked[1], 'Use a map.');
+                assert.deepStrictEqual((yield* currentState).asked, { kind: 'aside', question: 'Shorter: Screenshot' });
+            })
+        );
+    })
+);
+
+it.effect(
+    'a recap or a shorter answer is asked for once, never cuts into an answer, and needs something to work with',
+    withFolder(folder => {
+        const { provider, asked, say, end } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                assert.strictEqual((yield* Effect.flip(session.recap)).message, 'No session is running.');
+                yield* session.start;
+                yield* session.recap;
+                assert.deepStrictEqual(statusOf(yield* currentState), ['listening', 'Nothing new was heard.', false]);
+                yield* session.shorten('unknown');
+                yield* settle;
+                assert.deepStrictEqual(asked, []);
+
+                yield* session.addOwnWords('Hm.');
+                yield* session.report('The key is wrong.');
+                // The keys can be held, and the second press comes before anything has happened.
+                yield* inSmallSteps(Effect.all([session.recap, session.recap], { concurrency: 'unbounded' }));
+                assert.deepStrictEqual(statusOf(yield* currentState), ['answering', 'Answering...', false]);
+                yield* settle;
+                yield* say('- You said hm.');
+                yield* session.recap;
+                yield* session.shorten((yield* currentState).answers[0]!.id);
+                yield* settle;
+                assert.strictEqual(asked.length, 1);
+                yield* end;
+                yield* until(() => savedAnswers(folder).length === 1);
+                yield* settle;
+                assert.deepStrictEqual(statusOf(yield* currentState), ['listening', 'Listening...', false]);
             })
         );
     })

@@ -227,6 +227,8 @@ export const startSession = () => call(client => client['session.start']());
 export const stopSession = () => call(client => client['session.stop']());
 export const ask = (text: string) => call(client => client['session.ask']({ text }));
 export const answerNow = () => call(client => client['session.answerNow']());
+export const shorten = (id: string) => call(client => client['session.shorten']({ id }));
+export const recap = () => call(client => client['session.recap']());
 export const stopAnswer = () => call(client => client['session.stopAnswer']());
 export const askScreenshot = (jpeg: Uint8Array) => call(client => client['session.askScreenshot']({ jpeg }));
 

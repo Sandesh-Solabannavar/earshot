@@ -295,6 +295,32 @@ it.effect(
 );
 
 it.effect(
+    'a recap waits for the sentence that is still being said, which stays for the next answer',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, requests, asked } = yield* setUp({ settings: { onlyWhenAsked: true } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    // No pause yet.
+                    yield* play(...sound(5001, 5));
+                    yield* Effect.forkChild((yield* Listener.Listener).recap);
+                    yield* until(() => requests.length === 1);
+                    // Longer than a typed question waits.
+                    yield* TestClock.adjust('4 seconds');
+                    yield* settle;
+                    assert.deepStrictEqual(asked, []);
+                    yield* reply(5001, 'When can you start?');
+                    yield* until(() => asked.length === 1);
+                    assert.include(asked[0], '[Heard]: When can you start?');
+                })
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
     'a request holds what both sides said before it, in that order, and nothing from after it',
     withFolder(folder =>
         Effect.gen(function* () {

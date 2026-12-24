@@ -14,6 +14,7 @@ Earshot is a desktop app for Windows and Linux. During a call it turns the speec
 - **Every model, with its effort.** Choose any model that your subscription has, and how long it thinks. A fallback model takes over when your first choice is out of usage, also during a call.
 - **Hears the call and, if you want, your microphone.** Works with any call app, because it uses the sound of the computer.
 - **Answers every sentence, or only when you ask.** With **Answer only when I ask** in Settings, one shortcut answers what was just said.
+- **Shorter and Recap.** Below each answer, one button makes it shorter and one gives you the main points of the call so far.
 - **Sees your screen when you ask.** One shortcut takes a screenshot and explains or solves what is on it.
 - **Stays out of the way.** The bar stays on top and lets clicks through. On Windows it is hidden from screen sharing. On Linux it is not.
 - **Knows your background.** Add your CV for every call, and notes of their own for each kind of call, such as the job post for an interview.
@@ -51,6 +52,8 @@ The app looks for a new version when it starts and every hour. When there is one
 | ---------------------------------------- | --------------------------------------- |
 | `Ctrl` + `Enter`                         | Start, then take a screenshot           |
 | `Ctrl` + `Shift` + `Enter`               | Answer now, without waiting for a pause |
+| `Ctrl` + `Shift` + `,`                   | Make the answer shorter                 |
+| `Ctrl` + `Shift` + `.`                   | Recap of the call so far                |
 | `Ctrl` + `[` and `Ctrl` + `]`            | Previous and next answer                |
 | `Ctrl` + `Shift` + `Up` or `Down`        | Scroll the answer                       |
 | `Ctrl` + `\`                             | Show or hide the window                 |
@@ -65,7 +68,8 @@ You can change all of them in Settings. The app tells you there and on Home when
 - Settings, your notes, keys and past calls are in the folder `.config/earshot` in your user folder, and are not encrypted. Past calls are in the database `sessions.sqlite`, the rest are plain files.
 - The sound goes to OpenAI or Groq. The text, your notes and the screenshots go to the AI you picked. Of your notes these are **About you** and those for the kind of call you chose, never those for another kind. They are also saved with the past call. The app also asks GitHub whether there is a new version. Nothing else leaves your computer.
 - **Test the sound** on Home listens for up to 10 seconds, and sends that sound to OpenAI or Groq as in a call. It shows the text, but does not save it or send it to the AI you picked.
-- With **Answer only when I ask** in Settings, the sound still goes to OpenAI or Groq. The text waits in memory, and goes to the AI you picked with your next question. Only then is it also saved in the past call.
+- With **Answer only when I ask** in Settings, the sound still goes to OpenAI or Groq. The text waits in memory, and goes to the AI you picked with your next question. Only then is it also saved in the past call. **Recap** sends it too, but leaves it waiting.
+- What **Shorter** and **Recap** give you is saved with the past call like every answer.
 - With **Listen for names from your notes** in Settings, names and terms from the same notes also go to OpenAI or Groq with the sound, so that they are spelled right. It is off until you switch it on. Email addresses, links and phone numbers are left out.
 - **Write summary and follow-up** in a past call sends what is saved of this call to the AI you picked, or to the fallback model when the usage has run out: the questions, the answers, the answers about screenshots, and your notes for it. The text that comes back is saved with the call and deleted with it. The app sends no email.
 - The copy buttons put text on the normal clipboard, where other programs can read it. **Delete everything** does not empty it.
