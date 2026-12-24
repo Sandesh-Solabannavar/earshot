@@ -7,14 +7,15 @@ import * as ConfigProvider from 'effect/ConfigProvider';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as ServerConfig from '../src/config.ts';
+import * as LocalSpeech from '../src/speech/LocalSpeech.ts';
 import * as History from '../src/storage/History.ts';
 import * as JsonFile from '../src/storage/jsonFile.ts';
 import * as Settings from '../src/storage/Settings.ts';
 import { vi } from 'vitest';
 
-/** The real settings and history, in `folder`. */
+/** The real settings, history and speech model, in `folder`. */
 export const storage = (folder: string) =>
-    Layer.mergeAll(Settings.layer, History.layer).pipe(
+    Layer.mergeAll(Settings.layer, History.layer, LocalSpeech.layer).pipe(
         Layer.provideMerge(JsonFile.layer),
         Layer.provide(NodeFileSystem.layer),
         Layer.provideMerge(ServerConfig.layer),

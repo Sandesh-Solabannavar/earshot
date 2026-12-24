@@ -1,11 +1,12 @@
-import type { ProviderInfo, SearchHit, SessionRecord, Settings } from '@earshot/contracts';
+import { type ProviderInfo, type SearchHit, type SessionRecord, type Settings, SPEECH_MODEL_MB, worksOnComputer } from '@earshot/contracts';
 import { AudioLines, Check, CircleAlert, Plus } from 'lucide-react';
 import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { deleteSession, getSession, loadUsage, searchCalls } from '../../client.ts';
 import { Keys } from '../../Keys.tsx';
 import { setState, useStore } from '../../store.ts';
-import { articleOf, describeUsage, PROFILES, SERVICES } from '../../view.ts';
+import { articleOf, canListen, describeUsage, PROFILES, SERVICES } from '../../view.ts';
+import { LANGUAGES } from '../settings/languages.ts';
 import type { SettingsTarget } from '../settings/SettingsDialog.tsx';
 import { WindowStrip } from '../WindowStrip.tsx';
 import { PastCall } from './PastCall.tsx';
@@ -74,12 +75,34 @@ function SignedIn({ provider, settings, onSettings }: { provider: ProviderInfo; 
     );
 }
 
+/** That speech can be turned into text, or what that needs. */
+function CanListen({ settings, hasProblem, onSettings }: { settings: Settings; hasProblem: boolean; onSettings: OnSettings }) {
+    const { speechModel } = useStore();
+    const { transcriptionProvider: service, language, hasKey } = settings;
+    const show = () => onSettings({ page: 'listening' });
+    if (service !== 'local') {
+        if (!hasKey[service]) return <Missing label={`Add ${SERVICES[service].key}`} onClick={show} />;
+        // What was ready can be the reason of the problem.
+        return !hasProblem && <Ready>{SERVICES[service].name} key saved for listening</Ready>;
+    }
+    return (
+        <>
+            {speechModel?.status === 'missing' && <Missing label="Download the speech model" onClick={show} />}
+            {speechModel?.status === 'loading' && (
+                <p className="pl-7">Downloading the speech model, {Math.floor((speechModel.megabytes / SPEECH_MODEL_MB) * 100)}%</p>
+            )}
+            {!hasProblem && speechModel?.status === 'ready' && <Ready>Speech model ready on this computer</Ready>}
+            {!worksOnComputer(language) && (
+                <Missing label={`Choose another service for ${(LANGUAGES.get(language) ?? language).replace(/ \(.*/, '')}`} onClick={show} />
+            )}
+        </>
+    );
+}
+
 /** What a start needs, or what went wrong. */
 function Readiness({ settings, onSettings }: { settings: Settings; onSettings: OnSettings }) {
     const { isConnected, providers, session, error, takenKeys } = useStore();
     const provider = providers.find(({ id }) => id === settings.defaultModel.provider);
-    const service = SERVICES[settings.transcriptionProvider];
-    const hasKey = settings.hasKey[settings.transcriptionProvider];
     const taken = Object.values(settings.keybinds).filter(keybind => takenKeys.includes(keybind));
     const kind = PROFILES[settings.profile].toLowerCase();
     const problem = error || (session.isError ? session.message : '');
@@ -95,7 +118,6 @@ function Readiness({ settings, onSettings }: { settings: Settings; onSettings: O
             {provider?.state === 'checking' && <p role="status">Checking {provider.name}...</p>}
             {/* What was ready can be the reason of the problem. */}
             {!problem && provider?.state === 'ready' && <SignedIn provider={provider} settings={settings} onSettings={onSettings} />}
-            {!problem && hasKey && <Ready>{service.name} key saved for listening</Ready>}
             {provider && provider.state !== 'ready' && provider.state !== 'checking' && (
                 <>
                     {/* The message of the other states says what is wrong. */}
@@ -106,7 +128,7 @@ function Readiness({ settings, onSettings }: { settings: Settings; onSettings: O
                     />
                 </>
             )}
-            {!hasKey && <Missing label={`Add ${service.key}`} onClick={() => onSettings({ page: 'listening' })} />}
+            <CanListen settings={settings} hasProblem={problem !== ''} onSettings={onSettings} />
             {taken.length > 0 && (
                 <Missing
                     label={
@@ -174,7 +196,7 @@ export function Home({
     onStart: () => void;
     onSettings: OnSettings;
 }) {
-    const { isConnected } = useStore();
+    const { isConnected, speechModel } = useStore();
     /** One at a time, also after a look at another call. */
     const [isDeleting, setDeleting] = useState(false);
     const [isTesting, setTesting] = useState(false);
@@ -258,7 +280,7 @@ export function Home({
                             <Button
                                 variant="secondary"
                                 className="h-auto gap-2.5 rounded-[14px] px-5.5 py-3.5 text-lg font-semibold has-[>svg]:px-5"
-                                disabled={!isConnected || !settings.hasKey[settings.transcriptionProvider]}
+                                disabled={!isConnected || !canListen(settings, speechModel)}
                                 onClick={() => setTesting(true)}
                             >
                                 <AudioLines className="size-4.5" />

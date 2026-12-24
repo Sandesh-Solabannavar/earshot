@@ -1,6 +1,7 @@
 import * as Schema from 'effect/Schema';
 import * as Struct from 'effect/Struct';
 import { ModelChoice } from './provider.ts';
+import { SpeechService } from './speech.ts';
 
 export const Profile = Schema.Literals(['interview', 'sales', 'meeting', 'presentation', 'negotiation', 'exam']);
 export type Profile = typeof Profile.Type;
@@ -53,7 +54,7 @@ export const Settings = Schema.Struct({
     defaultModel: ModelChoice,
     /** For new sessions while the default one is out of usage. */
     fallbackModel: Schema.NullOr(ModelChoice),
-    transcriptionProvider: Schema.Literals(['openai', 'groq']),
+    transcriptionProvider: Schema.Literals(['local', ...SpeechService.literals]),
     hasKey: Schema.Struct({ openai: Schema.Boolean, groq: Schema.Boolean }),
     /** About the user, for every call. */
     customPrompt: Schema.String,

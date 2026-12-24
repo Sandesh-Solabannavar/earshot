@@ -8,6 +8,7 @@ import * as Session from './session/Session.ts';
 import * as Summary from './session/Summary.ts';
 import * as CallAudio from './speech/CallAudio.ts';
 import * as Listener from './speech/Listener.ts';
+import * as LocalSpeech from './speech/LocalSpeech.ts';
 import * as SoundTest from './speech/SoundTest.ts';
 import * as History from './storage/History.ts';
 import { JsonFiles } from './storage/jsonFile.ts';
@@ -20,9 +21,12 @@ export const eraseAll = Effect.gen(function* () {
     const providers = yield* Providers.Providers;
     const history = yield* History.History;
     const soundTest = yield* SoundTest.SoundTest;
+    const localSpeech = yield* LocalSpeech.LocalSpeech;
     const summary = yield* Summary.Summary;
     // First, because sessions and providers write files. Together, because the desktop waits only 3 s for all of it.
-    const erasing = yield* Effect.all([session.stop, providers.stop, soundTest.stop, summary.stop], { concurrency: 'unbounded' }).pipe(
+    const erasing = yield* Effect.all([session.stop, providers.stop, soundTest.stop, summary.stop, localSpeech.stop], {
+        concurrency: 'unbounded',
+    }).pipe(
         Effect.andThen(history.eraseAll),
         erase,
         // Whoever asked: the desktop must not start another server, which would make files again.
@@ -47,6 +51,7 @@ export const layer = Api.toLayer(
         const listener = yield* Listener.Listener;
         const callAudio = yield* CallAudio.CallAudio;
         const soundTest = yield* SoundTest.SoundTest;
+        const localSpeech = yield* LocalSpeech.LocalSpeech;
         const summary = yield* Summary.Summary;
         return {
             'providers.list': () => providers.list,
@@ -69,6 +74,9 @@ export const layer = Api.toLayer(
             'session.callAudio': ({ pcm }) => callAudio.receive(pcm),
             'session.events': () => session.events,
             'sound.test': () => soundTest.run,
+            'speech.model': () => localSpeech.model,
+            'speech.download': () => localSpeech.download,
+            'speech.remove': () => localSpeech.remove,
             'history.list': () => history.list,
             'history.search': ({ query }) => history.search(query),
             'history.get': ({ id }) => history.get(id),

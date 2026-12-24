@@ -11,7 +11,8 @@
         "@earshot/contracts": "0.0.0",
         "@effect/platform-node": "4.2.0",
         "@effect/sql-sqlite-node": "4.2.0",
-        "effect": "4.2.0"
+        "effect": "4.2.0",
+        "transcribe-cpp": "0.6.0"
     },
     "devDependencies": {
         "@effect/vitest": "4.2.0"

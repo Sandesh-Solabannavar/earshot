@@ -1,4 +1,5 @@
 // Speech to text by a service on the internet.
+import { languageCode, type SpeechService } from '@earshot/contracts';
 import * as Effect from 'effect/Effect';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
@@ -89,7 +90,7 @@ function httpError(name: string, status: number, body: string, key: string): Tra
 export const transcribe = (
     pcm16k: Uint8Array,
     options: {
-        readonly provider: 'openai' | 'groq';
+        readonly provider: SpeechService;
         readonly key: string;
         readonly language: string;
         readonly names: ReadonlyArray<string>;
@@ -99,7 +100,7 @@ export const transcribe = (
     const { name, url, model, fields } = PROVIDERS[options.provider];
     // `fetch` trims the header, so a service quotes the key without the spaces that were stored.
     const key = options.key.trim();
-    const code = (options.language || 'en').split('-')[0]!;
+    const code = languageCode(options.language);
     const tooLong = new TranscriptionError({ message: `${name} took too long to transcribe` });
 
     // Fails only for what is worth a second try: a lost connection, a 5xx answer or names that the service refuses.
@@ -109,7 +110,7 @@ export const transcribe = (
                 const form = new FormData();
                 form.append('file', new Blob([makeWav(pcm16k)], { type: 'audio/wav' }), 'speech.wav');
                 form.append('model', model);
-                for (const [field, value] of fields(code === 'cmn' ? 'zh' : code, names)) form.append(field, value);
+                for (const [field, value] of fields(code, names)) form.append(field, value);
                 const response = await fetch(options.url ?? url, {
                     method: 'POST',
                     headers: { Authorization: `Bearer ${key}` },

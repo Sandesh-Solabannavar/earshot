@@ -1,4 +1,4 @@
-import { DEFAULT_MODELS, type ProviderId, type ProviderInfo, type Settings } from '@earshot/contracts';
+import { DEFAULT_MODELS, type ProviderId, type ProviderInfo, type Settings, SPEECH_MODEL_MB, type SpeechModel } from '@earshot/contracts';
 import { Check } from 'lucide-react';
 import { type ReactNode, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
@@ -6,9 +6,9 @@ import { NativeSelect, NativeSelectOption } from '@/components/ui/native-select.
 import { Textarea } from '@/components/ui/textarea.tsx';
 import { updateSettings } from '../client.ts';
 import { useStore } from '../store.ts';
-import { PROVIDER_STATES, SERVICES } from '../view.ts';
+import { canListen, PROVIDER_STATES, SERVICE_NAMES, SERVICES } from '../view.ts';
 import type { Draft, OnDraft } from './settings/Context.tsx';
-import { KeyForm } from './settings/Listening.tsx';
+import { DownloadBar, KeyForm, SpeechModelButton } from './settings/Listening.tsx';
 import { save } from './settings/rows.tsx';
 import type { SettingsTarget } from './settings/SettingsDialog.tsx';
 import { WindowStrip } from './WindowStrip.tsx';
@@ -65,6 +65,34 @@ function Step({
     );
 }
 
+function ListeningText({
+    settings: { transcriptionProvider: service, hasKey },
+    speechModel,
+}: {
+    settings: Settings;
+    speechModel: SpeechModel | null;
+}) {
+    let text = 'A key turns the sound of the call into text. It is saved on this computer.';
+    if (service === 'local') {
+        text = `Turns the sound of the call into text on this computer, for free. It needs a download of ${SPEECH_MODEL_MB} MB, once.`;
+        if (speechModel?.status === 'ready') text = 'The speech model is on this computer. The sound of your calls stays here.';
+        if (speechModel?.status === 'loading') {
+            text = `Downloading, ${speechModel.megabytes} of ${SPEECH_MODEL_MB} MB. You can go on in the meantime.`;
+        }
+    } else if (hasKey[service]) text = `The ${SERVICES[service].name} key is saved on this computer.`;
+    const error = service === 'local' && speechModel?.error;
+    // While it counts up, a screen reader would read every megabyte.
+    const role = service === 'local' && speechModel?.status === 'loading' ? undefined : 'status';
+    return (
+        <>
+            <p role={error ? 'alert' : role} className={error ? 'text-destructive' : 'text-soft'}>
+                {error || text}
+            </p>
+            {service === 'local' && speechModel?.status === 'loading' && <DownloadBar megabytes={speechModel.megabytes} />}
+        </>
+    );
+}
+
 export function FirstStart({
     settings,
     onSettings,
@@ -76,13 +104,12 @@ export function FirstStart({
     draft: Draft;
     onDraft: OnDraft;
 }) {
-    const { isConnected, providers, error } = useStore();
+    const { isConnected, providers, speechModel, error } = useStore();
     const [isSaving, setSaving] = useState(false);
     const keyRow = useRef<HTMLDivElement>(null);
     const ready = providers.filter(({ state }) => state === 'ready');
     const isChosenReady = ready.some(({ id }) => id === settings.defaultModel.provider);
     const service = settings.transcriptionProvider;
-    const hasKey = settings.hasKey[service];
     const aboutYou = draft.customPrompt ?? settings.customPrompt;
 
     /** The button that had the focus is off once the field is empty again. */
@@ -139,12 +166,8 @@ export function FirstStart({
                     </div>
                 </Step>
 
-                <Step isDone={hasKey} title="Listening">
-                    <p role="status" className="text-soft">
-                        {hasKey
-                            ? `The ${SERVICES[service].name} key is saved on this computer.`
-                            : 'A key turns the sound of the call into text. It is saved on this computer.'}
-                    </p>
+                <Step isDone={canListen(settings, speechModel)} title="Listening">
+                    <ListeningText settings={settings} speechModel={speechModel} />
                     <div ref={keyRow} className="mt-2.5 flex items-center gap-2">
                         <NativeSelect
                             aria-label="Service"
@@ -152,13 +175,16 @@ export function FirstStart({
                             value={service}
                             onChange={({ target }) => save({ transcriptionProvider: target.value as Settings['transcriptionProvider'] })}
                         >
-                            {Object.entries(SERVICES).map(([id, { name }]) => (
+                            {Object.entries(SERVICE_NAMES).map(([id, name]) => (
                                 <NativeSelectOption key={id} value={id}>
                                     {name}
                                 </NativeSelectOption>
                             ))}
                         </NativeSelect>
-                        <KeyForm key={service} service={service} onSaved={keepFocus} />
+                        {service !== 'local' && <KeyForm key={service} service={service} onSaved={keepFocus} />}
+                        {service === 'local' && speechModel && speechModel.status !== 'ready' && (
+                            <SpeechModelButton model={speechModel} onFocusLost={() => keyRow.current?.querySelector('select')?.focus()} />
+                        )}
                     </div>
                 </Step>
 
@@ -203,7 +229,9 @@ export function FirstStart({
                     >
                         Go to Home
                     </Button>
-                    <p className="text-muted-foreground">Without a key you can still look around.</p>
+                    <p className="text-muted-foreground">
+                        {service === 'local' ? 'Without the download you can still look around.' : 'Without a key you can still look around.'}
+                    </p>
                 </div>
             </div>
         </div>

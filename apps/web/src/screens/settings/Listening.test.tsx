@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { button, click, field, open, select, setUp, tearDown, type } from '../../../test/settings.tsx';
 import { settings } from '../../../test/state.ts';
 import { App } from '../../App.tsx';
-import { setKey, updateSettings } from '../../client.ts';
+import { downloadSpeechModel, removeSpeechModel, setKey, updateSettings } from '../../client.ts';
 import { getState, setState } from '../../store.ts';
 
 vi.mock('../../client.ts');
@@ -139,6 +139,55 @@ it('offers the 30 languages, and keeps one that is not in the list', async () =>
     await select('Speech language', 'cmn-CN');
     expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ language: 'cmn-CN' }]]);
     expect(names()).toBe(30);
+});
+
+it('with the speech model on this computer it needs no key: downloads, cancels, tries again and removes it', async () => {
+    setState({ settings: { ...settings, transcriptionProvider: 'local', hasKey: { openai: false, groq: false } } });
+    const model = (change: object) => act(async () => setState({ speechModel: { status: 'missing', megabytes: 0, error: '', ...change } }));
+    await open('Listening');
+    expect(screen.queryByLabelText('OpenAI key')).toBeNull();
+    expect(screen.getByText('Downloaded once, 335 MB. Uses about 800 MB of memory during a call.')).toBeTruthy();
+    await click('Download');
+    expect(downloadSpeechModel).toHaveBeenCalledTimes(1);
+
+    await model({ status: 'loading', megabytes: 67 });
+    expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('67');
+    expect(document.activeElement).toBe(button('Cancel'));
+    // The second click of a double click on Download.
+    await act(async () => void fireEvent.click(button('Cancel'), { detail: 2 }));
+    expect(removeSpeechModel).not.toHaveBeenCalled();
+    await click('Cancel');
+    expect(removeSpeechModel).toHaveBeenCalledTimes(1);
+
+    await model({ error: 'The download stopped.' });
+    expect(screen.getByRole('alert').textContent).toBe('The download stopped.');
+    await click('Try again');
+    expect(downloadSpeechModel).toHaveBeenCalledTimes(2);
+
+    await model({ status: 'ready', megabytes: 335 });
+    await click('Remove');
+    expect(removeSpeechModel).toHaveBeenCalledTimes(2);
+});
+
+it('says which languages work on this computer, and that names from the notes do not', async () => {
+    setState({ settings: { ...settings, transcriptionProvider: 'local', language: 'de-DE', hearNames: true } });
+    await open('Listening');
+    const groups = () => [...field('Speech language').querySelectorAll('optgroup')].map(group => [group.label, group.children.length]);
+    expect(groups()).toEqual([
+        ['Works on this computer', 18],
+        ['Needs OpenAI or Groq', 12],
+    ]);
+    const warning = 'Does not work on this computer. Choose OpenAI or Groq for it.';
+    expect(screen.queryByText(warning)).toBeNull();
+    await select('Speech language', 'hi-IN');
+    expect(screen.getByText(warning)).toBeTruthy();
+    const names = screen.getByRole<HTMLButtonElement>('switch', { name: 'Listen for names from your notes' });
+    expect([names.disabled, names.getAttribute('aria-checked')]).toEqual([true, 'false']);
+
+    await select('Service', 'openai');
+    expect(screen.queryByText(warning)).toBeNull();
+    expect(groups()).toEqual([]);
+    expect([names.disabled, names.getAttribute('aria-checked')]).toEqual([false, 'true']);
 });
 
 it('saves what to listen to', async () => {

@@ -8,6 +8,7 @@ import { startHotkeys } from './hotkeys.ts';
 import { startHyprland } from './hyprland.ts';
 import { clearProfile, makeProfile } from './profile.ts';
 import { startServer, type ForkFunction } from './server.ts';
+import { startSpeech } from './speech.ts';
 import { findUpdater } from './updater.ts';
 import { startUpdates } from './updates.ts';
 import { createWindow } from './window.ts';
@@ -39,7 +40,11 @@ const fork: ForkFunction = (port, onMessage, onExit) => {
             ...(devUrl ? { ALLOWED_ORIGIN: new URL(devUrl).origin } : { PORT: String(port), WEB_DIR: join(dist, 'web') }),
         },
     });
-    child.on('message', onMessage);
+    child.on('message', (message: unknown) => {
+        const { type, id } = (message ?? {}) as { type?: unknown; id?: unknown };
+        if (type === 'speech') startSpeech(child, join(dist, 'speech.cjs'), id);
+        else onMessage(message);
+    });
     child.on('exit', onExit);
     // child.kill() would not let us choose the signal.
     function kill(signal: 'SIGTERM' | 'SIGKILL') {

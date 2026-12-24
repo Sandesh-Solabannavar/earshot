@@ -18,12 +18,17 @@ const sandbox = (): Plugin => {
 
 export default defineConfig({
     plugins: [sandbox()],
-    // The packaged app has no node_modules, so everything but Electron goes into the bundles.
-    ssr: { noExternal: true, external: ['electron'] },
+    // Everything but Electron goes into the bundles, and the packaged app has no other node_modules than the library of the speech model.
+    ssr: { noExternal: true, external: ['electron', 'transcribe-cpp'] },
     build: {
         ssr: true,
         rolldownOptions: {
-            input: { main: 'src/main.ts', preload: 'src/preload.ts', server: '../server/src/main.ts' },
+            input: {
+                main: 'src/main.ts',
+                preload: 'src/preload.ts',
+                server: '../server/src/main.ts',
+                speech: '../server/src/speech/speechProcess.ts',
+            },
             // A sandboxed preload has to be CommonJS.
             output: { format: 'cjs', entryFileNames: '[name].cjs', chunkFileNames: '[name].cjs' },
         },

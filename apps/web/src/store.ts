@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { UpdateState } from '@earshot/desktop';
-import type { ProviderId, ProviderInfo, SessionEvent, SessionState, SessionSummary, Settings, Usage } from '@earshot/contracts';
+import type { ProviderId, ProviderInfo, SessionEvent, SessionState, SessionSummary, Settings, SpeechModel, Usage } from '@earshot/contracts';
 
 interface State {
     readonly isConnected: boolean;
@@ -9,6 +9,8 @@ interface State {
     readonly usage: { readonly provider: ProviderId; readonly model: string; readonly askedAt: number; readonly left: Usage | null } | null;
     /** Null until the first connection. */
     readonly settings: Settings | null;
+    /** The speech model on this computer. Null until the first connection. */
+    readonly speechModel: SpeechModel | null;
     readonly session: SessionState;
     /** The past calls. Undefined while they are loaded, null when that failed. */
     readonly history: ReadonlyArray<SessionSummary> | null | undefined;
@@ -37,6 +39,7 @@ let state: State = {
     providers: [],
     usage: null,
     settings: null,
+    speechModel: null,
     session: { status: 'idle', message: '', isError: false, startedAt: null, provider: null, model: null, asked: null, sound: null, answers: [] },
     history: undefined,
     historyError: '',

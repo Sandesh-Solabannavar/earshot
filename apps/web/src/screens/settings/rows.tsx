@@ -43,17 +43,26 @@ export function Row({ label, hint, controlId, children }: { label: string; hint:
     );
 }
 
+const toOption = ([id, name]: readonly [string, string]) => (
+    <NativeSelectOption key={id} value={id}>
+        {name}
+    </NativeSelectOption>
+);
+
 export function SelectRow({
     label,
     hint,
     value,
     options,
+    groupBy,
     onChange,
 }: {
     label: string;
-    hint: string;
+    hint: ReactNode;
     value: string;
     options: Iterable<readonly [string, string]>;
+    /** The heading in the list above an option. */
+    groupBy?: ((id: string) => string) | undefined;
     onChange: (value: string) => void;
 }) {
     const id = useId();
@@ -65,11 +74,16 @@ export function SelectRow({
                 value={value}
                 onChange={({ target }) => onChange(target.value)}
             >
-                {Array.from(options, ([id, name]) => (
-                    <NativeSelectOption key={id} value={id}>
-                        {name}
-                    </NativeSelectOption>
-                ))}
+                {groupBy
+                    ? Array.from(
+                          Map.groupBy(options, ([id]) => groupBy(id)),
+                          ([label, options]) => (
+                              <optgroup key={label} label={label} className="bg-popover text-popover-foreground">
+                                  {options.map(toOption)}
+                              </optgroup>
+                          )
+                      )
+                    : Array.from(options, toOption)}
             </NativeSelect>
         </Row>
     );

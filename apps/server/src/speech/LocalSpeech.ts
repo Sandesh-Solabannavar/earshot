@@ -1,0 +1,296 @@
+// Speech to text on this computer: the download of its model, and the process that runs it.
+import { createHash } from 'node:crypto';
+import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { AppError, languageCode, type SpeechModel, worksOnComputer } from '@earshot/contracts';
+import * as Context from 'effect/Context';
+import * as Deferred from 'effect/Deferred';
+import * as Effect from 'effect/Effect';
+import * as FiberHandle from 'effect/FiberHandle';
+import * as Layer from 'effect/Layer';
+import * as Option from 'effect/Option';
+import * as Schema from 'effect/Schema';
+import type * as Scope from 'effect/Scope';
+import * as Semaphore from 'effect/Semaphore';
+import type * as Stream from 'effect/Stream';
+import * as SubscriptionRef from 'effect/SubscriptionRef';
+import { ServerConfig } from '../config.ts';
+import { parentPort, type Port } from '../parentPort.ts';
+import { STOP_LIMIT } from '../process/lineProcess.ts';
+import { JsonFiles } from '../storage/jsonFile.ts';
+import type { SpeechReply, SpeechRequest } from './speechProcess.ts';
+import { TranscriptionError } from './transcribe.ts';
+
+/** One fixed version, so that nobody can put another file in its place. */
+const MODEL = {
+    url: 'https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf/resolve/e964315c3683c5c767418452ccce0819f455ac11/cohere-transcribe-2.0-nano-Q4_K_M.gguf',
+    file: 'cohere-transcribe-2.0-nano-Q4_K_M.gguf',
+    bytes: 334_728_224,
+    sha256: '96685bb54510d43e6cd7c729d02931a232466721cc4de3cec5d5d4f3438bcf81',
+};
+const STOPPED = 'The download stopped. Check your internet connection and try again.';
+const NOT_SAVED = 'The speech model could not be saved. Check the free disk space and try again.';
+/** A slow disk needs a while for the model. */
+const START_LIMIT = '30 seconds';
+/** For a process that no longer reacts. It has a shorter limit of its own for each sentence. */
+const ANSWER_LIMIT = '30 seconds';
+const NOT_STARTED = new AppError({
+    message: 'Speech recognition on this computer did not start. Remove the speech model in Settings and download it again.',
+});
+
+const isReply = Schema.is(Schema.Struct({ id: Schema.Finite, text: Schema.NullOr(Schema.String) }) satisfies Schema.Schema<SpeechReply>);
+
+type Transcribe = (pcm16k: Uint8Array) => Effect.Effect<string, TranscriptionError>;
+
+export class LocalSpeech extends Context.Service<
+    LocalSpeech,
+    {
+        /** Begins with the current state. */
+        readonly model: Stream.Stream<SpeechModel>;
+        /** Returns at once and goes on by itself. Does nothing while the model is there or on its way. */
+        readonly download: Effect.Effect<void, AppError>;
+        /** Deletes the model, or stops its download. */
+        readonly remove: Effect.Effect<void, AppError>;
+        /** Fails when a call in this language cannot be heard. */
+        readonly check: (language: string) => Effect.Effect<void, AppError>;
+        /** Starts the model, which stays in memory until the scope ends. */
+        readonly open: (language: string) => Effect.Effect<Transcribe, AppError, Scope.Scope>;
+        /** For an erase: ends the download and lets go of the model. */
+        readonly stop: Effect.Effect<void>;
+    }
+>()('earshot/speech/LocalSpeech') {}
+
+/** The process that runs the model. */
+export interface SpeechProcess {
+    readonly port: Port;
+    /** At once, also when it no longer reacts. */
+    readonly kill: () => void;
+}
+
+/** By the number of the request. */
+const waiting = new Map<unknown, (speech: SpeechProcess) => void>();
+let lastRequest = 0;
+let isListening = false;
+function listen() {
+    if (isListening) return;
+    isListening = true;
+    parentPort?.on('message', ({ data, ports: [port] }) => {
+        const { type, id, pid } = (data ?? {}) as { type?: unknown; id?: unknown; pid?: unknown };
+        if (type !== 'speech' || !port || typeof pid !== 'number') return;
+        const kill = () => {
+            try {
+                process.kill(pid, 'SIGKILL');
+            } catch {
+                // It has ended already.
+            }
+        };
+        const use = waiting.get(id);
+        if (use) use({ port, kill });
+        // Nobody waits for it any more.
+        else kill();
+    });
+}
+
+/** Asks the desktop for it, because only that can start one. */
+export const startProcess = Effect.callback<SpeechProcess, AppError>(resume => {
+    if (!parentPort) return resume(Effect.fail(NOT_STARTED));
+    // Not earlier: the first listener lets the messages in, and an erase could come before `main.ts` listens for it.
+    listen();
+    const id = ++lastRequest;
+    waiting.set(id, speech => (waiting.delete(id), resume(Effect.succeed(speech))));
+    parentPort.postMessage({ type: 'speech', id });
+    return Effect.sync(() => void waiting.delete(id));
+});
+
+export const make = ({
+    model = MODEL,
+    startProcess,
+}: {
+    readonly model?: typeof MODEL;
+    readonly startProcess: Effect.Effect<SpeechProcess, AppError>;
+}) =>
+    Effect.gen(function* () {
+        const { configDir } = yield* ServerConfig;
+        const { refusal } = yield* JsonFiles;
+        const folder = join(configDir, 'speech');
+        const path = join(folder, model.file);
+        const downloading = yield* FiberHandle.make<void>();
+        /** The processes that run now, and when each is gone. */
+        const running = new Map<SpeechProcess, Deferred.Deferred<void>>();
+
+        const missing = (error = ''): SpeechModel => ({ status: 'missing', megabytes: 0, error });
+        const megabytes = (bytes: number) => Math.round(bytes / 1e6);
+        const loading = (bytes: number): SpeechModel => ({ status: 'loading', megabytes: megabytes(bytes), error: '' });
+        const ready: SpeechModel = { status: 'ready', megabytes: megabytes(model.bytes), error: '' };
+        // Only a complete file ever gets this name. The others are left of a download or belong to an older version.
+        const isThere = yield* Effect.promise(async () => {
+            const names = await readdir(folder).catch(() => []);
+            const old = names.filter(name => name !== model.file);
+            await Promise.all(old.map(name => rm(join(folder, name), { recursive: true, force: true }).catch(() => {})));
+            return (await stat(path).catch(() => null))?.size === model.bytes;
+        });
+        const state = yield* SubscriptionRef.make<SpeechModel>(isThere ? ready : missing());
+
+        const attempt = <A>(use: (signal: AbortSignal) => Promise<A>, message: string) =>
+            Effect.tryPromise({ try: use, catch: () => new AppError({ message }) });
+
+        const load = Effect.gen(function* () {
+            const refused = refusal();
+            if (refused) return yield* refused;
+            const part = `${path}.part`;
+            yield* Effect.addFinalizer(() => Effect.promise(() => rm(part, { force: true, maxRetries: 5 }).catch(() => {})));
+            const file = yield* Effect.acquireRelease(
+                attempt(async () => (await mkdir(folder, { recursive: true, mode: 0o700 }), open(part, 'w', 0o600)), NOT_SAVED),
+                file => Effect.promise(() => file.close().catch(() => {}))
+            );
+            const reader = yield* Effect.acquireRelease(
+                attempt(async signal => {
+                    const { ok, body } = await fetch(model.url, { signal });
+                    if (!ok || !body) throw new Error();
+                    return body.getReader();
+                }, STOPPED).pipe(Effect.interruptible),
+                reader => Effect.promise(() => reader.cancel().catch(() => {}))
+            );
+            const hash = createHash('sha256');
+            let bytes = 0;
+            while (true) {
+                const { done, value } = yield* attempt(() => reader.read(), STOPPED).pipe(
+                    Effect.timeoutOrElse({ duration: '30 seconds', orElse: () => new AppError({ message: STOPPED }) })
+                );
+                if (done) break;
+                const before = megabytes(bytes);
+                bytes += value.length;
+                if (bytes > model.bytes) break;
+                hash.update(value);
+                yield* Effect.uninterruptible(attempt(() => file.writeFile(value), NOT_SAVED));
+                if (megabytes(bytes) !== before) yield* SubscriptionRef.set(state, loading(bytes));
+            }
+            if (bytes < model.bytes) return yield* new AppError({ message: STOPPED });
+            if (bytes > model.bytes || hash.digest('hex') !== model.sha256) {
+                return yield* new AppError({ message: 'The downloaded file is not the right one, so it was deleted. Try again later.' });
+            }
+            // Together, so that a cancel finds either no model or one that can be removed.
+            yield* Effect.uninterruptible(
+                Effect.andThen(
+                    attempt(async () => (await file.sync(), await file.close(), await rename(part, path)), NOT_SAVED),
+                    SubscriptionRef.set(state, ready)
+                )
+            );
+        }).pipe(
+            Effect.scoped,
+            Effect.catch(({ message }) => SubscriptionRef.set(state, missing(message)))
+        );
+
+        const download = Effect.gen(function* () {
+            const refused = refusal();
+            if (refused) return yield* refused;
+            if ((yield* SubscriptionRef.get(state)).status !== 'missing') return;
+            yield* SubscriptionRef.set(state, loading(0));
+            yield* FiberHandle.run(downloading, load);
+        }).pipe(Effect.uninterruptible);
+
+        /** Waits until the process is gone: before that Windows does not delete the model. */
+        const end = (speech: SpeechProcess) =>
+            Effect.suspend(() => {
+                const isGone = running.get(speech);
+                if (!isGone) return Effect.void;
+                speech.kill();
+                return Effect.asVoid(Effect.timeoutOption(Deferred.await(isGone), STOP_LIMIT));
+            });
+        const letGo = Effect.suspend(() => Effect.forEach([...running.keys()], end, { concurrency: 'unbounded', discard: true }));
+
+        const remove = Effect.gen(function* () {
+            yield* FiberHandle.clear(downloading);
+            yield* letGo;
+            yield* attempt(() => rm(path, { force: true, maxRetries: 5 }), `Could not delete ${path}. Check its permissions.`);
+            yield* SubscriptionRef.set(state, missing());
+        }).pipe(Effect.uninterruptible);
+
+        const check = Effect.fn('LocalSpeech.check')(function* (language: string) {
+            if (!worksOnComputer(language)) {
+                return yield* new AppError({
+                    message: 'The speech language does not work on this computer. Choose OpenAI or Groq for it in Settings, then start again.',
+                });
+            }
+            if ((yield* SubscriptionRef.get(state)).status !== 'ready') {
+                return yield* new AppError({ message: 'Listening needs the speech model. Download it in Settings, then start again.' });
+            }
+        });
+
+        const start = Effect.fn('LocalSpeech.open')(function* (language: string) {
+            yield* check(language);
+            const refused = refusal();
+            if (refused) return yield* refused;
+            const code = languageCode(language);
+            const isGone = Deferred.makeUnsafe<void>();
+            const waiting = new Map<number, (text: string | null) => void>();
+            const speech = yield* Effect.acquireRelease(
+                startProcess.pipe(
+                    Effect.timeoutOrElse({ duration: START_LIMIT, orElse: () => NOT_STARTED }),
+                    Effect.interruptible,
+                    Effect.tap(speech =>
+                        Effect.sync(() => {
+                            running.set(speech, isGone);
+                            speech.port.on('close', () => {
+                                running.delete(speech);
+                                Deferred.doneUnsafe(isGone, Effect.void);
+                            });
+                            speech.port.on('message', ({ data }) => {
+                                if (isReply(data)) waiting.get(data.id)?.(data.text);
+                            });
+                            speech.port.start();
+                        })
+                    )
+                ),
+                end
+            );
+            let lastId = 0;
+            /** Null when it failed. */
+            const request = (work: SpeechRequest['work']) =>
+                Effect.raceFirst(
+                    Effect.callback<string | null>(resume => {
+                        const id = ++lastId;
+                        waiting.set(id, text => (waiting.delete(id), resume(Effect.succeed(text))));
+                        speech.port.postMessage({ id, work } satisfies SpeechRequest);
+                    }),
+                    Effect.as(Deferred.await(isGone), null)
+                );
+            const started = yield* Effect.timeoutOption(request({ model: path }), START_LIMIT);
+            if (Option.getOrNull(started) === null) return yield* NOT_STARTED;
+
+            // It does one at a time, and the limit is for one.
+            const turn = Semaphore.makeUnsafe(1);
+            const transcribe: Transcribe = Effect.fnUntraced(function* (pcm16k) {
+                // A copy: a part of a larger buffer would be sent with all of it.
+                const reply = yield* turn.withPermit(
+                    Effect.timeoutOption(request({ pcm16k: new Uint8Array(pcm16k), language: code }), ANSWER_LIMIT).pipe(
+                        // Those that wait would only wait as long.
+                        Effect.tap(reply => Effect.sync(() => Option.isNone(reply) && speech.kill()))
+                    )
+                );
+                const text = Option.getOrNull(reply);
+                if (text !== null) return text;
+                return yield* new TranscriptionError({
+                    message:
+                        Option.isSome(reply) && (yield* Deferred.isDone(isGone))
+                            ? 'Speech recognition stopped unexpectedly. Start a new session.'
+                            : 'This computer took too long to turn speech into text',
+                });
+            });
+            return transcribe;
+        });
+
+        return LocalSpeech.of({
+            model: SubscriptionRef.changes(state),
+            download,
+            remove,
+            check,
+            open: start,
+            stop: Effect.all([FiberHandle.clear(downloading), letGo], { concurrency: 'unbounded', discard: true }).pipe(
+                // Otherwise it would show a download for ever when the erase fails.
+                Effect.andThen(SubscriptionRef.update(state, now => (now.status === 'loading' ? missing() : now)))
+            ),
+        });
+    });
+
+export const layer = Layer.effect(LocalSpeech, make({ startProcess }));
