@@ -8,7 +8,7 @@ import { closeCallSound } from './capture/callSound.ts';
 import { startScreenCapture } from './capture/screen.ts';
 import { closeMicrophone } from './capture/microphone.ts';
 import { stopSharing } from './capture/screenshot.ts';
-import { answerNow, askScreenshot, getSession, loadHistory, sendCallAudio, sendMicAudio, startSession, updateSettings } from './client.ts';
+import { answerNow, askScreenshot, getSession, loadHistory, sendCallAudio, sendMicAudio, startSession, testSound, updateSettings } from './client.ts';
 import { getState, setState } from './store.ts';
 import { idle, provider, settings, summary } from '../test/state.ts';
 
@@ -557,6 +557,23 @@ it.each(['both', 'mic_only'] as const)('sends the microphone in "%s" until the s
     await change({ session: idle });
     expect(track.stop).toHaveBeenCalledOnce();
     expect(closeContext).toHaveBeenCalledOnce();
+});
+
+it('a session that starts during a sound test hears the microphone', async () => {
+    setState(withMicrophone);
+    const [tested, used] = [makeTrack(), makeTrack()];
+    for (const track of [tested, used]) getUserMedia.mockResolvedValueOnce({ getTracks: () => [track] });
+    const stop = vi.fn();
+    vi.mocked(testSound).mockReturnValue({ ended: new Promise(() => {}), stop });
+    render(<App />);
+    await click('Test the sound');
+    await act(nextTurn);
+    await startWith(() => press('nextStep'));
+    await act(nextTurn);
+    expect(stop).toHaveBeenCalledOnce();
+    expect(tested.stop).toHaveBeenCalled();
+    expect(getUserMedia).toHaveBeenCalledTimes(2);
+    expect(used.stop).not.toHaveBeenCalled();
 });
 
 it('does not ask for the microphone when only the call is heard', async () => {

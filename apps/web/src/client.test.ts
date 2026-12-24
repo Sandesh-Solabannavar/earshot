@@ -18,6 +18,7 @@ import {
     refreshProviders,
     sendMicAudio,
     signIn,
+    testSound,
     updateSettings,
 } from './client.ts';
 import { getState, setState } from './store.ts';
@@ -319,6 +320,21 @@ it('after a sign-in it checks again, and not after a failed or a cancelled one',
     void eraseAll();
     await third;
     expect([getState().error, getState().signingIn]).toEqual(['', null]);
+});
+
+it('a sound test gives its error apart from the others, and the server learns when it is stopped', async () => {
+    const answer = vi.fn<(payload: unknown) => Promise<unknown>>().mockRejectedValueOnce(new AppError({ message: 'No key.' }));
+    await connectTo([['sound.test', answer]]);
+    await loaded();
+    expect(await testSound(() => {}).ended).toBe('No key.');
+    expect(getState().error).toBe('');
+
+    answer.mockReturnValue(new Promise(() => {}));
+    const { ended, stop } = testSound(() => {});
+    await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(2));
+    stop();
+    expect(await ended).toBe('');
+    await vi.waitFor(() => expect(AnsweringSocket.last.got).toContain('Interrupt'));
 });
 
 const NO_CONNECTION = 'There is no connection to the server. Try again.';

@@ -40,3 +40,27 @@ export const SessionEvent = Schema.Union([
     Schema.Struct({ type: Schema.Literal('sound'), sound: Schema.Boolean }),
 ]);
 export type SessionEvent = typeof SessionEvent.Type;
+
+/** What a sound test has found out about the call or the microphone so far. */
+const TestedSource = Schema.Struct({
+    /** From 0 to 1, of the last moment. */
+    loudness: Schema.Finite,
+    /** Whether something as loud as speech was heard. False when the recording broke. */
+    hasSound: Schema.Boolean,
+    /** What was understood, or empty. */
+    text: Schema.String,
+    /** Why it cannot be heard or understood, or empty. */
+    error: Schema.String,
+});
+export type TestedSource = typeof TestedSource.Type;
+
+/** How long a sound test listens. */
+export const SOUND_TEST_SECONDS = 10;
+
+/** Null stands for what the settings do not listen to. */
+export const SoundTest = Schema.Struct({
+    secondsLeft: Schema.Finite,
+    call: Schema.NullOr(TestedSource),
+    me: Schema.NullOr(TestedSource),
+});
+export type SoundTest = typeof SoundTest.Type;

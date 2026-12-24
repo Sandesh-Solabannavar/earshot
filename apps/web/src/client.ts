@@ -7,6 +7,7 @@ import {
     type SessionRecord,
     type Settings,
     type SettingsPatch,
+    type SoundTest,
 } from '@earshot/contracts';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
@@ -228,6 +229,21 @@ export const ask = (text: string) => call(client => client['session.ask']({ text
 export const answerNow = () => call(client => client['session.answerNow']());
 export const stopAnswer = () => call(client => client['session.stopAnswer']());
 export const askScreenshot = (jpeg: Uint8Array) => call(client => client['session.askScreenshot']({ jpeg }));
+
+/** Listens without a session. `ended` gives what went wrong, or an empty text. */
+export function testSound(onChange: (test: SoundTest) => void) {
+    const stopped = Deferred.makeUnsafe<void>();
+    let error = '';
+    const ended = run(
+        client =>
+            Effect.raceFirst(
+                Stream.runForEach(client['sound.test'](), test => Effect.sync(() => onChange(test))),
+                Deferred.await(stopped)
+            ),
+        reason => (error = reason)
+    ).then(() => error);
+    return { ended, stop: () => void Effect.runSync(Deferred.succeed(stopped, undefined)) };
+}
 
 /** Sends 0.1 s of sound at a time. Dropped without an error when the connection is too slow or gone: the next chunk comes at once. */
 function makeSender(call: 'session.micAudio' | 'session.callAudio') {

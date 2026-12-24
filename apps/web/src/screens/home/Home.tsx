@@ -1,5 +1,5 @@
 import type { ProviderInfo, SearchHit, SessionRecord, Settings } from '@earshot/contracts';
-import { Check, CircleAlert } from 'lucide-react';
+import { AudioLines, Check, CircleAlert } from 'lucide-react';
 import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { deleteSession, getSession, loadUsage, searchCalls } from '../../client.ts';
@@ -11,6 +11,7 @@ import { WindowStrip } from '../WindowStrip.tsx';
 import { PastCall } from './PastCall.tsx';
 import { Sentence } from './Sentence.tsx';
 import { type Found, Sidebar } from './Sidebar.tsx';
+import { SoundTest } from './SoundTest.tsx';
 
 type OnSettings = (target: SettingsTarget) => void;
 
@@ -156,8 +157,10 @@ export function Home({
     onStart: () => void;
     onSettings: OnSettings;
 }) {
+    const { isConnected } = useStore();
     /** One at a time, also after a look at another call. */
     const [isDeleting, setDeleting] = useState(false);
+    const [isTesting, setTesting] = useState(false);
     const lastClick = useRef(0);
     const [query, setQuery] = useState('');
     const found = useSearch(query.trim());
@@ -219,16 +222,36 @@ export function Home({
                 ) : (
                     <div className="pt-17.5 pr-13.5 pb-6 pl-14.5 max-md:px-6 max-md:pt-6">
                         <Sentence settings={settings} onSettings={onSettings} />
-                        <Button
-                            className="mt-8 h-auto gap-3.5 rounded-[14px] px-5.5 py-3.5 text-lg font-semibold"
-                            aria-label="Start session"
-                            disabled={!canStart}
-                            onClick={onStart}
-                        >
-                            Start session
-                            <Keys keybind={settings.keybinds.nextStep} />
-                        </Button>
+                        <div className="mt-8 flex flex-wrap gap-2.5">
+                            <Button
+                                className="h-auto gap-3.5 rounded-[14px] px-5.5 py-3.5 text-lg font-semibold"
+                                aria-label="Start session"
+                                disabled={!canStart}
+                                onClick={onStart}
+                            >
+                                Start session
+                                <Keys keybind={settings.keybinds.nextStep} />
+                            </Button>
+                            <Button
+                                variant="secondary"
+                                className="h-auto gap-2.5 rounded-[14px] px-5.5 py-3.5 text-lg font-semibold has-[>svg]:px-5"
+                                disabled={!isConnected || !settings.hasKey[settings.transcriptionProvider]}
+                                onClick={() => setTesting(true)}
+                            >
+                                <AudioLines className="size-4.5" />
+                                Test the sound
+                            </Button>
+                        </div>
                         <Readiness settings={settings} onSettings={onSettings} />
+                        {isTesting && (
+                            <SoundTest
+                                onClose={() => setTesting(false)}
+                                onSettings={() => {
+                                    setTesting(false);
+                                    onSettings({ page: 'listening' });
+                                }}
+                            />
+                        )}
                     </div>
                 )}
             </div>
