@@ -27,6 +27,7 @@ export const profileName = (profile: string | null) =>
 export const articleOf = (word: string) => (/^[aeiou]/.test(word) ? 'an' : 'a');
 
 /** What is listened to. */
+export const ANSWERS: Record<Settings['answerTo'], string> = { everything: 'Every sentence', questions: 'Only questions', asked: 'Only when I ask' };
 export const AUDIO_MODES: Record<Settings['audioMode'], string> = { speaker_only: 'The call', mic_only: 'Only me', both: 'The call and me' };
 
 /** What the state of a provider is called. */

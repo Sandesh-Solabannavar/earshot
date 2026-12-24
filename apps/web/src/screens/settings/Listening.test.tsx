@@ -210,12 +210,17 @@ it('the switch for names from the notes is off at first, and saves', async () =>
     expect(names().getAttribute('aria-checked')).toBe('true');
 });
 
-it('the switch for answers only on request is off at first, names the keys, and saves', async () => {
+it('answers every sentence at first, says what waits otherwise, and saves', async () => {
     await open('Listening');
-    const asked = () => screen.getByRole('switch', { name: 'Answer only when I ask' });
-    expect(asked().getAttribute('aria-checked')).toBe('false');
+    expect([...field('What to answer').querySelectorAll('option')].map(({ textContent }) => textContent)).toEqual([
+        'Every sentence',
+        'Only questions',
+        'Only when I ask',
+    ]);
+    screen.getByText(/^Every sentence is answered/);
+    await select('What to answer', 'questions');
+    expect(screen.getByText(/^A sentence with a question mark/).textContent).toContain('or until you press Ctrl + Shift + ↵');
+    await select('What to answer', 'asked');
     expect(screen.getByText(/^What is heard waits until you press/).textContent).toContain('Ctrl + Shift + ↵');
-    await act(async () => void fireEvent.click(asked()));
-    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ onlyWhenAsked: true }]]);
-    expect(asked().getAttribute('aria-checked')).toBe('true');
+    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ answerTo: 'questions' }], [{ answerTo: 'asked' }]]);
 });

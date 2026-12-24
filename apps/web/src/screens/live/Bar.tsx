@@ -78,7 +78,7 @@ function StopButton({ typeButton }: { typeButton: RefObject<HTMLButtonElement | 
 
 export function Bar({
     keybinds,
-    onlyWhenAsked,
+    canWait,
     isClickThrough,
     isEraseAsked,
     hasProblem,
@@ -86,7 +86,8 @@ export function Bar({
     onType,
 }: {
     keybinds: Settings['keybinds'];
-    onlyWhenAsked: boolean;
+    /** Something that was heard can wait for an answer. */
+    canWait: boolean;
     isClickThrough: boolean;
     /** The hotkey was pressed once. */
     isEraseAsked: boolean;
@@ -123,7 +124,7 @@ export function Bar({
                     {/* The first one, so that the others stay in their places. */}
                     {status === 'answering' && <StopButton typeButton={typeButton} />}
                     {/* There is no room for more keys beside its own. The tooltips have them. */}
-                    {onlyWhenAsked && (
+                    {canWait && (
                         <Button
                             variant="ghost"
                             size="sm"
@@ -158,7 +159,7 @@ export function Bar({
                         onClick={takeScreenshot}
                     >
                         <ScanLine />
-                        {!onlyWhenAsked && <Keys keybind={keybinds.nextStep} className={NARROW_KEYS} />}
+                        {!canWait && <Keys keybind={keybinds.nextStep} className={NARROW_KEYS} />}
                     </Button>
                     {desktop && (
                         <Button
@@ -170,7 +171,7 @@ export function Bar({
                             onClick={() => desktop.hide()}
                         >
                             <EyeOff />
-                            {!onlyWhenAsked && <Keys keybind={keybinds.toggleVisibility} className={NARROW_KEYS} />}
+                            {!canWait && <Keys keybind={keybinds.toggleVisibility} className={NARROW_KEYS} />}
                         </Button>
                     )}
                     <Button

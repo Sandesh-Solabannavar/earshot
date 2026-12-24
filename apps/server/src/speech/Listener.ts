@@ -18,6 +18,8 @@ import { checkTranscriber, openTranscriber } from './transcriber.ts';
 // Each source has these for itself. When more sentences wait, the oldest ones are dropped: their answers would come far too late.
 const MAX_TRANSCRIPTIONS = 4;
 const MAX_WAITING = 16;
+/** With the marks of Chinese, Japanese and Arabic. Groq often leaves them out in Japanese and Chinese, where a last word such as か or 吗 shows it too. */
+const QUESTION = /[?？؟]|[か吗嗎呢][。.]?$/;
 /** A typed question or a screenshot goes without what takes longer to turn into text. */
 const HEARD_LIMIT = '3 seconds';
 
@@ -34,9 +36,9 @@ export class Listener extends Context.Service<
         readonly start: Effect.Effect<void, AppError>;
         /** 24 kHz mono PCM16. Dropped when the open session does not listen to the microphone. */
         readonly micAudio: (pcm: Uint8Array) => Effect.Effect<void>;
-        /** Ends the sentence that is being said. When the user asks for each answer, it then asks everything that was heard. */
+        /** Ends the sentence that is being said. When not everything is answered, it then asks what waits. */
         readonly answerNow: Effect.Effect<void>;
-        /** Like the one of the session. When the user asks for each answer, it takes along what was said until now. */
+        /** Like the one of the session. When not everything is answered, it takes along what was said until now. */
         readonly ask: Session['Service']['ask'];
         /** Like the one of the session. When the user asks for each answer, it waits for what was said until now. */
         readonly recap: Session['Service']['recap'];
@@ -79,9 +81,12 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
 
         /** Listens until it is interrupted. */
         const listen = Effect.fn('Listener.listen')(function* (config: SessionConfig) {
-            const { audioMode, onlyWhenAsked } = config;
+            const { audioMode, answerTo } = config;
             const transcribe = yield* openTranscriber(services, config, transcriptionUrl);
-            const useSpoken = onlyWhenAsked ? session.addHeard : (text: string) => session.ask({ text, source: 'speech' });
+            const useSpoken = (text: string) =>
+                answerTo === 'everything' || (answerTo === 'questions' && QUESTION.test(text))
+                    ? session.ask({ text, source: 'speech' })
+                    : session.addHeard(text);
             // Ended together, so that nothing is transcribed any more while the recorder still ends.
             const tasks: Effect.Effect<void>[] = [];
 
@@ -123,8 +128,8 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                     Queue.offerUnsafe(queue, sentence);
                 };
             });
-            /** One for both sources when the user asks for each answer: what was said stays in order, and a request waits for all of it. */
-            const addShared = onlyWhenAsked ? yield* makeQueue : undefined;
+            /** One for both sources when not everything is answered: what was said stays in order, and a request waits for all of it. */
+            const addShared = answerTo !== 'everything' ? yield* makeQueue : undefined;
             /** The sources whose sentence a request ends. */
             const sources: { readonly cut: () => Uint8Array | null; readonly add: (pcm: Uint8Array | null) => void }[] = [];
 
@@ -151,10 +156,12 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                 addShared?.({ use: () => session.answerHeard });
             };
             if (addShared) {
-                recapInTurn = () => {
-                    endSentences();
-                    addShared({ use: () => session.recap });
-                };
+                // A question that ends right then would be answered in place of the recap.
+                if (answerTo === 'asked')
+                    recapInTurn = () => {
+                        endSentences();
+                        addShared({ use: () => session.recap });
+                    };
                 askInTurn = Effect.fnUntraced(function* (question) {
                     endSentences();
                     const sent = Deferred.makeUnsafe<void, AppError>();

@@ -7,7 +7,7 @@ import { Switch } from '@/components/ui/switch.tsx';
 import { downloadSpeechModel, removeSpeechModel, setKey } from '../../client.ts';
 import { Keys } from '../../Keys.tsx';
 import { useStore } from '../../store.ts';
-import { AUDIO_MODES, SERVICE_NAMES, SERVICES } from '../../view.ts';
+import { ANSWERS, AUDIO_MODES, SERVICE_NAMES, SERVICES } from '../../view.ts';
 import { LANGUAGES } from './languages.ts';
 import { Page, Row, save, Section, SelectRow } from './rows.tsx';
 
@@ -165,7 +165,6 @@ export function Listening({ settings }: { settings: Settings }) {
     const { language, transcriptionProvider: service } = settings;
     const { speechModel } = useStore();
     const isLocal = service === 'local';
-    const askedId = useId();
     const namesId = useId();
     return (
         <Page title="Listening">
@@ -195,17 +194,24 @@ export function Listening({ settings }: { settings: Settings }) {
                 />
             </Section>
             <Section title="Answers">
-                <Row
-                    label="Answer only when I ask"
+                <SelectRow
+                    label="What to answer"
                     hint={
-                        <>
-                            What is heard waits until you press <Keys keybind={settings.keybinds.answerNow} />. Otherwise every sentence is answered.
-                        </>
+                        settings.answerTo === 'everything' ? (
+                            'Every sentence is answered, also small talk.'
+                        ) : (
+                            <>
+                                {settings.answerTo === 'questions'
+                                    ? 'A sentence with a question mark is answered at once. The rest waits for the next question, or until you press '
+                                    : 'What is heard waits until you press '}
+                                <Keys keybind={settings.keybinds.answerNow} />.
+                            </>
+                        )
                     }
-                    controlId={askedId}
-                >
-                    <Switch id={askedId} checked={settings.onlyWhenAsked} onCheckedChange={onlyWhenAsked => save({ onlyWhenAsked })} />
-                </Row>
+                    value={settings.answerTo}
+                    options={Object.entries(ANSWERS)}
+                    onChange={value => save({ answerTo: value as Settings['answerTo'] })}
+                />
             </Section>
             <Section title="Turning speech into text">
                 <SelectRow

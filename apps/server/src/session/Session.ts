@@ -72,7 +72,7 @@ function timeText(time: number, now: number) {
     });
 }
 
-export interface SessionConfig extends Pick<AppSettings, 'audioMode' | 'language' | 'transcriptionProvider' | 'onlyWhenAsked'> {
+export interface SessionConfig extends Pick<AppSettings, 'audioMode' | 'language' | 'transcriptionProvider' | 'answerTo'> {
     /** Names from the notes that the transcription service should know. */
     readonly names: ReadonlyArray<string>;
 }
@@ -92,7 +92,7 @@ export class Session extends Context.Service<
         }) => Effect.Effect<void, AppError>;
         /** Keeps the text so far as the answer. Does nothing when none is on its way. */
         readonly stopAnswer: Effect.Effect<void>;
-        /** What the others said, when the user asks for each answer. Goes to the provider with the next question, or as one with `answerHeard`. */
+        /** What the others said and nobody answers yet. Goes to the provider with the next question, or as one with `answerHeard`. */
         readonly addHeard: (text: string) => Effect.Effect<void>;
         /** Asks what was heard since the last question. */
         readonly answerHeard: Effect.Effect<void, AppError>;
@@ -246,7 +246,7 @@ const make = Effect.gen(function* () {
 
     const open = Effect.fn('Session.open')(function* (session: Current) {
         const saved = yield* settings.get;
-        const { defaultModel, fallbackModel, profile, hearNames, onlyWhenAsked, audioMode, language, transcriptionProvider } = saved;
+        const { defaultModel, fallbackModel, profile, hearNames, answerTo, audioMode, language, transcriptionProvider } = saved;
         const context = Settings.contextOf(saved, profile);
         session.screenshotPrompt = saved.screenshotPrompt;
         yield* Settings.checkPromptSize(context);
@@ -355,7 +355,7 @@ const make = Effect.gen(function* () {
             model,
             effort,
             fallback,
-            systemPrompt: systemPrompt(profile, context, onlyWhenAsked),
+            systemPrompt: systemPrompt(profile, context, answerTo),
             onEvent: handle,
         }).pipe(
             Scope.provide(session.scope),
@@ -373,7 +373,7 @@ const make = Effect.gen(function* () {
             const message = reason ? `${reason} ${FALLBACK_ANSWERS}` : MESSAGES.listening;
             showState({ ...IDLE, status: 'listening', message, startedAt, provider: id, model });
             const names = hearNames ? namesIn(context) : [];
-            yield* SubscriptionRef.set(running, { audioMode, language, transcriptionProvider, onlyWhenAsked, names });
+            yield* SubscriptionRef.set(running, { audioMode, language, transcriptionProvider, answerTo, names });
             yield* Deferred.succeed(session.started, undefined);
         }).pipe(Effect.uninterruptible, atomic);
     });

@@ -71,8 +71,8 @@ export const Settings = Schema.Struct({
     marker: Schema.Boolean,
     /** Sends names from what the user wrote for the call to the transcription service. */
     hearNames: Schema.Boolean,
-    /** What is heard waits until the user wants an answer. Otherwise each sentence is answered. */
-    onlyWhenAsked: Schema.Boolean,
+    /** Which sentences are answered. What else is heard waits for the next question, or until the user wants an answer. */
+    answerTo: Schema.Literals(['everything', 'questions', 'asked']),
     theme: Schema.String,
     keybinds: Schema.Record(HotkeyAction, Schema.String),
 });
