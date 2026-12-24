@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { NO_NOTES, type SessionEvent, type SessionState } from '@earshot/contracts';
 import { assert, it } from '@effect/vitest';
@@ -1083,6 +1083,76 @@ it.effect(
                 yield* say('unfinished');
                 yield* session.stop;
                 assert.lengthOf(savedSessions(folder), 1);
+            })
+        );
+    })
+);
+
+it.effect(
+    'saves everything that is heard only while the setting is on, also without an answer, and waits for it at the end',
+    withFolder(folder => {
+        const { provider } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                const settings = yield* Settings.Settings;
+                const line = { timestamp: 7000, isOwn: false, text: 'Hello there.' };
+                yield* session.keep(line);
+                yield* session.start;
+                // From the next call on.
+                yield* settings.update({ fullText: true });
+                yield* session.keep(line);
+                yield* session.stop;
+                assert.deepStrictEqual(savedSessions(folder), []);
+
+                yield* TestClock.adjust('5 seconds');
+                yield* session.start;
+                const release = yield* holdFiles;
+                yield* session.keep(line);
+                yield* session.keep({ ...line, timestamp: 6000, isOwn: true });
+                const stopping = yield* Effect.forkChild(session.stop);
+                yield* settle;
+                assert.deepStrictEqual(savedSessions(folder), []);
+                yield* release;
+                yield* Fiber.join(stopping);
+                const { fullText, createdAt, lastUpdated, conversationHistory } = yield* readRecord(folder);
+                assert.deepStrictEqual(fullText, [{ ...line, timestamp: 6000, isOwn: true }, line]);
+                assert.deepStrictEqual([createdAt, lastUpdated, conversationHistory.length], [5000, 7000, 0]);
+            })
+        );
+    })
+);
+
+it.effect(
+    'sentences that cannot be saved are told again when a question has hidden it, and are saved with the next one',
+    withFolder(folder => {
+        const { provider } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* (yield* Settings.Settings).update({ fullText: true });
+                yield* session.start;
+                const path = join(folder, 'sessions.sqlite');
+                mkdirSync(path);
+                const events = yield* follow;
+                yield* session.keep({ timestamp: 1, isOwn: false, text: 'One.' });
+                const errors = () => events.filter(({ event }) => event.type === 'status' && event.isError).length;
+                yield* until(() => errors() === 1);
+                yield* ask('Why?');
+                assert.isFalse((yield* currentState).isError);
+                yield* session.keep({ timestamp: 2, isOwn: false, text: 'Two.' });
+                yield* until(() => errors() === 2);
+                rmSync(path, { recursive: true });
+                yield* session.keep({ timestamp: 3, isOwn: false, text: 'Three.' });
+                yield* session.stop;
+                assert.deepStrictEqual(
+                    (yield* readRecord(folder)).fullText?.map(({ text }) => text),
+                    ['One.', 'Two.', 'Three.']
+                );
             })
         );
     })

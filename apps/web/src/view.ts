@@ -186,12 +186,12 @@ export function groupByDay(
 }
 
 /** "11:20, 5 answers, 1 screenshot" */
-export function describeSession({ createdAt, messageCount, screenCount }: SessionSummary): string {
+export function describeSession({ createdAt, messageCount, screenCount, hasFullText }: SessionSummary): string {
     const parts = [messageCount > 0 && count(messageCount, 'answer'), screenCount > 0 && count(screenCount, 'screenshot')].filter(Boolean);
-    return [formatTime(createdAt), ...(parts.length > 0 ? parts : ['empty'])].join(', ');
+    return [formatTime(createdAt), ...(parts.length > 0 ? parts : [hasFullText ? 'no answers' : 'empty'])].join(', ');
 }
 
-/** `found`: the calls that have the words in a question or an answer. */
+/** `found`: the calls that have the words in a question, an answer or the full text. */
 export function searchSessions(sessions: ReadonlyArray<SessionSummary>, query: string, now: number, found: ReadonlyMap<string, unknown>) {
     const text = query.trim().toLowerCase();
     return sessions.filter(session => {

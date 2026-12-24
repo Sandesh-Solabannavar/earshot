@@ -1,7 +1,7 @@
 import { existsSync, lstatSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { AppError, type SearchHit, SessionRecord, SessionSummary } from '@earshot/contracts';
+import { AppError, HeardLine, type SearchHit, SessionRecord, SessionSummary } from '@earshot/contracts';
 import * as Context from 'effect/Context';
 import * as Effect from 'effect/Effect';
 import * as FileSystem from 'effect/FileSystem';
@@ -22,7 +22,7 @@ export class History extends Context.Service<
     {
         /** Newest first. */
         readonly list: Effect.Effect<ReadonlyArray<SessionSummary>, AppError>;
-        /** The first place in each session that has all words, in a question and its answer. */
+        /** The first place in each session that has all words: in a question and its answer, or else in its full text. */
         readonly search: (query: string) => Effect.Effect<ReadonlyArray<SearchHit>, AppError>;
         readonly get: (id: string) => Effect.Effect<SessionRecord, AppError>;
         readonly delete: (id: string) => Effect.Effect<void, AppError>;
@@ -55,6 +55,8 @@ const AnswerRow = Schema.Struct({
     answer: Schema.String,
     model: Schema.NullOr(Schema.String),
 });
+const HeardRow = Schema.Struct({ ...HeardLine.fields, isOwn: Schema.BooleanFromBit });
+const SummaryRow = Schema.Struct({ ...SessionSummary.fields, hasFullText: Schema.BooleanFromBit });
 
 const SearchRow = Schema.Struct({
     id: Schema.String,
@@ -63,6 +65,9 @@ const SearchRow = Schema.Struct({
     question: Schema.String,
     answer: Schema.String,
 });
+const SearchTextRow = Schema.Struct({ id: Schema.String, text: Schema.String });
+/** Between two sentences. No text has it. */
+const SEPARATOR = '\x1f';
 
 const make = Effect.gen(function* () {
     const { configDir } = yield* ServerConfig;
@@ -96,9 +101,9 @@ const make = Effect.gen(function* () {
 
     const failedTo = (operation: StorageError['operation']) => Effect.mapError(Database.toStorageError(operation, database.path));
 
-    /** A record only grows, so the answers that are there already stay as they are. */
+    /** A record only grows, so the answers and sentences that are there already stay as they are. */
     const write = (sql: SqlClient.SqlClient, record: SessionRecord) => {
-        const { sessionId, createdAt, lastUpdated, profile, customPrompt, provider = null, model = null, fallback } = record;
+        const { sessionId, createdAt, lastUpdated, profile, customPrompt, provider = null, model = null, fallback, fullText = [] } = record;
         const questions = record.conversationHistory.map(({ timestamp, transcription, ai_response }, position) => {
             return { kind: 'question', position, timestamp, question: transcription, answer: ai_response, model: null };
         });
@@ -125,6 +130,18 @@ const make = Effect.gen(function* () {
                         INSERT INTO answers (session_id, kind, position, timestamp, question, answer, model)
                         VALUES (${sessionId}, ${kind}, ${position}, ${timestamp}, ${question}, ${answer}, ${model})
                         ON CONFLICT DO NOTHING
+                    `,
+                    { discard: true }
+                )
+            ),
+            Effect.andThen(sql<{ readonly count: number }>`SELECT COUNT(*) AS "count" FROM heard WHERE session_id = ${sessionId}`),
+            // A call has hundreds of sentences, and each new one is saved at once.
+            Effect.flatMap(([saved]) =>
+                Effect.forEach(
+                    fullText.slice(saved!.count),
+                    ({ timestamp, isOwn, text }, index) => sql`
+                        INSERT INTO heard (session_id, position, timestamp, is_own, text)
+                        VALUES (${sessionId}, ${saved!.count + index}, ${timestamp}, ${isOwn ? 1 : 0}, ${text})
                     `,
                     { discard: true }
                 )
@@ -180,7 +197,7 @@ const make = Effect.gen(function* () {
         if (!sql) return [];
         const find = SqlSchema.findAll({
             Request: Schema.Void,
-            Result: SessionSummary,
+            Result: SummaryRow,
             execute: () => sql`
                 SELECT
                     session_id AS "id",
@@ -188,6 +205,7 @@ const make = Effect.gen(function* () {
                     last_updated AS "lastUpdated",
                     (SELECT COUNT(*) FROM answers WHERE answers.session_id = sessions.session_id AND kind = 'question') AS "messageCount",
                     (SELECT COUNT(*) FROM answers WHERE answers.session_id = sessions.session_id AND kind = 'screen') AS "screenCount",
+                    EXISTS (SELECT 1 FROM heard WHERE heard.session_id = sessions.session_id) AS "hasFullText",
                     profile
                 FROM sessions
                 ORDER BY created_at DESC
@@ -197,7 +215,7 @@ const make = Effect.gen(function* () {
     });
 
     // Not in SQL: there only the letters of English have an upper and a lower case.
-    // shortcut: reads all answers each time, use an index (FTS5) when that gets slow, which "Delete everything" then has to empty as well
+    // shortcut: reads all answers and full texts each time, use an index (FTS5) when that gets slow, which "Delete everything" then has to empty as well
     const search = Effect.fn('History.search')(
         function* (query: string) {
             const words = toLower(query).split(/\s+/).filter(Boolean);
@@ -217,6 +235,26 @@ const make = Effect.gen(function* () {
             for (const { id, kind, position, question, answer } of yield* failedTo('read')(find(undefined))) {
                 const text = hits.has(id) ? null : findWords(words, question, answer);
                 if (text !== null) hits.set(id, { id, kind, position, text });
+            }
+            const findHeard = SqlSchema.findAll({
+                Request: Schema.Void,
+                Result: SearchTextRow,
+                // One row for each call: a row for each sentence would take many times as long.
+                execute: () => sql`
+                    SELECT session_id AS "id", group_concat(text, ${SEPARATOR} ORDER BY timestamp, position) AS "text"
+                    FROM heard
+                    GROUP BY session_id
+                `,
+            });
+            for (const { id, text: all } of yield* failedTo('read')(findHeard(undefined))) {
+                const lower = hits.has(id) ? '' : toLower(all);
+                if (!words.every(word => lower.includes(word))) continue;
+                // A pause ends a sentence, so the words can be in several. This is the first one with most of them.
+                const sentences = all.split(SEPARATOR);
+                const found = lower.split(SEPARATOR).map(sentence => words.filter(word => sentence.includes(word)));
+                const most = found.reduce((most, { length }) => Math.max(most, length), 0);
+                const position = found.findIndex(({ length }) => length === most);
+                hits.set(id, { id, kind: 'heard', position, text: findWords(found[position]!, sentences[position]!, '') ?? '' });
             }
             return [...hits.values()];
         },
@@ -248,16 +286,24 @@ const make = Effect.gen(function* () {
             Result: AnswerRow,
             execute: id => sql`SELECT kind, timestamp, question, answer, model FROM answers WHERE session_id = ${id} ORDER BY kind, position`,
         });
+        const findHeard = SqlSchema.findAll({
+            Request: Schema.String,
+            Result: HeardRow,
+            // A long sentence takes longer to turn into text, so it can be saved after a short one that follows it.
+            execute: id => sql`SELECT timestamp, is_own AS "isOwn", text FROM heard WHERE session_id = ${id} ORDER BY timestamp, position`,
+        });
         const session = yield* findSession(id);
         if (Option.isNone(session)) return null;
         const { provider, model, fallbackProvider, fallbackModel, summary, ...rest } = session.value;
         const answers = yield* findAnswers(id);
+        const fullText = yield* findHeard(id);
         const record: SessionRecord = {
             sessionId: id,
             ...rest,
             ...(provider !== null && { provider }),
             ...(model !== null && { model }),
             ...(fallbackProvider !== null && fallbackModel !== null && { fallback: { provider: fallbackProvider, model: fallbackModel } }),
+            ...(fullText.length > 0 && { fullText }),
             ...(summary !== null && { summary }),
             conversationHistory: answers.flatMap(({ kind, timestamp, question, answer }) =>
                 kind === 'question' ? [{ timestamp, transcription: question, ai_response: answer }] : []

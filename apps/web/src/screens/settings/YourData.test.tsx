@@ -3,7 +3,7 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { button, click, field, open, quit, setUp, tearDown, type } from '../../../test/settings.tsx';
 import { summary } from '../../../test/state.ts';
-import { deleteHistory, eraseAll, restoreDefaults } from '../../client.ts';
+import { deleteHistory, eraseAll, restoreDefaults, updateSettings } from '../../client.ts';
 import { setState } from '../../store.ts';
 
 vi.mock('../../client.ts');
@@ -63,6 +63,46 @@ it('on Windows names both sign-ins that go with the rest', async () => {
     expect(
         screen.getByText(/About you, your notes, the speech model and this app's Codex and Antigravity sign-ins\. Then the app closes/)
     ).toBeTruthy();
+});
+
+it('saves the full text of calls only after a yes, says what that means, and stops at one click', async () => {
+    const name = 'Save the full text of calls';
+    const toggle = () => screen.queryByRole('switch', { name });
+    const flip = () =>
+        act(async () => {
+            toggle()!.focus();
+            fireEvent.click(toggle()!);
+        });
+    await open('Your data');
+    expect(toggle()!.getAttribute('aria-checked')).toBe('false');
+    await flip();
+    expect(screen.getByRole('alertdialog', { name }).textContent).toMatch(/what other people say.*not encrypted.*permission/);
+    // The safe choice has the focus.
+    expect(document.activeElement).toBe(button('Keep off'));
+    await click('Keep off');
+    expect(document.activeElement).toBe(toggle());
+    await flip();
+    expect(updateSettings).not.toHaveBeenCalled();
+    await click('Yes, save it');
+    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ fullText: true }]]);
+    expect(toggle()!.getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(toggle());
+    await flip();
+    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ fullText: true }], [{ fullText: false }]]);
+    expect(screen.getByText(/already saved stay/)).toBeTruthy();
+});
+
+it.each([
+    ['Delete past calls', 'Yes, delete', deleteHistory],
+    ['Save the full text of calls', 'Yes, save it', updateSettings],
+])('the second click of a double-click on "%s" does not confirm it', async (name, yes, action) => {
+    await open('Your data');
+    const clickYes = (detail: number) => act(async () => void fireEvent.click(button(yes), { detail }));
+    await act(async () => void fireEvent.click(field(name), { detail: 1 }));
+    await clickYes(2);
+    expect(action).not.toHaveBeenCalled();
+    await clickYes(1);
+    expect(action).toHaveBeenCalledOnce();
 });
 
 it('deletes all data only after confirming, and then quits', async () => {

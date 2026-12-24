@@ -73,6 +73,14 @@ it('says which notes the answers use, and leads to those that are missing', asyn
     expect(field('Only for an exam')).toBeTruthy();
 });
 
+it('says that the full text will be saved only while that is on, and leads to the setting', async () => {
+    render(<App />);
+    expect(screen.queryByRole('button', { name: /full text/ })).toBe(null);
+    await change({ settings: { ...settings, fullText: true }, error: 'Something else.' });
+    await click('The full text of the call will be saved');
+    expect(page()).toBe('Your data');
+});
+
 it('a provider that is still checked can start already', async () => {
     setState({ providers: [{ ...provider, state: 'checking', message: 'Checking...' }] });
     render(<App />);

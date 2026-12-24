@@ -1,4 +1,5 @@
 import { AppError } from '@earshot/contracts';
+import * as Clock from 'effect/Clock';
 import * as Context from 'effect/Context';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
@@ -82,6 +83,7 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
         /** Listens until it is interrupted. */
         const listen = Effect.fn('Listener.listen')(function* (config: SessionConfig) {
             const { audioMode, answerTo } = config;
+            const clock = yield* Clock.Clock;
             const transcribe = yield* openTranscriber(services, config, transcriptionUrl);
             const useSpoken = (text: string) =>
                 answerTo === 'everything' || (answerTo === 'questions' && QUESTION.test(text))
@@ -134,13 +136,16 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
             const sources: { readonly cut: () => Uint8Array | null; readonly add: (pcm: Uint8Array | null) => void }[] = [];
 
             /** Gives a function that takes the chunks of one source. */
-            const hear = Effect.fnUntraced(function* (use: Sentence['use']) {
+            const hear = Effect.fnUntraced(function* (use: Sentence['use'], isOwn: boolean) {
                 const isQuestion = use === useSpoken;
                 // Only where the questions come from: the user's own voice would hide that the call is silent.
                 const segment = makeSegmenter(isQuestion ? isSpeech => Queue.offerUnsafe(speech, isSpeech) : undefined);
                 const addSentence = addShared ?? (yield* makeQueue);
                 const add = (pcm: Uint8Array | null) => {
-                    if (pcm) addSentence({ pcm, use });
+                    if (!pcm) return;
+                    const timestamp = clock.currentTimeMillisUnsafe();
+                    // Kept last: a question hides the message about a save that failed.
+                    addSentence({ pcm, use: text => Effect.ensuring(use(text), session.keep({ timestamp, isOwn, text })) });
                 };
                 if (isQuestion || addShared) sources.push({ cut: () => segment(), add });
                 return (chunk: Uint8Array) => add(segment(chunk));
@@ -181,14 +186,14 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
 
             if (audioMode !== 'speaker_only') {
                 const cut = makeChunker();
-                const hearChunk = yield* hear(audioMode === 'both' ? session.addOwnWords : useSpoken);
+                const hearChunk = yield* hear(audioMode === 'both' ? session.addOwnWords : useSpoken, true);
                 // Half a sample at the end would shift everything after it.
                 hearMicrophone = pcm => cut(pcm.subarray(0, pcm.length - (pcm.length % 2))).forEach(hearChunk);
             }
             const begun = Deferred.succeed(beginningOf(config), undefined);
             if (audioMode === 'mic_only') yield* begun;
             else {
-                const hearChunk = yield* hear(useSpoken);
+                const hearChunk = yield* hear(useSpoken, false);
                 const record = Stream.runForEach(systemAudio.chunks, chunk =>
                     Effect.andThen(
                         Effect.sync(() => hearChunk(chunk)),

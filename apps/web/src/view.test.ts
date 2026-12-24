@@ -176,6 +176,10 @@ it('writes the hours after noon and midnight with two digits', () => {
     expect(describeSession(summary('1', '2026-12-23T00:05'))).toBe('00:05, empty');
 });
 
+it('a call with only its full text is not empty', () => {
+    expect(describeSession(summary('1', '2026-12-23T16:05', { hasFullText: true }))).toBe('16:05, no answers');
+});
+
 it.each([
     // Versions before 0.0.1 could save a file without its last time.
     [-5000, 'under a minute'],

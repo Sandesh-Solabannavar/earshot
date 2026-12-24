@@ -34,6 +34,7 @@ const DEFAULTS: SettingsContract = {
     opacity: 0.95,
     marker: true,
     hearNames: false,
+    fullText: false,
     answerTo: 'everything',
     theme: 'dark',
     keybinds: DEFAULT_KEYBINDS,
@@ -248,17 +249,19 @@ it.effect(
 );
 
 it.effect(
-    'names from the notes are not sent until the user switches it on',
+    'names from the notes are not sent and the full text is not saved until the user switches it on',
     withSettings(folder =>
         Effect.gen(function* () {
             const settings = yield* Settings.Settings;
-            for (const preferences of ['{}', '{"hearNames":"yes"}']) {
+            for (const preferences of ['{}', '{"hearNames":"yes","fullText":"yes"}']) {
                 save(folder, 'preferences.json', preferences);
-                assert.isFalse((yield* settings.get).hearNames);
+                const { hearNames, fullText } = yield* settings.get;
+                assert.deepStrictEqual([hearNames, fullText], [false, false]);
             }
-            yield* settings.update({ hearNames: true });
+            yield* settings.update({ hearNames: true, fullText: true });
             const afterRestart = Effect.flatMap(Settings.Settings, ({ get }) => get).pipe(Effect.provide(layerFor(folder)));
-            assert.isTrue((yield* afterRestart).hearNames);
+            const { hearNames, fullText } = yield* afterRestart;
+            assert.deepStrictEqual([hearNames, fullText], [true, true]);
         })
     )
 );
@@ -508,6 +511,7 @@ it.effect(
                 opacity: 0.3,
                 marker: false,
                 hearNames: true,
+                fullText: true,
                 answerTo: 'asked',
                 theme: 'nord',
                 keybinds: { ...DEFAULT_KEYBINDS, moveUp: 'Alt+Up' },

@@ -89,6 +89,29 @@ it.effect(
     )
 );
 
+const withText = makeFake('claude', Stream.make('- All of it.'));
+it.effect(
+    'sends the full text too when there is one, also of a call without an answer',
+    withSummary(
+        [withText.provider],
+        Effect.gen(function* () {
+            const fullText = [
+                { timestamp: 2, isOwn: false, text: 'We need forty desks.' },
+                { timestamp: 3, isOwn: true, text: 'By when?' },
+            ];
+            yield* save({ conversationHistory: [], screenAnalysisHistory: [], fullText });
+            yield* write;
+            yield* save({ fullText });
+            yield* write;
+            const [alone, both] = withText.asked.map(({ text }) => text);
+            assert.include(alone, '[Heard]: We need forty desks.\n[I said]: By when?');
+            assert.notInclude(alone, 'suggested');
+            assert.include(both, '[Heard]: We need forty desks.\n[I said]: By when?');
+            assert.include(both, 'It depends on the size.');
+        })
+    )
+);
+
 const forExam = makeFake('claude', Stream.make('- Biology.'));
 it.effect(
     'an exam gets no next steps and no email',

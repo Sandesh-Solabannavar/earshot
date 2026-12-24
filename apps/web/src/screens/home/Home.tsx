@@ -1,5 +1,5 @@
 import { type ProviderInfo, type SearchHit, type SessionRecord, type Settings, SPEECH_MODEL_MB, worksOnComputer } from '@earshot/contracts';
-import { AudioLines, Check, CircleAlert, Plus } from 'lucide-react';
+import { AudioLines, Check, CircleAlert, FileText, Plus } from 'lucide-react';
 import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { deleteSession, getSession, loadUsage, searchCalls } from '../../client.ts';
@@ -154,6 +154,12 @@ function Readiness({ settings, onSettings }: { settings: Settings; onSettings: O
                         <LinkButton label={`Add notes for ${articleOf(kind)} ${kind}`} onClick={() => onSettings({ page: 'context' })} />
                     </div>
                 ))}
+            {settings.fullText && (
+                <div className="flex items-center gap-2.5">
+                    <FileText aria-hidden className="size-4.5 shrink-0" />
+                    <LinkButton label="The full text of the call will be saved" onClick={() => onSettings({ page: 'data' })} />
+                </div>
+            )}
         </div>
     );
 }
