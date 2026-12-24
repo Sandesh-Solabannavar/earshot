@@ -1,4 +1,4 @@
-import { BrowserWindow, desktopCapturer, screen, type WebFrameMain } from 'electron';
+import { BrowserWindow, desktopCapturer, powerSaveBlocker, screen, type WebFrameMain } from 'electron';
 import type { Hyprland } from './hyprland.ts';
 import { BAR_HEIGHT, LIVE_WIDTH, makeLayout, NORMAL } from './layout.ts';
 
@@ -62,6 +62,8 @@ export function createWindow({
     /** True while the error page is shown and Restart was not clicked yet. */
     let canRestart = false;
     let isClickThrough = false;
+    /** Keeps the screen on. */
+    let blocker: number | undefined;
 
     const isOwnPage = (url: string) => origin !== undefined && URL.canParse(url) && new URL(url).origin === origin;
     const isAllowed = (permission: string, url: string) =>
@@ -126,6 +128,12 @@ export function createWindow({
     }
 
     function setLive(isLive: boolean) {
+        // Who only listens touches neither mouse nor keyboard.
+        if (isLive) blocker ??= powerSaveBlocker.start('prevent-display-sleep');
+        else if (blocker !== undefined) {
+            powerSaveBlocker.stop(blocker);
+            blocker = undefined;
+        }
         if (hyprland) hyprland.setLive(isLive);
         else {
             // Lower levels go right behind the task bar of Windows, and so behind every window once a full-screen one takes that off the top.
