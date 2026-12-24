@@ -1,9 +1,12 @@
 import type { Profile, Settings } from '@earshot/contracts';
-import { type FormEvent, useId } from 'react';
+import { FilePlus } from 'lucide-react';
+import { type DragEvent, type FormEvent, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group.tsx';
 import { Textarea } from '@/components/ui/textarea.tsx';
 import { updateSettings } from '../../client.ts';
+import { NOTES_FILES, readNotesFile } from '../../notesFile.ts';
+import { getState } from '../../store.ts';
 import { articleOf, PROFILES } from '../../view.ts';
 import { Page, save } from './rows.tsx';
 
@@ -26,36 +29,106 @@ const EXAMPLES: Record<Profile, string> = {
     exam: 'The subject, the topics, how long answers should be',
 };
 
+/** How the last file went, below the box it was for. */
+interface Note {
+    readonly key: keyof Texts;
+    readonly text: string;
+    readonly isProblem?: boolean;
+}
+
 function Text({
     label,
     hint,
     placeholder,
     value,
     onChange,
+    onFiles,
+    note,
 }: {
     label: string;
     hint: string;
     placeholder: string;
     value: string;
     onChange: (text: string) => void;
+    /** Without it, there is no way to load a file. */
+    onFiles?: (files: ArrayLike<File>) => void;
+    note?: Note | undefined;
 }) {
     const id = useId();
+    const picker = useRef<HTMLInputElement>(null);
+    const [isFileOver, setFileOver] = useState(false);
+    // A text that is dragged is for the box itself.
+    const isFile = (event: DragEvent) => onFiles !== undefined && event.dataTransfer.types.includes('Files');
     return (
         <>
-            <label htmlFor={id} className="mt-4.5 block font-semibold">
-                {label}
-            </label>
-            <p id={`${id}-hint`} className="text-sm text-muted-foreground">
-                {hint}
-            </p>
-            <Textarea
-                id={id}
-                aria-describedby={`${id}-hint`}
-                className="mt-2 field-sizing-fixed h-28 resize-none text-[15px] md:text-[15px]"
-                placeholder={placeholder}
-                value={value}
-                onChange={({ target }) => onChange(target.value)}
-            />
+            <div className="mt-4.5 flex items-end justify-between gap-3">
+                <div>
+                    <label htmlFor={id} className="block font-semibold">
+                        {label}
+                    </label>
+                    <p id={`${id}-hint`} className="text-sm text-muted-foreground">
+                        {hint}
+                    </p>
+                </div>
+                {onFiles && (
+                    <>
+                        <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            aria-label={`Load from file: ${label}`}
+                            title="PDF, text or Markdown"
+                            onClick={() => picker.current!.click()}
+                        >
+                            <FilePlus />
+                            Load from file
+                        </Button>
+                        <input
+                            ref={picker}
+                            type="file"
+                            className="hidden"
+                            accept={NOTES_FILES}
+                            onChange={({ target }) => {
+                                onFiles([...target.files!]);
+                                // Otherwise the same file could not be chosen again.
+                                target.value = '';
+                            }}
+                        />
+                    </>
+                )}
+            </div>
+            <div className="relative mt-2">
+                <Textarea
+                    id={id}
+                    aria-describedby={`${id}-hint`}
+                    className="field-sizing-fixed h-28 resize-none text-[15px] md:text-[15px]"
+                    placeholder={placeholder}
+                    value={value}
+                    onChange={({ target }) => onChange(target.value)}
+                    onDragOver={event => {
+                        if (!isFile(event)) return;
+                        event.preventDefault();
+                        setFileOver(true);
+                    }}
+                    onDragLeave={() => setFileOver(false)}
+                    onDrop={event => {
+                        if (!isFile(event)) return;
+                        event.preventDefault();
+                        setFileOver(false);
+                        onFiles!(event.dataTransfer.files);
+                    }}
+                />
+                {isFileOver && (
+                    <p className="pointer-events-none absolute inset-0 grid place-items-center rounded-md bg-background font-semibold outline-2 outline-offset-2 outline-ring outline-dashed">
+                        Drop the file to add its text
+                    </p>
+                )}
+            </div>
+            {note && (
+                <p role="status" className={`mt-1.5 text-sm wrap-anywhere ${note.isProblem ? 'text-warn' : 'text-soft'}`}>
+                    {note.text}
+                </p>
+            )}
         </>
     );
 }
@@ -64,12 +137,30 @@ export function Context({ settings, draft, onDraft }: { settings: Settings; draf
     const { profile, notes } = settings;
     const kind = PROFILES[profile].toLowerCase();
     const texts = { ...textsOf(settings), ...draft };
+    const [note, setNote] = useState<Note>();
+    const noteFor = (key: keyof Texts) => (note?.key === key ? note : undefined);
     const change = (key: keyof Texts) => (text: string) => onDraft(draft => ({ ...draft, [key]: text }));
+
+    const load = (key: keyof Texts) => async (files: ArrayLike<File>) => {
+        const file = files[0];
+        if (!file) return;
+        if (files.length > 1) return setNote({ key, text: 'Drop one file at a time.', isProblem: true });
+        setNote({ key, text: `Reading ${file.name}...` });
+        const notes = await readNotesFile(file);
+        if ('problem' in notes) return setNote({ key, text: notes.problem, isProblem: true });
+        onDraft(draft => {
+            // The settings of this moment: they can have been saved since the file was chosen.
+            const before = (draft[key] ?? textsOf(getState().settings!)[key]).trimEnd();
+            return { ...draft, [key]: before ? `${before}\n\n${notes.text}` : notes.text };
+        });
+        setNote({ key, text: `Added the text of ${file.name}. Check it, then save.` });
+    };
 
     async function submit(event: FormEvent) {
         event.preventDefault();
         const { customPrompt, screenshotPrompt, ...notes } = texts;
         if (!(await updateSettings({ customPrompt, screenshotPrompt, notes }))) return;
+        setNote(undefined);
         // What was typed in the meantime stays.
         onDraft(current => Object.fromEntries(Object.entries(current).filter(([key, text]) => text !== texts[key as keyof Texts])));
     }
@@ -83,6 +174,8 @@ export function Context({ settings, draft, onDraft }: { settings: Settings; draf
                     placeholder="Paste your CV or a few lines about yourself"
                     value={texts.customPrompt}
                     onChange={change('customPrompt')}
+                    onFiles={load('customPrompt')}
+                    note={noteFor('customPrompt')}
                 />
                 <RadioGroup
                     aria-label="Kind of call"
@@ -113,6 +206,8 @@ export function Context({ settings, draft, onDraft }: { settings: Settings; draf
                     placeholder={EXAMPLES[profile]}
                     value={texts[profile]}
                     onChange={change(profile)}
+                    onFiles={load(profile)}
+                    note={noteFor(profile)}
                 />
                 <Text
                     label="For screenshots"

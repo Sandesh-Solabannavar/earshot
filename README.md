@@ -18,7 +18,7 @@ Earshot is a desktop app for Windows and Linux. During a call it turns the speec
 - **Shorter and Recap.** Below each answer, one button makes it shorter and one gives you the main points of the call so far.
 - **Sees your screen when you ask.** One shortcut takes a screenshot and explains or solves what is on it. You can say how, such as only the code, in Python. You can also draw a frame around the part of the screen it may show.
 - **Stays out of the way.** The bar stays on top and lets clicks through. On Windows it is hidden from screen sharing. On Linux it is not.
-- **Knows your background.** Add your CV for every call, and notes of their own for each kind of call, such as the job post for an interview.
+- **Knows your background.** Add your CV for every call, and notes of their own for each kind of call, such as the job post for an interview. You can load them from a PDF, text or Markdown file.
 - **Keeps past calls** on your computer, and finds them by the words in their questions and answers. **Copy call** copies a whole one as text.
 - **Writes a summary after the call,** with the next steps and a draft of your follow-up email, when you ask for it.
 
@@ -69,7 +69,7 @@ You can change all of them in Settings. The app tells you there and on Home when
 
 - Settings, your notes, keys and past calls are in the folder `.config/earshot` in your user folder, and are not encrypted. Past calls are in the database `sessions.sqlite`, the speech model is in the folder `speech`, and the rest are plain files.
 - With **On this computer** as the service in Settings, under **Listening**, the sound never leaves your computer. When you press **Download**, the app gets the speech model from Hugging Face and checks that it is the right file. Hugging Face sees your internet address, like every website. After that, turning speech into text needs no internet. **Remove** deletes the model. The app never switches to another service by itself. The points below about OpenAI and Groq are only for calls with one of them.
-- With OpenAI or Groq as the service, the sound goes there. The text, your notes and the screenshots go to the AI you picked. Of your notes these are **About you** and those for the kind of call you chose, never those for another kind. They are also saved with the past call. What you wrote **For screenshots** goes with each screenshot, and is saved with it in the past call. When you chose a part of the screen, only that part is sent. The picture you choose it on stays in the app and is not saved, and the part is forgotten when the call or the sharing ends. The app also asks GitHub whether there is a new version. Nothing else leaves your computer.
+- With OpenAI or Groq as the service, the sound goes there. The text, your notes and the screenshots go to the AI you picked. Of your notes these are **About you** and those for the kind of call you chose, never those for another kind. They are also saved with the past call. A file you load notes from is read in the app. Only the text you save is kept, not the file. What you wrote **For screenshots** goes with each screenshot, and is saved with it in the past call. When you chose a part of the screen, only that part is sent. The picture you choose it on stays in the app and is not saved, and the part is forgotten when the call or the sharing ends. The app also asks GitHub whether there is a new version. Nothing else leaves your computer.
 - **Test the sound** on Home listens for up to 10 seconds, and turns that sound into text as in a call. It shows the text, but does not save it or send it to the AI you picked.
 - With **Only questions** or **Only when I ask** in Settings, everything is still turned into text. What is not answered waits in memory, and goes to the AI you picked with the next question. Only then is it also saved in the past call. **Recap** sends it too, but leaves it waiting.
 - What **Shorter** and **Recap** give you is saved with the past call like every answer.
@@ -104,6 +104,6 @@ To release, merge to `master` and push a tag such as `v1.0.0`. GitHub then runs 
 
 ## License
 
-The speech model is [Cohere Transcribe 2.0 Nano](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf) (Apache-2.0). It runs with [transcribe.cpp](https://www.npmjs.com/package/transcribe-cpp) (MIT).
+The speech model is [Cohere Transcribe 2.0 Nano](https://huggingface.co/handy-computer/cohere-transcribe-2.0-nano-gguf) (Apache-2.0). It runs with [transcribe.cpp](https://www.npmjs.com/package/transcribe-cpp) (MIT). PDFs are read with [PDF.js](https://github.com/mozilla/pdf.js) (Apache-2.0).
 
 GPL-3.0, see [LICENSE](LICENSE). Earshot is made by [Sandesh Solabannavar](https://github.com/Sandesh-Solabannavar).

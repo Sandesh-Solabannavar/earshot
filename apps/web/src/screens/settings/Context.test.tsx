@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { NO_NOTES } from '@earshot/contracts';
-import { act, screen } from '@testing-library/react';
+import { act, createEvent, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { button, choose, click, field, open, setUp, tearDown, type } from '../../../test/settings.tsx';
 import { settings } from '../../../test/state.ts';
@@ -113,4 +113,87 @@ it('the instruction for screenshots is one for every kind of call', async () => 
     await click('Save');
     expect(vi.mocked(updateSettings).mock.lastCall).toEqual([{ customPrompt: '', screenshotPrompt: 'Only the code, in Python', notes: NO_NOTES }]);
     expect(button('Context')).toBeTruthy();
+});
+
+/** The first file picker is that of About you. */
+const picker = (index: number) => document.querySelectorAll<HTMLInputElement>('input[type=file]')[index]!;
+const choosing = (index: number, ...files: File[]) => act(async () => void fireEvent.change(picker(index), { target: { files } }));
+const said = async (text: string) => expect(await screen.findByText(text)).toBeTruthy();
+
+it('adds the text of a file below what is there, and saves it only with the button', async () => {
+    setState({ settings: { ...settings, customPrompt: 'I sell shoes.\n' } });
+    await open('Context');
+    const opened = vi.spyOn(picker(0), 'click');
+    await click('Load from file: About you');
+    expect(opened).toHaveBeenCalledOnce();
+    await choosing(0, new File(['Alex Example'], 'cv.txt'));
+    await said('Added the text of cv.txt. Check it, then save.');
+    expect(field('About you').value).toBe('I sell shoes.\n\nAlex Example');
+    expect(updateSettings).not.toHaveBeenCalled();
+    await click('Save');
+    expect(vi.mocked(updateSettings).mock.lastCall![0].customPrompt).toBe('I sell shoes.\n\nAlex Example');
+    expect(screen.queryByText(/^Added the text/)).toBe(null);
+});
+
+it('a file goes to the kind of call it was chosen for, also when another one is shown by then', async () => {
+    await open('Context');
+    const read = Promise.withResolvers<ArrayBuffer>();
+    const file = new File([], 'job.md');
+    file.arrayBuffer = () => read.promise;
+    await choosing(1, file);
+    await said('Reading job.md...');
+    type('Only for a job interview', 'Mine');
+    await choose('Exam');
+    await act(async () => read.resolve(new TextEncoder().encode('The job post').buffer));
+    expect(field('Only for an exam').value).toBe('');
+    expect(screen.queryByText(/job\.md/)).toBe(null);
+    await choose('Job interview');
+    expect(field('Only for a job interview').value).toBe('Mine\n\nThe job post');
+    await said('Added the text of job.md. Check it, then save.');
+});
+
+it('a save while the file is read is not undone by it', async () => {
+    await open('Context');
+    const read = Promise.withResolvers<ArrayBuffer>();
+    const file = new File([], 'cv.txt');
+    file.arrayBuffer = () => read.promise;
+    type('About you', 'Mine');
+    await choosing(0, file);
+    await click('Save');
+    await act(async () => read.resolve(new TextEncoder().encode('Alex').buffer));
+    expect(field('About you').value).toBe('Mine\n\nAlex');
+});
+
+it('says why a file cannot be used, and leaves the text alone', async () => {
+    await open('Context');
+    type('About you', 'Mine');
+    await choosing(0, new File(['x'], 'prices.xlsx'));
+    await said('prices.xlsx cannot be read. Choose a PDF, text or Markdown file.');
+    expect(field('About you').value).toBe('Mine');
+});
+
+it('takes a file that is dropped on the box, but not a text, which the box takes itself', async () => {
+    await open('Context');
+    const drag = (name: 'dragOver' | 'drop', files: File[], types = ['Files']) => {
+        const event = createEvent[name](field('About you'), { dataTransfer: { types, files } });
+        fireEvent(field('About you'), event);
+        return event.defaultPrevented;
+    };
+    expect(drag('dragOver', [], ['text/plain'])).toBe(false);
+    expect(drag('drop', [], ['text/plain'])).toBe(false);
+    expect(screen.queryByText('Drop the file to add its text')).toBe(null);
+    expect(drag('dragOver', [])).toBe(true);
+    await said('Drop the file to add its text');
+    fireEvent.dragLeave(field('About you'));
+    expect(screen.queryByText('Drop the file to add its text')).toBe(null);
+
+    drag('dragOver', []);
+    expect(drag('drop', [new File(['Alex'], 'cv.txt')])).toBe(true);
+    await said('Added the text of cv.txt. Check it, then save.');
+    expect(screen.queryByText('Drop the file to add its text')).toBe(null);
+    expect(field('About you').value).toBe('Alex');
+
+    drag('drop', [new File(['1'], '1.txt'), new File(['2'], '2.txt')]);
+    await said('Drop one file at a time.');
+    expect(field('About you').value).toBe('Alex');
 });
