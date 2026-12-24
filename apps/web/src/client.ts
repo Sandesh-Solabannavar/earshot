@@ -225,6 +225,7 @@ export function eraseAll() {
 export const startSession = () => call(client => client['session.start']());
 export const stopSession = () => call(client => client['session.stop']());
 export const ask = (text: string) => call(client => client['session.ask']({ text }));
+export const stopAnswer = () => call(client => client['session.stopAnswer']());
 export const askScreenshot = (jpeg: Uint8Array) => call(client => client['session.askScreenshot']({ jpeg }));
 
 /** Sends 0.1 s of sound at a time. Dropped without an error when the connection is too slow or gone: the next chunk comes at once. */

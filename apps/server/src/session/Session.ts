@@ -77,6 +77,8 @@ export class Session extends Context.Service<
             /** Speech does not interrupt the answer to the others. */
             readonly source: 'typed' | 'screen' | 'speech';
         }) => Effect.Effect<void, AppError>;
+        /** Keeps the text so far as the answer. Does nothing when none is on its way. */
+        readonly stopAnswer: Effect.Effect<void>;
         /** Goes to the provider with the next question. */
         readonly addOwnWords: (text: string) => Effect.Effect<void>;
         /** Shows an error until the next question. The session goes on. */
@@ -280,10 +282,13 @@ const make = Effect.gen(function* () {
                         ? showStatus('answering', state.message, state.isError)
                         : showProgress('answering');
                 case 'listening':
+                    // It was stopped before its first words.
+                    state = { ...state, asked: null };
                     return showProgress('listening');
                 case 'restarting':
                     session.note = '';
-                    return showStatus('answering', `${answerer.provider.name} stopped. Starting it again...`);
+                    if (!event.isAnswering) state = { ...state, asked: null };
+                    return showStatus(event.isAnswering ? 'answering' : 'listening', `${answerer.provider.name} stopped. Starting it again...`);
                 case 'switching':
                     return showStatus('answering', `${OUT_OF_USAGE}. Starting ${fallback!.provider.name}...`);
                 case 'switched':
@@ -293,8 +298,9 @@ const make = Effect.gen(function* () {
                     return showState({ ...state, message: session.note, provider: answerer.provider.id, model: answerer.model });
                 case 'text':
                     if (!state.isError && state.message !== (session.note || MESSAGES.answering)) showProgress('answering');
-                    // A new text after an interrupted answer takes its place.
-                    return showText(event.text, false);
+                    // A new text after an interrupted answer takes its place. Blanks alone are no answer yet.
+                    if (event.text.trim()) showText(event.text, false);
+                    return;
                 case 'answered':
                     showText(event.answer, true);
                     return yield* save(event.question, event.answer, event.isScreen);
@@ -381,6 +387,7 @@ const make = Effect.gen(function* () {
         start,
         stop,
         ask,
+        stopAnswer: Effect.suspend(() => current?.conversation?.stopAnswer ?? Effect.void).pipe(Effect.asVoid),
         addOwnWords: text =>
             Effect.sync(() => {
                 if (current) current.ownWords = [...current.ownWords, text].slice(-MAX_OWN_WORDS);

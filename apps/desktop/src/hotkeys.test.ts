@@ -47,7 +47,7 @@ function setUp(register: (keybind: string) => boolean = () => true, findTaken?: 
 
 afterEach(() => void vi.restoreAllMocks());
 
-it('handles move, visibility, click-through and erase itself and forwards the other five to the page', () => {
+it('handles move, visibility, click-through and erase itself and forwards the others to the page', () => {
     const { log, press, getPosition } = setUp();
     press('Ctrl+Up');
     press('Ctrl+Left');
@@ -67,6 +67,8 @@ it('handles move, visibility, click-through and erase itself and forwards the ot
     expect(log.splice(0)).toEqual(['page: nextStep', 'page: previousResponse', 'page: nextResponse', 'page: scrollUp', 'page: scrollDown']);
 
     press('Ctrl+Shift+E');
+    expect(log.splice(0)).toEqual(['page: emergencyErase']);
+    press('Ctrl+Shift+E');
     expect(log).toEqual(['hide', 'erase']);
 });
 
@@ -82,8 +84,26 @@ it('keeps the other hotkeys when one cannot be registered', () => {
     expect(warn).toHaveBeenCalledTimes(2);
 });
 
+it('one press of emergency erase only asks for another one, which has to come within 5 seconds', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    const { hotkeys, log, press, pressed } = setUp();
+    press('Ctrl+Shift+E');
+    now.mockReturnValue(6000);
+    press('Ctrl+Shift+E');
+    expect(log.splice(0)).toEqual(['page: emergencyErase', 'page: emergencyErase']);
+    expect(pressed.size).toBe(12);
+    // Other keys, or a change of the settings, do not count as an answer.
+    press('Ctrl+M');
+    hotkeys.setKeybinds(DEFAULT_KEYBINDS);
+    now.mockReturnValue(10_999);
+    press('Ctrl+Shift+E');
+    expect(log).toEqual(['click-through', 'hide', 'erase']);
+});
+
 it('emergency erase hides the window first, then erases, then quits', async () => {
     const { log, press, pressed, erased } = setUp();
+    press('Ctrl+Shift+E');
+    log.length = 0;
     press('Ctrl+Shift+E');
     await Promise.resolve();
     expect(log).toEqual(['hide', 'erase']);
@@ -95,6 +115,8 @@ it('emergency erase hides the window first, then erases, then quits', async () =
 it('emergency erase quits even when erasing fails', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const { log, press, erased } = setUp();
+    press('Ctrl+Shift+E');
+    log.length = 0;
     press('Ctrl+Shift+E');
     erased.reject(new Error('No server'));
     await vi.waitFor(() => expect(log).toEqual(['hide', 'erase', 'quit']));
@@ -119,6 +141,7 @@ it('while a combination is recorded no hotkey works, and afterwards the newest o
 
 it('nothing brings the hotkeys back after an emergency erase has begun', () => {
     const { hotkeys, press, pressed } = setUp();
+    press('Ctrl+Shift+E');
     press('Ctrl+Shift+E');
     hotkeys.setKeybinds(DEFAULT_KEYBINDS);
     hotkeys.setPaused(true);

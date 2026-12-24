@@ -48,6 +48,7 @@ export const layer = Api.toLayer(
             'session.start': () => listener.start,
             'session.stop': () => session.stop,
             'session.ask': ({ text }) => session.ask({ text, source: 'typed' }),
+            'session.stopAnswer': () => session.stopAnswer,
             'session.askScreenshot': ({ jpeg }) => session.ask({ text: SCREENSHOT_PROMPT, jpeg, source: 'screen' }),
             'session.micAudio': ({ pcm }) => listener.micAudio(pcm),
             'session.callAudio': ({ pcm }) => callAudio.receive(pcm),

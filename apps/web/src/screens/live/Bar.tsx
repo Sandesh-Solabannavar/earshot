@@ -1,12 +1,13 @@
 import type { Settings } from '@earshot/contracts';
-import { EyeOff, Keyboard, ScanLine, X } from 'lucide-react';
-import { type ReactNode, type Ref, useEffect, useState } from 'react';
+import { CircleStop, EyeOff, Keyboard, ScanLine, X } from 'lucide-react';
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { takeScreenshot } from '../../capture/screenshot.ts';
-import { stopSession } from '../../client.ts';
+import { stopAnswer, stopSession } from '../../client.ts';
 import { showKeys } from '../../keybind.ts';
 import { useStore } from '../../store.ts';
 import { elapsed } from '../../view.ts';
+import { EraseAgain } from '../EraseAgain.tsx';
 
 const SCREEN_BUTTON = { off: 'Share screen', asking: 'Share screen', on: 'Screenshot', taking: 'Taking a screenshot...' };
 /** The server's own messages begin with these, unless they say more. */
@@ -50,17 +51,44 @@ function ClosableLine({ message }: { message: string }) {
     );
 }
 
+function StopButton({ typeButton }: { typeButton: RefObject<HTMLButtonElement | null> }) {
+    const button = useRef<HTMLButtonElement>(null);
+    // The focus would be lost with it, also when the answer ends by itself.
+    useLayoutEffect(() => {
+        const element = button.current;
+        return () => {
+            if (document.activeElement === element) typeButton.current?.focus();
+        };
+    }, [typeButton]);
+    return (
+        <Button
+            ref={button}
+            variant="ghost"
+            size="sm"
+            className="text-foreground"
+            aria-label="Stop the answer"
+            title="Stop the answer"
+            onClick={stopAnswer}
+        >
+            <CircleStop />
+        </Button>
+    );
+}
+
 export function Bar({
     keybinds,
     isClickThrough,
+    isEraseAsked,
     hasProblem,
     typeButton,
     onType,
 }: {
     keybinds: Settings['keybinds'];
     isClickThrough: boolean;
+    /** The hotkey was pressed once. */
+    isEraseAsked: boolean;
     hasProblem: boolean;
-    typeButton: Ref<HTMLButtonElement>;
+    typeButton: RefObject<HTMLButtonElement | null>;
     onType: () => void;
 }) {
     const { isConnected, session, screen, microphone, callSound } = useStore();
@@ -68,7 +96,7 @@ export function Bar({
     const newest = answers.at(-1);
     const isReading = screen.status === 'taking' || asked?.kind === 'screen' || (newest?.kind === 'screen' && !newest.done && !newest.text);
     const working = status === 'listening' && sound === null ? 'No sound yet' : STATES[status];
-    const state = hasProblem ? 'Problem' : isReading ? 'Reading your screen' : working;
+    const state = hasProblem ? 'Problem' : isReading ? 'Reading screen' : working;
     const isHeard = isConnected && sound === true;
     const { desktop } = window;
 
@@ -89,6 +117,8 @@ export function Bar({
                     {state}
                 </span>
                 <div className="flex shrink-0 items-center gap-1 text-soft [-webkit-app-region:no-drag]">
+                    {/* The first one, so that the others stay in their places. */}
+                    {status === 'answering' && <StopButton typeButton={typeButton} />}
                     <Button ref={typeButton} variant="ghost" size="sm" aria-label="Type a question" onClick={onType}>
                         <Keyboard />
                     </Button>
@@ -120,6 +150,11 @@ export function Bar({
                     </Button>
                 </div>
             </header>
+            {isEraseAsked && (
+                <Line>
+                    <EraseAgain keybind={keybinds.emergencyErase} />
+                </Line>
+            )}
             {asked?.kind === 'question' && (
                 <Line>
                     <p role="status" className="line-clamp-2">

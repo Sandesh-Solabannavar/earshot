@@ -75,7 +75,7 @@ export function YourData({
     onRestored,
     onErase,
 }: {
-    /** The hotkey that erases without asking. */
+    /** The hotkey that erases at the second press. */
     eraseKeys: string;
     onRestored: () => void;
     onErase: () => Promise<boolean>;
@@ -116,7 +116,7 @@ export function YourData({
                     onConfirm={onErase}
                 />
                 {window.desktop && (
-                    <Row label="In a hurry" hint="Deletes everything and quits at once, without asking">
+                    <Row label="In a hurry" hint="Press this twice within 5 seconds. It deletes everything and quits.">
                         <div className="flex gap-1">
                             <Keys keybind={eraseKeys} />
                         </div>

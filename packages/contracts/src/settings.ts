@@ -36,6 +36,9 @@ export const DEFAULT_KEYBINDS: Record<HotkeyAction, string> = {
     emergencyErase: 'Ctrl+Shift+E',
 };
 
+/** One press of `emergencyErase` can be an accident. It erases when it comes a second time within this time. */
+export const ERASE_AGAIN_MS = 5000;
+
 export const Settings = Schema.Struct({
     onboarded: Schema.Boolean,
     /** For new sessions. */

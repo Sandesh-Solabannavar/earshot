@@ -13,7 +13,7 @@ const MAX_PART = 0.8;
 const heightOf = (element: Element) => element.getBoundingClientRect().height;
 
 /** The whole page during a session. The window is as high as this says. */
-export function Live({ settings, isClickThrough }: { settings: Settings; isClickThrough: boolean }) {
+export function Live({ settings, isClickThrough, isEraseAsked }: { settings: Settings; isClickThrough: boolean; isEraseAsked: boolean }) {
     const { session, error } = useStore();
     const { answers } = session;
     const [card, setCard] = useState<CardState>({ isOpen: false, viewed: null });
@@ -99,6 +99,7 @@ export function Live({ settings, isClickThrough }: { settings: Settings; isClick
             <Bar
                 keybinds={settings.keybinds}
                 isClickThrough={isClickThrough}
+                isEraseAsked={isEraseAsked}
                 hasProblem={problem !== ''}
                 typeButton={typeButton}
                 onType={() => {

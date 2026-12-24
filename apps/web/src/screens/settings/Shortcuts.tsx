@@ -17,7 +17,7 @@ const ACTIONS: Record<HotkeyAction, string> = {
     moveDown: 'Move down',
     moveLeft: 'Move left',
     moveRight: 'Move right',
-    emergencyErase: 'Erase everything and quit',
+    emergencyErase: 'Erase everything and quit (press twice)',
 };
 const ACTION_IDS = Object.keys(ACTIONS) as HotkeyAction[];
 const GROUPS: Record<string, readonly HotkeyAction[]> = {

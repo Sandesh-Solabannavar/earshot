@@ -1498,3 +1498,73 @@ it.effect(
         );
     })
 );
+
+it.effect(
+    'a stopped answer is done and saved, and one without text leaves nothing',
+    withFolder(folder => {
+        const { provider, say } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                // Without a session it does nothing.
+                yield* session.stopAnswer;
+                yield* session.start;
+                yield* ask('one');
+                // Blanks are no answer.
+                yield* say('\n');
+                yield* TestClock.adjust('50 millis');
+                yield* session.stopAnswer;
+                yield* settle;
+                const nothing = yield* currentState;
+                assert.deepStrictEqual([nothing.status, nothing.message, nothing.asked, nothing.answers], ['listening', 'Listening...', null, []]);
+                yield* ask('two');
+                yield* say('so far');
+                yield* session.stopAnswer;
+                yield* until(() => savedAnswers(folder).length === 1);
+                yield* settle;
+                const { status, answers } = yield* currentState;
+                assert.deepStrictEqual(
+                    [status, ...answers.map(({ question, text, done }) => [question, text, done])],
+                    ['listening', ['two', 'so far', true]]
+                );
+                assert.deepStrictEqual(
+                    (yield* readRecord(folder)).conversationHistory.map(({ transcription, ai_response }) => [transcription, ai_response]),
+                    [['two', 'so far']]
+                );
+            })
+        );
+    })
+);
+
+it.effect(
+    'a provider that does not react to the stop starts again, and nothing looks as if it were answering',
+    withFolder(folder => {
+        const isOpen = Deferred.makeUnsafe<void>();
+        let opens = 0;
+        const { provider } = makeFake({ open: Effect.suspend(() => (++opens === 1 ? Effect.void : Deferred.await(isOpen))) });
+        const stuck: Provider = { ...provider, open: input => Effect.map(provider.open(input), opened => ({ ...opened, interrupt: Effect.never })) };
+        return withSession(
+            folder,
+            stuck,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                yield* ask('one');
+                yield* session.stopAnswer;
+                yield* settle;
+                yield* TestClock.adjust('3 seconds');
+                yield* settle;
+                const restarting = yield* currentState;
+                assert.deepStrictEqual(
+                    [restarting.status, restarting.message, restarting.asked],
+                    ['listening', 'Fake stopped. Starting it again...', null]
+                );
+                yield* Deferred.succeed(isOpen, undefined);
+                yield* settle;
+                assert.deepStrictEqual(statusOf(yield* currentState), ['listening', 'Listening...', false]);
+            })
+        );
+    })
+);

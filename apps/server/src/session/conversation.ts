@@ -28,7 +28,8 @@ export type ConversationEvent =
     /** What the next text answers, with the interrupted questions before it. */
     | { readonly type: 'answering'; readonly question: string; readonly isScreen: boolean }
     | { readonly type: 'listening' }
-    | { readonly type: 'restarting' }
+    /** `isAnswering` is false when the question was stopped, and only the process has to come back. */
+    | { readonly type: 'restarting'; readonly isAnswering: boolean }
     /** The usage has run out, and the fallback opens. An error says when it could not. */
     | { readonly type: 'switching' }
     /** The fallback has the question now. It answers until the end. */
@@ -51,17 +52,20 @@ interface Turn {
     readonly question: string;
     readonly jpeg: Uint8Array | undefined;
     readonly manual: boolean;
-    /** An unfinished answer is on the screen. */
-    readonly replaces: boolean;
+    /** The unfinished answer that is on the screen, or empty. */
+    readonly before: string;
     answer: string;
     /** When the time for more text is over. 0 before the first text. */
     textDeadline: number;
     isInterrupting: boolean;
+    /** The user wants no more of it. What is there counts as the answer. */
+    isStopped: boolean;
     error: ProviderError | undefined;
 }
 
 type Message =
     | { readonly type: 'question'; readonly question: Question }
+    | { readonly type: 'stop' }
     | { readonly type: 'text'; readonly turn: Turn; readonly text: string }
     | { readonly type: 'ended'; readonly turn: Turn }
     | { readonly type: 'failed'; readonly turn: Turn; readonly error: ProviderError }
@@ -73,8 +77,12 @@ interface FinishedTurn {
     readonly answer: string;
 }
 
+/** What of its answer is on the screen. */
+const textOf = ({ answer, before }: Turn) => (answer.trim() ? answer : before);
+const describeTurn = ({ question, answer }: FinishedTurn) => `[Interviewer]: ${question.trim()}\n[Your answer]: ${answer.trim()}`;
+
 const restartPrompt = (systemPrompt: string, turns: ReadonlyArray<FinishedTurn>) => {
-    const lines = turns.map(turn => `[Interviewer]: ${turn.question.trim()}\n[Your answer]: ${turn.answer.trim()}`);
+    const lines = turns.map(describeTurn);
     for (let first = 0; first < lines.length; first++) {
         const conversation = lines.slice(first).join('\n\n');
         const prompt = `${systemPrompt}\n\nThe connection was lost and is back. This was said before:\n\n${conversation}\n\nContinue from here.`;
@@ -82,6 +90,9 @@ const restartPrompt = (systemPrompt: string, turns: ReadonlyArray<FinishedTurn>)
     }
     return systemPrompt;
 };
+
+/** The session can be asked again after these. */
+const canGoOn = ({ kind }: ProviderError) => kind === 'usageLimit' || kind === 'toolAttempt' || kind === 'failed';
 
 const noStart = ({ name }: Provider) => `${name} did not start within 30 seconds. Try again.`;
 const noAnswer = ({ name }: Provider) => `${name} stopped answering. Check your internet connection, then start a new session.`;
@@ -119,6 +130,8 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
     let answering: Fiber.Fiber<unknown> | undefined;
     let waiting: ReadonlyArray<Question> = [];
     let finished: ReadonlyArray<FinishedTurn> = [];
+    /** Stopped answers that the session does not know. They go with the next question. */
+    let forgotten: ReadonlyArray<FinishedTurn> = [];
     let hasRestarted = false;
 
     const stopped = (turn: Turn) =>
@@ -162,15 +175,17 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
             question: (unfinished ? [unfinished.question, ...texts] : texts).join('\n'),
             jpeg: jpeg ?? unfinished?.jpeg,
             manual: Boolean(unfinished?.manual) || questions.some(question => question.manual),
-            replaces: Boolean(unfinished && (unfinished.answer || unfinished.replaces)),
+            before: unfinished ? textOf(unfinished) : '',
             answer: '',
             textDeadline: 0,
             isInterrupting: false,
+            isStopped: false,
             error: undefined,
         };
         active = turn;
         yield* onEvent({ type: 'answering', question: turn.question, isScreen: turn.jpeg !== undefined });
-        const input = isUnknown ? { text: turn.question, jpeg: turn.jpeg } : { text: texts.join('\n'), jpeg };
+        const known = forgotten.length === 0 ? '' : `This was said before:\n\n${forgotten.map(describeTurn).join('\n\n')}\n\nNow answer this:\n\n`;
+        const input = isUnknown ? { text: known + turn.question, jpeg: turn.jpeg } : { text: known + texts.join('\n'), jpeg };
         // Started at once, so that the provider gets the question before an interrupt.
         answering = yield* Effect.forkIn(run(turn, input), scope, { startImmediately: true });
     });
@@ -197,18 +212,39 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
         yield* Scope.close(scope, Exit.void);
     });
 
-    /** Goes on in another session, which does not know the turn. */
-    const resume = Effect.fnUntraced(function* (opened: ProviderSession, turn: Turn) {
-        session = opened;
-        // Everything else in the queue came from the old session.
-        const missed = yield* Queue.clear(messages);
+    const keep = (turn: Turn, answer: string) => {
+        finished = [...finished, { question: turn.question, answer }].slice(-MAX_TURNS);
+        return onEvent({ type: 'answered', question: turn.question, answer, isScreen: turn.jpeg !== undefined });
+    };
+    const keepStopped = (turn: Turn, isForgotten: boolean) => {
+        const answer = textOf(turn);
+        if (!answer.trim()) return Effect.void;
+        if (isForgotten) forgotten = [...forgotten, { question: turn.question, answer }].slice(-MAX_TURNS);
+        return keep(turn, answer);
+    };
+    const goOn = Effect.suspend(() => (waiting.length === 0 ? onEvent({ type: 'listening' }) : send()));
+
+    /** Takes what came while nobody read the messages. True when the user has stopped the answer. */
+    const catchUp = Effect.map(Queue.clear(messages), missed => {
         waiting = [...waiting, ...missed.flatMap(message => (message.type === 'question' ? [message.question] : []))];
-        yield* send(turn, true);
+        return missed.some(({ type }) => type === 'stop');
     });
 
-    const restart = Effect.fn('Conversation.restart')(function* (turn: Turn) {
+    /** Goes on in another session, which does not know the turn. Without one it only listens. */
+    const resume = Effect.fnUntraced(function* (opened: ProviderSession, turn: Turn | undefined) {
+        session = opened;
+        forgotten = [];
+        // Everything else in the queue came from the old session.
+        const isStopped = yield* catchUp;
+        if (!turn) return yield* goOn;
+        if (!isStopped) return yield* send(turn, true);
+        yield* keepStopped(turn, true);
+        yield* goOn;
+    });
+
+    const restart = Effect.fn('Conversation.restart')(function* (turn?: Turn) {
         hasRestarted = true;
-        yield* onEvent({ type: 'restarting' });
+        yield* onEvent({ type: 'restarting', isAnswering: turn !== undefined });
         const closing = yield* Effect.forkIn(Scope.close(scope, Exit.void), sessions, { startImmediately: true });
         yield* Effect.timeoutOption(Fiber.await(closing), CLOSE_LIMIT);
 
@@ -226,6 +262,10 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
         const unused = Result.isFailure(opened) ? nextScope : scope;
         yield* Effect.forkIn(Scope.close(unused, Exit.void), sessions, { startImmediately: true });
         if (Result.isFailure(opened)) {
+            if (yield* catchUp) {
+                yield* keepStopped(turn, false);
+                return yield* goOn;
+            }
             const { kind, message } = opened.failure;
             // The words of a process are not made for the user here either.
             const reason = kind === 'stopped' ? `${next.provider.name} could not start.` : message;
@@ -242,10 +282,19 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
 
     const finish = Effect.fnUntraced(function* (turn: Turn, error?: ProviderError, wasCutShort = false) {
         active = undefined;
+        // The provider knows this turn, and with it what was said before.
+        if (!error && (!wasCutShort || answerer.provider.remembersInterrupted)) forgotten = [];
+        if (turn.isStopped) {
+            yield* keepStopped(turn, wasCutShort && !answerer.provider.remembersInterrupted);
+            if (error?.kind === 'stopped') return yield* restart();
+            // Nobody waits for this answer any more, so nobody needs to know why it failed.
+            if (!error || canGoOn(error)) return yield* goOn;
+            return yield* stop(error);
+        }
         if (error) {
             if (error.kind === 'stopped' && !hasRestarted) return yield* restart(turn);
             if (error.kind === 'usageLimit' && fallback) return yield* switchTo(fallback, turn);
-            if (error.kind !== 'usageLimit' && error.kind !== 'toolAttempt' && error.kind !== 'failed') return yield* stop(error);
+            if (!canGoOn(error)) return yield* stop(error);
             yield* onEvent({ type: 'error', message: error.message, isFinal: false });
             return yield* send();
         }
@@ -255,10 +304,8 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
             return yield* send();
         }
         hasRestarted = false;
-        finished = [...finished, { question: turn.question, answer: turn.answer }].slice(-MAX_TURNS);
-        yield* onEvent({ type: 'answered', question: turn.question, answer: turn.answer, isScreen: turn.jpeg !== undefined });
-        if (waiting.length === 0) return yield* onEvent({ type: 'listening' });
-        yield* send();
+        yield* keep(turn, turn.answer);
+        yield* goOn;
     });
 
     const handle = Effect.fnUntraced(function* (message: Message) {
@@ -268,11 +315,17 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
             if (!active.isInterrupting && (message.question.manual || !active.manual)) yield* interrupt(active);
             return;
         }
+        if (message.type === 'stop') {
+            if (!active) return;
+            active.isStopped = true;
+            if (!active.isInterrupting) yield* interrupt(active);
+            return;
+        }
         const { turn } = message;
         // A limit can run out after its turn is over.
         if (turn !== active) return;
         if (message.type === 'text') {
-            const replaces = turn.replaces && turn.answer === '';
+            const replaces = turn.before !== '' && turn.answer === '';
             turn.answer += message.text;
             return yield* onEvent({ type: 'text', text: turn.answer, replaces });
         }
@@ -287,5 +340,9 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
     yield* Effect.forkScoped(Effect.forever(Effect.flatMap(Queue.take(messages), handle)));
     yield* Effect.addFinalizer(() => Queue.shutdown(messages));
 
-    return { ask: (question: Question) => Queue.offer(messages, { type: 'question', question }) };
+    return {
+        ask: (question: Question) => Queue.offer(messages, { type: 'question', question }),
+        /** Ends the answer that is on its way and keeps its text. Does nothing without one. */
+        stopAnswer: Queue.offer(messages, { type: 'stop' }),
+    };
 });

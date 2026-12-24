@@ -53,7 +53,7 @@ The app looks for a new version when it starts and every hour. When there is one
 | `Ctrl` + `\`                             | Show or hide the window       |
 | `Ctrl` + `M`                             | Let clicks pass through       |
 | `Ctrl` + `Up`, `Down`, `Left` or `Right` | Move the window               |
-| `Ctrl` + `Shift` + `E`                   | Erase everything and quit     |
+| `Ctrl` + `Shift` + `E`, twice            | Erase everything and quit     |
 
 You can change all of them in Settings. The app tells you there and on Home when another program uses the same keys. Some Linux desktops do not let it find out.
 
@@ -66,7 +66,7 @@ You can change all of them in Settings. The app tells you there and on Home when
 - To show on Home how much usage is left, the app asks Claude Code, Codex or Antigravity, at most every 5 minutes. With a fallback model it also asks at the start of a call whether your subscription is used up. It does not store the answers.
 - When the usage runs out during a call, your notes, the last questions and answers, and the screenshot that is being answered also go to the AI of the fallback model. The past call then names both models.
 - Codex and Antigravity run in a sandbox that cannot open your files. Claude runs without any tools.
-- **Delete everything** in Settings, or `Ctrl` + `Shift` + `E`, removes everything the app has stored.
+- **Delete everything** in Settings, or `Ctrl` + `Shift` + `E` twice within 5 seconds, removes everything the app has stored.
 
 ## Develop
 

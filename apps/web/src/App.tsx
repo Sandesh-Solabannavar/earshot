@@ -1,9 +1,12 @@
-import type { HotkeyAction, SessionRecord } from '@earshot/contracts';
+import { ERASE_AGAIN_MS, type HotkeyAction, type SessionRecord } from '@earshot/contracts';
+import { CircleAlert } from 'lucide-react';
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { closeCallSound, openCallSound } from './capture/callSound.ts';
 import { closeMicrophone, openMicrophone } from './capture/microphone.ts';
 import { shareScreen, stopSharing, takeScreenshot } from './capture/screenshot.ts';
 import { loadHistory, startSession } from './client.ts';
+import { EraseAgain } from './screens/EraseAgain.tsx';
 import { FirstStart } from './screens/FirstStart.tsx';
 import { Home } from './screens/home/Home.tsx';
 import { Live } from './screens/live/Live.tsx';
@@ -52,6 +55,8 @@ export function App() {
     /** Here, because the opacity counts for the whole window. */
     const [dragged, setDragged] = useState<Dragged>({});
     const [isClickThrough, setClickThrough] = useState(false);
+    /** Which press of the erase hotkey waits for a second one, or 0. */
+    const [erasePress, setErasePress] = useState(0);
     const lastPress = useRef(-Infinity);
     const { desktop } = window;
     const isIdle = session.status === 'idle';
@@ -98,6 +103,7 @@ export function App() {
     }, [isRunning]);
 
     const onHotkey = useEffectEvent((action: HotkeyAction) => {
+        if (action === 'emergencyErase') setErasePress(press => press + 1);
         if (action !== 'nextStep') return;
         // Nobody tells when the key is released. Until it was quiet for a moment, it is the same press, which must not interrupt its own answer.
         const now = performance.now();
@@ -111,6 +117,12 @@ export function App() {
     useEffect(() => desktop?.onClickThrough(setClickThrough), [desktop]);
     useEffect(() => desktop?.onUpdate(update => setState({ update })), [desktop]);
     useEffect(() => desktop?.onTaken(takenKeys => setState({ takenKeys })), [desktop]);
+
+    useEffect(() => {
+        if (!erasePress) return;
+        const timer = setTimeout(() => setErasePress(0), ERASE_AGAIN_MS);
+        return () => clearTimeout(timer);
+    }, [erasePress]);
 
     function showSettings(target: SettingsTarget | null) {
         setTarget(target);
@@ -130,7 +142,7 @@ export function App() {
                     Connecting...
                 </p>
             )}
-            {settings && isLive && <Live settings={settings} isClickThrough={isClickThrough} />}
+            {settings && isLive && <Live settings={settings} isClickThrough={isClickThrough} isEraseAsked={erasePress > 0} />}
             {settings && isIdle && isFirstStart && (
                 <FirstStart settings={settings} onSettings={showSettings} draft={contextDraft} onDraft={setContextDraft} />
             )}
@@ -156,6 +168,17 @@ export function App() {
                     onDraft={setContextDraft}
                 />
             )}
+            {settings &&
+                isIdle &&
+                erasePress > 0 &&
+                // Not in the page, which an open dialog covers and hides from screen readers.
+                createPortal(
+                    <div className="fixed bottom-6 left-1/2 z-60 flex w-max max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2.5 rounded-xl border bg-popover px-4 py-2.5 text-[15px] text-popover-foreground shadow-lg">
+                        <CircleAlert aria-hidden className="size-4.5 shrink-0 text-warn" />
+                        <EraseAgain keybind={settings.keybinds.emergencyErase} />
+                    </div>,
+                    document.body
+                )}
         </main>
     );
 }
