@@ -9,10 +9,13 @@ You need Node.js 24.
 ```bash
 npm install
 npm run dev          # the app with live reload
+npm run dev:agent    # the same for an AI agent, off-screen and with nothing of yours (Linux)
 npm test             # all tests
 npm run typecheck
 npm run make -w @earshot/desktop    # the installer, or on Linux the AppImage and the .deb
 ```
+
+To try a change in the real app, use `npm run dev:agent`, never `npm run dev`, which uses the real settings, calls and accounts of the user. It needs `Xvfb`, and prints the port for `agent-browser connect`. The AI programs are the fake ones of the tests, and the call is silent. To start a session, choose OpenAI as the service and save any text as the key: silence is never sent. Do not press **Download**, which gets the real speech model. Stop it with `Ctrl` + `C` or SIGTERM.
 
 Before a commit, run the tests and the type check, and `npx prettier --write` on the files you changed. There is no linter.
 

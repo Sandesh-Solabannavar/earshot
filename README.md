@@ -89,6 +89,7 @@ You need Node.js 24.
 ```bash
 npm install
 npm run dev          # the app with live reload
+npm run dev:agent    # the same for an AI agent, off-screen and with nothing of yours (Linux)
 npm test             # all tests
 npm run typecheck
 npm run make -w @earshot/desktop    # the installer, or on Linux the AppImage and the .deb
