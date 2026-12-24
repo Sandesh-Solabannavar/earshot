@@ -12,6 +12,7 @@ import { Providers } from '../provider/Providers.ts';
 import { History } from '../storage/History.ts';
 import { JsonFiles } from '../storage/jsonFile.ts';
 import { Settings } from '../storage/Settings.ts';
+import { describeLines } from './Session.ts';
 import { summaryPrompt } from './prompts.ts';
 
 export class Summary extends Context.Service<
@@ -25,7 +26,7 @@ export class Summary extends Context.Service<
 >()('earshot/session/Summary') {}
 
 /** Everything that is saved of a call, in its order. */
-function describeCall({ customPrompt, conversationHistory, screenAnalysisHistory }: SessionRecord): string {
+function describeCall({ customPrompt, conversationHistory, screenAnalysisHistory, fullText }: SessionRecord): string {
     const parts = [
         ...conversationHistory.map(({ timestamp, transcription, ai_response }) => {
             return { timestamp, text: `Heard:\n${transcription}\n\nSuggested to the user:\n${ai_response}` };
@@ -33,7 +34,10 @@ function describeCall({ customPrompt, conversationHistory, screenAnalysisHistory
         ...screenAnalysisHistory.map(({ timestamp, response }) => ({ timestamp, text: `Suggested about the screen of the user:\n${response}` })),
     ].toSorted((a, b) => a.timestamp - b.timestamp);
     const notes = customPrompt ? `Written by the user before the call:\n${customPrompt}\n\n-----\n\n` : '';
-    return notes + parts.map(({ text }) => text).join('\n\n-----\n\n');
+    const heard = fullText
+        ? `Everything that was heard:\n${describeLines(fullText)}${parts.length > 0 ? '\n\n-----\n\nWhat was suggested during it. The words after "Heard" are in the text above too.\n\n-----\n\n' : ''}`
+        : '';
+    return notes + heard + parts.map(({ text }) => text).join('\n\n-----\n\n');
 }
 
 const make = Effect.gen(function* () {

@@ -47,6 +47,19 @@ const migrations = Migrator.fromRecord({
         yield* sql`ALTER TABLE sessions ADD COLUMN fallback_model TEXT`;
     }),
     '3_Summary': Effect.flatMap(SqlClient.SqlClient, sql => sql`ALTER TABLE sessions ADD COLUMN summary TEXT`),
+    '4_Heard': Effect.flatMap(
+        SqlClient.SqlClient,
+        sql => sql`
+            CREATE TABLE heard (
+                session_id TEXT NOT NULL REFERENCES sessions (session_id) ON DELETE CASCADE,
+                position INTEGER NOT NULL,
+                timestamp INTEGER NOT NULL,
+                is_own INTEGER NOT NULL CHECK (is_own IN (0, 1)),
+                text TEXT NOT NULL,
+                PRIMARY KEY (session_id, position)
+            ) WITHOUT ROWID
+        `
+    ),
 });
 
 /** Whether SQLite says that the file is broken, or no database at all (`SQLITE_CORRUPT` and `SQLITE_NOTADB`). */

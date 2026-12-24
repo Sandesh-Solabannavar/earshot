@@ -87,9 +87,10 @@ it.effect(
                     lastUpdated: 1700000005000,
                     messageCount: 1,
                     screenCount: 1,
+                    hasFullText: false,
                     profile: 'interview',
                 },
-                { id: '999', createdAt: 999, lastUpdated: 5999, messageCount: 1, screenCount: 1, profile: 'interview' },
+                { id: '999', createdAt: 999, lastUpdated: 5999, messageCount: 1, screenCount: 1, hasFullText: false, profile: 'interview' },
             ]);
         })
     )
@@ -135,6 +136,7 @@ it.effect(
                 ALTER TABLE sessions DROP COLUMN fallback_provider;
                 ALTER TABLE sessions DROP COLUMN fallback_model;
                 ALTER TABLE sessions DROP COLUMN summary;
+                DROP TABLE heard;
                 DELETE FROM effect_sql_migrations WHERE migration_id > 1;
             `);
             database.close();
@@ -153,6 +155,59 @@ it.effect(
             yield* history.delete('1700000000000');
             yield* history.saveSummary('1700000000000', '- Too late.');
             assert.deepStrictEqual(savedSessions(folder), []);
+        })
+    )
+);
+
+it.effect(
+    'keeps the full text in the order it was said, finds words in it, and deletes it with the call',
+    withHistory(folder =>
+        Effect.gen(function* () {
+            const history = yield* History.History;
+            const hi = { timestamp: 1000, isOwn: false, text: 'Hi, “zebra” 😀' };
+            const you = { timestamp: 2000, isOwn: true, text: 'You ask about the setup fee.' };
+            const late = { timestamp: 1500, isOwn: false, text: 'The fee?\nIt is a setup problem.' };
+            const only: SessionRecord = { ...record('1'), conversationHistory: [], screenAnalysisHistory: [], fullText: [hi, you] };
+            yield* history.save(only);
+            // A long sentence takes longer to turn into text than a short one after it.
+            yield* history.save({ ...only, fullText: [hi, you, late] });
+            yield* history.save({ ...only, fullText: [hi, you] });
+            yield* history.save(record('2'));
+            assert.deepStrictEqual((yield* history.get('1')).fullText, [hi, late, you]);
+            assert.notProperty(yield* history.get('2'), 'fullText');
+            assert.deepStrictEqual(
+                (yield* history.list).map(({ id, hasFullText }) => [id, hasFullText]),
+                [
+                    ['2', false],
+                    ['1', true],
+                ]
+            );
+
+            assert.deepStrictEqual(yield* history.search('Setup FEE'), [
+                { id: '1', kind: 'heard', position: 1, text: 'The fee? It is a setup problem.' },
+            ]);
+            assert.deepStrictEqual(yield* history.search('setup about'), [
+                { id: '1', kind: 'heard', position: 2, text: 'You ask about the setup fee.' },
+            ]);
+            // From two sentences it is the one with most of the words.
+            assert.deepStrictEqual(yield* history.search('zebra fee setup'), [
+                { id: '1', kind: 'heard', position: 1, text: 'The fee? It is a setup problem.' },
+            ]);
+            assert.deepStrictEqual(yield* history.search('zebra giraffe'), []);
+            // An answer comes before the text.
+            yield* history.save({ ...record('1'), fullText: [hi, you, late, { ...late, text: 'A process.' }] });
+            assert.deepStrictEqual(
+                (yield* history.search('process')).map(({ id, kind }) => [id, kind]),
+                [
+                    ['1', 'question'],
+                    ['2', 'question'],
+                ]
+            );
+
+            assert.include(contents(folder), 'zebra');
+            yield* history.delete('1');
+            assert.notInclude(contents(folder), 'zebra');
+            assert.deepStrictEqual(yield* history.search('zebra'), []);
         })
     )
 );

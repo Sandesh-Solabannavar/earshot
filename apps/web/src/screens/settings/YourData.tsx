@@ -1,9 +1,11 @@
+import type { Settings } from '@earshot/contracts';
 import { type ReactNode, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '@/components/ui/button.tsx';
+import { Switch } from '@/components/ui/switch.tsx';
 import { deleteHistory, restoreDefaults } from '../../client.ts';
 import { Keys } from '../../Keys.tsx';
-import { Page, Row } from './rows.tsx';
+import { Page, Row, save } from './rows.tsx';
 
 /** Asks before it does something that cannot be undone. */
 function ConfirmRow({
@@ -48,7 +50,8 @@ function ConfirmRow({
                         <Button variant="secondary" size="sm" autoFocus onClick={() => close('idle')}>
                             Keep
                         </Button>
-                        <Button variant="destructive" size="sm" onClick={confirm}>
+                        {/* It is where the first button was, so the second click of a double-click lands on it. */}
+                        <Button variant="destructive" size="sm" onClick={({ detail }) => detail < 2 && confirm()}>
                             Yes, {action.toLowerCase()}
                         </Button>
                     </>
@@ -71,13 +74,73 @@ function ConfirmRow({
     );
 }
 
+/** Asks only before it is switched on: that saves the words of other people. */
+function FullTextRow({ isOn }: { isOn: boolean }) {
+    const [isAsking, setAsking] = useState(false);
+    const [wasOn, setWasOn] = useState(false);
+    const toggle = useRef<HTMLButtonElement>(null);
+    const id = useId();
+    const label = 'Save the full text of calls';
+
+    function close() {
+        flushSync(() => setAsking(false));
+        toggle.current!.focus();
+    }
+
+    let hint = 'Now only what goes to your AI is saved, not the rest of what is said.';
+    if (wasOn) hint = 'Off from the next call on. Texts that are already saved stay until you delete their calls.';
+    if (isOn) hint = 'From the next call on, everything Earshot hears is saved as text, not encrypted. The sound is not saved.';
+    if (!isAsking)
+        return (
+            <Row label={label} hint={hint} controlId={id}>
+                <Switch
+                    ref={toggle}
+                    id={id}
+                    checked={isOn}
+                    onCheckedChange={isWanted => {
+                        if (isWanted) return setAsking(true);
+                        setWasOn(true);
+                        save({ fullText: false });
+                    }}
+                />
+            </Row>
+        );
+    return (
+        <div role="alertdialog" aria-label={label} aria-describedby={id}>
+            <Row
+                label={label}
+                hint={
+                    <span id={id} className="text-foreground">
+                        This saves everything Earshot hears as text, also what other people say. It is not encrypted. The sound is not saved. In some
+                        places you need their permission first.
+                    </span>
+                }
+            >
+                <Button variant="secondary" size="sm" autoFocus onClick={close}>
+                    Keep off
+                </Button>
+                <Button
+                    size="sm"
+                    // The second click of a double-click on the switch can land here.
+                    onClick={({ detail }) => {
+                        if (detail > 1) return;
+                        close();
+                        save({ fullText: true });
+                    }}
+                >
+                    Yes, save it
+                </Button>
+            </Row>
+        </div>
+    );
+}
+
 export function YourData({
-    eraseKeys,
+    settings: { fullText, keybinds },
     onRestored,
     onErase,
 }: {
-    /** The hotkey that erases at the second press. */
-    eraseKeys: string;
+    settings: Settings;
     onRestored: () => void;
     onErase: () => Promise<boolean>;
 }) {
@@ -88,11 +151,12 @@ export function YourData({
             intro="Past calls, settings and your key are saved on this computer. During a call, the sound goes to your speech service, unless that is this computer, and questions and screenshots go to your provider."
         >
             <div className="mt-3">
+                <FullTextRow isOn={fullText} />
                 <ConfirmRow
                     label="Restore default settings"
                     hint="Past calls and your key stay"
                     action="Restore"
-                    question="This resets the pages General and Shortcuts, what is listened to, the speech language and the kind of call, and empties About you, the notes for each kind of call and the text for screenshots. Past calls and your keys stay, and so do the provider, the models and the speech service."
+                    question="This resets the pages General and Shortcuts, what is listened to, the speech language and the kind of call, and empties About you, the notes for each kind of call and the text for screenshots. The full text of calls is not saved any more. Past calls and your keys stay, and so do the provider, the models and the speech service."
                     done="The default settings are back."
                     onConfirm={async () => {
                         const isRestored = await restoreDefaults();
@@ -104,7 +168,7 @@ export function YourData({
                     label="Delete past calls"
                     hint="Settings and your key stay"
                     action="Delete"
-                    question="This deletes all past calls with their answers. It cannot be undone."
+                    question="This deletes all past calls with their answers and full texts. It cannot be undone."
                     done="All past calls are deleted."
                     onConfirm={deleteHistory}
                 />
@@ -118,7 +182,7 @@ export function YourData({
                 />
                 {window.desktop && (
                     <Row label="In a hurry" hint="Press this twice within 5 seconds. It deletes everything and quits.">
-                        <Keys keybind={eraseKeys} />
+                        <Keys keybind={keybinds.emergencyErase} />
                     </Row>
                 )}
             </div>

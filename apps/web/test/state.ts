@@ -18,6 +18,7 @@ export const settings: Settings = {
     opacity: 1,
     marker: true,
     hearNames: false,
+    fullText: false,
     answerTo: 'everything',
     theme: 'dark',
     keybinds: DEFAULT_KEYBINDS,
@@ -44,5 +45,5 @@ export const provider = {
 /** A saved call, at a local time. */
 export const summary = (id: string, date: string, change: Partial<SessionSummary> = {}): SessionSummary => {
     const createdAt = new Date(date).getTime();
-    return { id, createdAt, lastUpdated: createdAt, messageCount: 0, screenCount: 0, profile: null, ...change };
+    return { id, createdAt, lastUpdated: createdAt, messageCount: 0, screenCount: 0, hasFullText: false, profile: null, ...change };
 };

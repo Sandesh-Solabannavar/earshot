@@ -1,6 +1,7 @@
 import {
     type Answer,
     AppError,
+    type HeardLine,
     type ModelChoice,
     type SessionEvent,
     type SessionRecord,
@@ -59,7 +60,7 @@ const lastQuestion = (question: string) =>
         .split('\n')
         .findLast(line => !line.startsWith(I_SAID)) ?? '';
 /** For the provider together with another question. */
-const describeLines = (lines: ReadonlyArray<Line>) => lines.map(({ isOwn, text }) => `${isOwn ? I_SAID : '[Heard]: '}${text}`).join('\n');
+export const describeLines = (lines: ReadonlyArray<Line>) => lines.map(({ isOwn, text }) => `${isOwn ? I_SAID : '[Heard]: '}${text}`).join('\n');
 
 /** "14:05", or "Jan 5, 14:05" on another day. */
 function timeText(time: number, now: number) {
@@ -102,6 +103,8 @@ export class Session extends Context.Service<
         readonly recap: Effect.Effect<void, AppError>;
         /** Goes to the provider with the next question. */
         readonly addOwnWords: (text: string) => Effect.Effect<void>;
+        /** Saves it with the call at once, when the user wants the full text saved. Does not wait for that. */
+        readonly keep: (line: HeardLine) => Effect.Effect<void>;
         /** Shows an error until the next question. The session goes on. */
         readonly report: (message: string) => Effect.Effect<void>;
         /** Whether speech is heard right now. Does nothing before the session runs. */
@@ -135,6 +138,8 @@ interface Current {
     /** How the start ended. */
     readonly started: Deferred.Deferred<void, AppError>;
     conversation: Effect.Success<ReturnType<typeof makeConversation>> | undefined;
+    /** Undefined when the full text is not saved. */
+    keep: Session['Service']['keep'] | undefined;
     /** What the user wrote for screenshots, as it was at the start. */
     screenshotPrompt: string;
     /** Not sent yet, in the order it was said. */
@@ -246,7 +251,7 @@ const make = Effect.gen(function* () {
 
     const open = Effect.fn('Session.open')(function* (session: Current) {
         const saved = yield* settings.get;
-        const { defaultModel, fallbackModel, profile, hearNames, answerTo, audioMode, language, transcriptionProvider } = saved;
+        const { defaultModel, fallbackModel, profile, hearNames, fullText, answerTo, audioMode, language, transcriptionProvider } = saved;
         const context = Settings.contextOf(saved, profile);
         session.screenshotPrompt = saved.screenshotPrompt;
         yield* Settings.checkPromptSize(context);
@@ -271,6 +276,18 @@ const make = Effect.gen(function* () {
         const starting = `Starting ${provider.name}...`;
         showState({ ...IDLE, status: 'starting', message: reason ? `${reason} ${starting}` : starting, provider: id, model });
 
+        const write = Effect.suspend(() => history.save(record)).pipe(
+            Effect.andThen(Effect.sync(() => void (session.hasReportedSave = false))),
+            Effect.catch(({ message }) =>
+                Effect.sync(() => {
+                    // The next save writes everything again, so one message is enough. After the end there is no next one, but the
+                    // reason why the session ended is more important. Another session has nothing to do with it.
+                    const mustTell = current ? current === session && !session.hasReportedSave : !state.isError;
+                    if (mustTell) showStatus(state.status, message, true);
+                    session.hasReportedSave = true;
+                })
+            )
+        );
         const save = Effect.fn('Session.save')(function* (question: string, answer: string, isScreen: boolean) {
             const timestamp = yield* Clock.currentTimeMillis;
             const response = answer.trim();
@@ -284,20 +301,17 @@ const make = Effect.gen(function* () {
                       conversationHistory: [...record.conversationHistory, { timestamp, transcription: question.trim(), ai_response: response }],
                   };
             record = { ...record, lastUpdated: timestamp };
-            yield* history.save(record).pipe(
-                Effect.andThen(Effect.sync(() => void (session.hasReportedSave = false))),
-                Effect.catch(({ message }) =>
-                    Effect.sync(() => {
-                        // The next save writes everything again, so one message is enough. After the end there is no next one, but the
-                        // reason why the session ended is more important. Another session has nothing to do with it.
-                        const mustTell = current ? current === session && !session.hasReportedSave : !state.isError;
-                        if (mustTell) showStatus(state.status, message, true);
-                        session.hasReportedSave = true;
-                    })
-                )
-            );
+            yield* write;
             // `stop` waits for it, so that a finished answer is kept and an erase comes after it.
         }, Effect.uninterruptible);
+        /** The end of the session waits for it too. */
+        const keep: Session['Service']['keep'] = line =>
+            Effect.suspend(() => {
+                // A question hides the message, and then each further sentence would be lost unseen.
+                if (!state.isError) session.hasReportedSave = false;
+                record = { ...record, lastUpdated: Math.max(record.lastUpdated, line.timestamp), fullText: [...(record.fullText ?? []), line] };
+                return Effect.forkIn(Effect.uninterruptible(write), session.scope, { startImmediately: true });
+            }).pipe(Effect.asVoid);
 
         const showText = (text: string | undefined, done: boolean) => {
             const old = state.answers.find(answer => answer.id === session.answerId);
@@ -369,6 +383,7 @@ const make = Effect.gen(function* () {
             if (current !== session) return;
             // Not before, or the new state would hide the answer to a question that came in between.
             session.conversation = conversation;
+            if (fullText) session.keep = keep;
             // It stays until the first question.
             const message = reason ? `${reason} ${FALLBACK_ANSWERS}` : MESSAGES.listening;
             showState({ ...IDLE, status: 'listening', message, startedAt, provider: id, model });
@@ -386,6 +401,7 @@ const make = Effect.gen(function* () {
             scope: Scope.makeUnsafe(),
             started: Deferred.makeUnsafe(),
             conversation: undefined,
+            keep: undefined,
             screenshotPrompt: '',
             lines: [],
             question: { question: '', kind: 'question' },
@@ -480,6 +496,7 @@ const make = Effect.gen(function* () {
                 state = { ...state, sound: isHeard };
                 publish({ type: 'sound', sound: isHeard });
             }),
+        keep: line => Effect.suspend(() => current?.keep?.(line) ?? Effect.void),
         report: message => Effect.sync(() => showStatus(state.status, message, true)),
         events: PubSub.subscribe(published).pipe(
             Effect.map(subscription => Stream.concat(Stream.succeed({ type: 'snapshot' as const, state }), Stream.fromSubscription(subscription))),

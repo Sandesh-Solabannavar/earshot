@@ -16,6 +16,7 @@ import { eraseAll } from '../handlers.ts';
 import type { Provider } from '../provider/Provider.ts';
 import * as Providers from '../provider/Providers.ts';
 import * as Session from '../session/Session.ts';
+import * as History from '../storage/History.ts';
 import * as Settings from '../storage/Settings.ts';
 import * as Listener from './Listener.ts';
 import * as LocalSpeech from './LocalSpeech.ts';
@@ -253,6 +254,42 @@ it.effect(
             );
         }).pipe(Effect.scoped)
     )
+);
+
+it.effect.each([
+    ['both', 'everything'],
+    ['both', 'asked'],
+    ['mic_only', 'questions'],
+] as const)('with "%s" and "%s", all that is heard is kept with who said it and when', ([audioMode, answerTo]) =>
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply } = yield* setUp({ settings: { audioMode, answerTo, fullText: true } });
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    const listener = yield* Listener.Listener;
+                    yield* audioMode === 'mic_only' ? listener.start : start;
+                    yield* Effect.forEach(sentence(5001), listener.micAudio);
+                    yield* TestClock.adjust('2 seconds');
+                    yield* audioMode === 'mic_only' ? Effect.forEach(sentence(5002), listener.micAudio) : play(...sentence(5002));
+                    yield* TestClock.adjust('2 seconds');
+                    yield* Effect.forEach(sentence(5003), listener.micAudio);
+                    // Not in the order it was said. Silence is no sentence.
+                    yield* reply(5002, 'We have one.');
+                    yield* reply(5003, '');
+                    yield* reply(5001, 'I think so.');
+                    yield* settle;
+                    yield* stop;
+                    const history = yield* History.History;
+                    const [call] = yield* history.list;
+                    assert.deepStrictEqual((yield* history.get(call!.id)).fullText, [
+                        { timestamp: 0, isOwn: true, text: 'I think so.' },
+                        { timestamp: 2000, isOwn: audioMode === 'mic_only', text: 'We have one.' },
+                    ]);
+                })
+            );
+        }).pipe(Effect.scoped)
+    )()
 );
 
 /** As the hotkey does it. */

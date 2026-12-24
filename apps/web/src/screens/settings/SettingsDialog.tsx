@@ -131,9 +131,7 @@ export function SettingsDialog({
                             {page === 'listening' && <Listening settings={settings} />}
                             {page === 'context' && <Context settings={settings} draft={draft} onDraft={onDraft} />}
                             {page === 'shortcuts' && <Shortcuts keybinds={settings.keybinds} />}
-                            {page === 'data' && (
-                                <YourData eraseKeys={settings.keybinds.emergencyErase} onRestored={() => onDraft(() => ({}))} onErase={erase} />
-                            )}
+                            {page === 'data' && <YourData settings={settings} onRestored={() => onDraft(() => ({}))} onErase={erase} />}
                         </fieldset>
                     </div>
                     {!isConnected && (

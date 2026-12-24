@@ -28,6 +28,12 @@ const record: SessionRecord = {
     screenAnalysisHistory: [{ timestamp: createdAt + minutes(2), prompt: 'The long prompt', response: 'Use `map`.', model: 'm' }],
 };
 
+const fullText = [
+    { timestamp: createdAt, isOwn: false, text: 'Hello, can you hear me?' },
+    { timestamp: createdAt + minutes(1), isOwn: false, text: 'What is a mutex?' },
+    { timestamp: createdAt + minutes(2), isOwn: true, text: 'A <b>lock</b>.' },
+];
+
 const rows = () => screen.queryAllByRole('listitem').map(({ textContent }) => textContent);
 const heading = () => screen.getByRole('heading', { name: 'Job interview' });
 /** The line below the heading. */
@@ -242,12 +248,12 @@ it('copies each answer of a past call, also those to screenshots', async () => {
     expect(writeText.mock.calls).toEqual([['A lock.'], ['Use `map`.']]);
 });
 
-it('copies the whole call as plain text in its order, with the date, but without the notes, the long prompt and the summary', async () => {
+it('copies the whole call as plain text in its order, with the date, but without the notes, the long prompt, the summary and the full text', async () => {
     const writeText = vi.fn(async () => {});
     vi.stubGlobal('navigator', { clipboard: { writeText } });
     vi.useFakeTimers({ now: createdAt + minutes(60), toFake: ['Date'] });
     await open({
-        ...{ provider: 'claude', model: 'opus', customPrompt: 'My private notes', summary: '## Summary\nOf the call' },
+        ...{ provider: 'claude', model: 'opus', customPrompt: 'My private notes', summary: '## Summary\nOf the call', fullText },
         conversationHistory: [
             ...record.conversationHistory,
             // An answer without an end must not change the ones after it.
@@ -288,6 +294,51 @@ Question: Stopped?`,
     expect(button('Copied')).toBeTruthy();
 });
 
+it('shows the full text when it was saved, with who said it, and copies it on its own', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    vi.useFakeTimers({ now: createdAt + minutes(60), toFake: ['Date'] });
+    await open();
+    expect(screen.queryByRole('tab', { name: 'Full text' })).toBe(null);
+    await click('Delete');
+    expect(screen.getByRole('alertdialog').textContent).not.toContain('full text');
+    await click('Keep');
+
+    vi.mocked(getSession).mockResolvedValue({ ...record, sessionId: '3', fullText });
+    await click(/^Sales call/);
+    expect(panel().textContent).toContain('**mutex**');
+    await showTab('Full text');
+    expect([...panel().querySelectorAll('.grid')].map(({ textContent }) => textContent)).toEqual([
+        '09:00The callHello, can you hear me?',
+        '09:01What is a mutex?',
+        '09:02YouA <b>lock</b>.',
+    ]);
+    await click('Copy full text');
+    expect(writeText.mock.calls).toEqual([
+        [
+            `Job interview
+Jan 5, 2026 at 09:00, 24 minutes
+
+09:00 The call: Hello, can you hear me?
+09:01 The call: What is a mutex?
+09:02 You: A <b>lock</b>.`,
+        ],
+    ]);
+    await click('Delete');
+    expect(screen.getByRole('alertdialog').textContent).toContain('its full text');
+});
+
+it('a call with nothing but its full text begins there', async () => {
+    const fallback = { provider: 'codex', model: 'gpt-x' };
+    await open({ provider: 'claude', model: 'opus', fallback, conversationHistory: [], screenAnalysisHistory: [], fullText });
+    expect(line()).toBe('Jan 5, 2026 at 09:00, 24 minutes');
+    expect(panel().textContent).toContain('Hello, can you hear me?');
+    expect(button('Copy call').disabled).toBe(true);
+    await showTab('Summary');
+    expect(button('Write summary and follow-up')).toBeTruthy();
+    expect(panel().textContent).toContain('Sends this call with its full text to');
+});
+
 it('says when the call was not copied, and an empty call has nothing to copy', async () => {
     vi.stubGlobal('navigator', { clipboard: { writeText: () => Promise.reject(new Error('no')) } });
     await open();
@@ -305,17 +356,18 @@ it('a call that a search has found opens at that place, with the words highlight
     vi.stubGlobal('Highlight', Set);
     // Each question and answer is 100 px high.
     vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-        return new DOMRect(0, this.matches('article') ? 50 + 100 * [...this.parentElement!.children].indexOf(this) : 50);
+        return new DOMRect(0, this.matches('[role=tabpanel] .grid') ? 50 + 100 * [...this.parentElement!.children].indexOf(this) : 50);
     });
     const [question] = record.conversationHistory;
     vi.mocked(getSession).mockResolvedValue({
         ...record,
+        fullText,
         conversationHistory: [
             question!,
             { ...question!, transcription: 'And a map?', ai_response: 'A **Map** has keys.\n\n```js\nconsole.log(map);\n```' },
         ],
     });
-    const find = async (query: string, kind: 'question' | 'screen', position: number) => {
+    const find = async (query: string, kind: 'question' | 'screen' | 'heard', position: number) => {
         vi.mocked(searchCalls).mockResolvedValue({ hits: [{ id: '2', kind, position, text: `Found ${query}` }], error: '' });
         fireEvent.change(field('Search your calls'), { target: { value: query } });
         await screen.findByText((_, element) => element?.tagName === 'SPAN' && element.textContent === `Found ${query}`);
@@ -342,6 +394,12 @@ it('a call that a search has found opens at that place, with the words highlight
     expect(panel().textContent).toContain('Use map.');
     expect(panel().scrollTop).toBe(0);
     expect(words()).toEqual(['Use']);
+
+    await find('mutex', 'heard', 1);
+    expect(screen.getByRole('tab', { name: 'Full text' }).getAttribute('aria-selected')).toBe('true');
+    expect(panel().scrollTop).toBe(100);
+    expect(words()).toEqual(['mutex']);
+    await find('use', 'screen', 0);
 
     fireEvent.change(field('Search your calls'), { target: { value: '' } });
     expect(highlights.size).toBe(0);

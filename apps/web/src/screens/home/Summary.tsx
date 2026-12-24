@@ -93,7 +93,8 @@ export function Summary({
     const name = answererName(providers, defaultModel.provider, defaultModel.model);
     const fallback = fallbackModel && answererName(providers, fallbackModel.provider, fallbackModel.model);
 
-    if (call.conversationHistory.length + call.screenAnalysisHistory.length === 0) return <p className="py-4 text-soft">Nothing was saved here.</p>;
+    if (call.conversationHistory.length + call.screenAnalysisHistory.length === 0 && !call.fullText)
+        return <p className="py-4 text-soft">Nothing was saved here.</p>;
     return (
         <>
             {summary && (
@@ -143,7 +144,7 @@ export function Summary({
                 </Button>
                 {isNew && (
                     <p className="text-sm text-muted-foreground">
-                        Sends this call to {name}
+                        Sends this call{call.fullText && ' with its full text'} to {name}
                         {fallback && `, or to ${fallback} when the usage has run out,`} and uses your subscription.
                     </p>
                 )}
