@@ -32,6 +32,8 @@ export const Api = RpcGroup.make(
     Rpc.make('session.start', { error }),
     Rpc.make('session.stop', { error }),
     Rpc.make('session.ask', { payload: { text: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)) }, error }),
+    /** Answers what was heard, without the wait for a pause. */
+    Rpc.make('session.answerNow', { error }),
     /** Keeps the text so far as the answer. */
     Rpc.make('session.stopAnswer', { error }),
     Rpc.make('session.askScreenshot', { payload: { jpeg: Schema.Uint8Array.check(Schema.isMaxLength(8 * 1024 * 1024)) }, error }),

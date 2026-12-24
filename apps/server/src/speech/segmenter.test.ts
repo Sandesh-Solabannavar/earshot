@@ -52,6 +52,17 @@ describe('makeSegmenter', () => {
         assert.strictEqual(segments.length, 1);
     });
 
+    it('gives what was said so far when it is asked in the middle of a sentence, and nothing without speech', () => {
+        const segment = makeSegmenter();
+        for (let i = 0; i < 20; i++) segment(frame(0));
+        assert.isNull(segment());
+        for (let i = 0; i < 10; i++) assert.isNull(segment(frame(8000)));
+        const length = segment()?.length ?? 0;
+        // 2 quiet frames of lead-in + 10 spoken
+        assert.isBelow(Math.abs(length - 12 * FRAME_16K), 100, `got ${length / FRAME_16K} frames`);
+        assert.isNull(segment());
+    });
+
     it('still cuts sound without any pause into pieces', () => {
         const { segments, feed } = collect();
         feed(8000, 650);

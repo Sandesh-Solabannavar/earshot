@@ -98,6 +98,7 @@ export function Live({ settings, isClickThrough, isEraseAsked }: { settings: Set
         <div ref={root} className="flex max-h-screen flex-col gap-2.5">
             <Bar
                 keybinds={settings.keybinds}
+                onlyWhenAsked={settings.onlyWhenAsked}
                 isClickThrough={isClickThrough}
                 isEraseAsked={isEraseAsked}
                 hasProblem={problem !== ''}

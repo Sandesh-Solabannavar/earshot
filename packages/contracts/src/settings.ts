@@ -13,6 +13,7 @@ export const HotkeyAction = Schema.Literals([
     'toggleVisibility',
     'toggleClickThrough',
     'nextStep',
+    'answerNow',
     'previousResponse',
     'nextResponse',
     'scrollUp',
@@ -29,6 +30,7 @@ export const DEFAULT_KEYBINDS: Record<HotkeyAction, string> = {
     toggleVisibility: 'Ctrl+\\',
     toggleClickThrough: 'Ctrl+M',
     nextStep: 'Ctrl+Enter',
+    answerNow: 'Ctrl+Shift+Enter',
     previousResponse: 'Ctrl+[',
     nextResponse: 'Ctrl+]',
     scrollUp: 'Ctrl+Shift+Up',
@@ -57,6 +59,8 @@ export const Settings = Schema.Struct({
     marker: Schema.Boolean,
     /** Sends names from the custom context to the transcription service. */
     hearNames: Schema.Boolean,
+    /** What is heard waits until the user wants an answer. Otherwise each sentence is answered. */
+    onlyWhenAsked: Schema.Boolean,
     theme: Schema.String,
     keybinds: Schema.Record(HotkeyAction, Schema.String),
 });

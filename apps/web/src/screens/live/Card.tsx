@@ -62,16 +62,17 @@ export function Card({
                     style={{ fontSize }}
                 >
                     <div ref={content} className="px-[22px] pt-4 pb-4">
-                        <p className="mb-2 max-h-[4lh] overflow-y-auto text-[15px] whitespace-pre-wrap text-soft">
+                        {/* Reversed, so that a long one shows its end: what was asked last. */}
+                        <div className="mb-2 flex max-h-[4lh] flex-col-reverse overflow-y-auto text-[15px] text-soft">
                             {answer.kind === 'screen' ? (
-                                <span className="flex items-center gap-2">
+                                <p className="flex items-center gap-2">
                                     <ScanLine aria-hidden className="size-[17px]" />
                                     Screenshot
-                                </span>
+                                </p>
                             ) : (
-                                answer.question
+                                <p className="whitespace-pre-wrap">{answer.question}</p>
                             )}
-                        </p>
+                        </div>
                         <Markdown key={answer.id} text={answer.text} hasMarker={hasMarker} />
                     </div>
                 </section>

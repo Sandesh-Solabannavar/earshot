@@ -105,7 +105,7 @@ const followRunning = Effect.gen(function* () {
     yield* settle;
     return configs;
 });
-const CONFIG = { audioMode: 'speaker_only', language: 'en-US', transcriptionProvider: 'openai', names: [] };
+const CONFIG = { audioMode: 'speaker_only', language: 'en-US', transcriptionProvider: 'openai', onlyWhenAsked: false, names: [] };
 const statusOf = ({ status, message, isError }: SessionState) => [status, message, isError];
 
 /** Lets the other fibers run after every step. Effect does the same by itself after 2048 steps, at any place. */
@@ -562,6 +562,96 @@ it.effect(
                 assert.deepStrictEqual(asked, [`${own}\n\nWhy?`]);
                 yield* ask('And?');
                 assert.strictEqual(asked[1], `${own}\n\nWhy?\nAnd?`);
+            })
+        );
+    })
+);
+
+it.effect(
+    'what was heard is answered only when the user asks, in the order it was said',
+    withFolder(folder => {
+        const { provider, asked, say, end } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                yield* session.addHeard('Tell me about yourself.');
+                yield* session.addOwnWords('I am a nurse.');
+                yield* session.addHeard('Why this job?');
+                yield* session.addOwnWords('Hm.');
+                yield* settle;
+                assert.deepStrictEqual(asked, []);
+
+                yield* session.answerHeard;
+                yield* settle;
+                const question = 'Tell me about yourself.\n[I said]: I am a nurse.\nWhy this job?\n[I said]: Hm.';
+                assert.deepStrictEqual(asked, [question]);
+                // The bar shows what the others said last.
+                assert.deepStrictEqual((yield* currentState).asked, { kind: 'question', question: 'Why this job?' });
+                yield* say('I like people.');
+                yield* end;
+                yield* until(() => savedAnswers(folder).length === 1);
+
+                yield* session.addHeard('And money?');
+                yield* session.answerHeard;
+                yield* settle;
+                assert.deepStrictEqual(asked.slice(1), ['And money?']);
+            })
+        );
+    })
+);
+
+it.effect(
+    'a typed question takes along what was heard, the last 30',
+    withFolder(folder => {
+        const { provider, asked } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                yield* session.addOwnWords('Hello.');
+                for (let index = 1; index <= 31; index++) yield* session.addHeard(`word ${index}`);
+                yield* ask('What does that mean?');
+                const heard = Array.from({ length: 30 }, (_, index) => `[Heard]: word ${index + 2}`).join('\n');
+                assert.deepStrictEqual(asked, [`[I said]: Hello.\n${heard}\n\nWhat does that mean?`]);
+            })
+        );
+    })
+);
+
+it.effect(
+    'says when nothing new was heard, until something is',
+    withFolder(folder => {
+        const { provider, asked } = makeFake();
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                // They alone hold no question. They stay for the next one.
+                yield* session.addOwnWords('Hm.');
+                yield* session.answerHeard;
+                assert.deepStrictEqual(statusOf(yield* currentState), ['listening', 'Nothing new was heard.', false]);
+                yield* session.addHeard('Why?');
+                assert.deepStrictEqual(statusOf(yield* currentState), ['listening', 'Listening...', false]);
+                yield* session.answerHeard;
+                yield* settle;
+                assert.deepStrictEqual(asked, ['[I said]: Hm.\nWhy?']);
+
+                // Not while the answer is on its way.
+                yield* session.answerHeard;
+                assert.deepStrictEqual(statusOf(yield* currentState), ['answering', 'Answering...', false]);
+                yield* session.stop;
+                yield* session.start;
+                // An error can be the reason, so it stays.
+                yield* session.report('The key is wrong.');
+                yield* session.answerHeard;
+                assert.deepStrictEqual(statusOf(yield* currentState), ['listening', 'The key is wrong.', true]);
             })
         );
     })

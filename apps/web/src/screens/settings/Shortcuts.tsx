@@ -8,6 +8,7 @@ import { Page, save, Section } from './rows.tsx';
 
 const ACTIONS: Record<HotkeyAction, string> = {
     nextStep: 'Start, then take a screenshot',
+    answerNow: 'Answer now, without waiting for a pause',
     previousResponse: 'Previous answer',
     nextResponse: 'Next answer',
     scrollUp: 'Scroll the answer up',
@@ -22,9 +23,9 @@ const ACTIONS: Record<HotkeyAction, string> = {
 };
 const ACTION_IDS = Object.keys(ACTIONS) as HotkeyAction[];
 const GROUPS: Record<string, readonly HotkeyAction[]> = {
-    'During a call': ACTION_IDS.slice(0, 5),
-    Window: ACTION_IDS.slice(5, 11),
-    Emergency: ACTION_IDS.slice(11),
+    'During a call': ACTION_IDS.slice(0, 6),
+    Window: ACTION_IDS.slice(6, 12),
+    Emergency: ACTION_IDS.slice(12),
 };
 
 const RECORDING = 'Press the new keys, or Escape';

@@ -8,7 +8,7 @@ import { closeCallSound } from './capture/callSound.ts';
 import { startScreenCapture } from './capture/screen.ts';
 import { closeMicrophone } from './capture/microphone.ts';
 import { stopSharing } from './capture/screenshot.ts';
-import { askScreenshot, getSession, loadHistory, sendCallAudio, sendMicAudio, startSession, updateSettings } from './client.ts';
+import { answerNow, askScreenshot, getSession, loadHistory, sendCallAudio, sendMicAudio, startSession, updateSettings } from './client.ts';
 import { getState, setState } from './store.ts';
 import { idle, provider, settings, summary } from '../test/state.ts';
 
@@ -229,6 +229,26 @@ it('holding nextStep sends one screenshot at a time', async () => {
     await vi.advanceTimersByTimeAsync(1000);
     await press('nextStep');
     expect(askScreenshot).toHaveBeenCalledTimes(2);
+});
+
+it('answerNow asks once for each press, and only during a session', async () => {
+    render(<App />);
+    await press('answerNow');
+    expect(answerNow).not.toHaveBeenCalled();
+    await change({ session: live });
+    await vi.advanceTimersByTimeAsync(1000);
+    await press('answerNow');
+    await vi.advanceTimersByTimeAsync(660);
+    // Still held.
+    await press('answerNow');
+    expect(answerNow).toHaveBeenCalledOnce();
+    expect(askScreenshot).not.toHaveBeenCalled();
+    // Other keys are another press.
+    await press('nextStep');
+    expect(startScreenCapture).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(1000);
+    await press('answerNow');
+    expect(answerNow).toHaveBeenCalledTimes(2);
 });
 
 it('holding nextStep on Home does not go on to take a screenshot', async () => {

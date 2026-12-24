@@ -89,9 +89,11 @@ export const BOLD_RULE = `**Bold** marks the words to say first. Bold only a few
 
 export const FACT_RULE = `Never invent facts about the user, their company or their product: no made-up employers, names, numbers, dates, prices, past projects, results, plans or reasons, also not in vague words. Those in the examples are not the user's. Take them only from what the user wrote about themselves, the call or the screen. When one is missing, say something true that does not need it, such as how the user works or thinks, or a question back. Do not claim either that the user never did something. The others hear every word, so never say that something was not mentioned or shared, or that you do not want to guess or invent it. Leave no placeholder like [name]. General knowledge is fine.`;
 
-export function systemPrompt(profile: Profile, customPrompt: string): string {
+export const ASKED_RULE = `The user decides when to get an answer. You then get everything that was heard since the last one. Lines with [I said] are the user's own words. Answer only what the others asked or said last. The rest is background.`;
+
+export function systemPrompt(profile: Profile, customPrompt: string, onlyWhenAsked: boolean): string {
     const { role, format, advice, examples } = PARTS[profile];
     return `${role}\n\n${format}\n\n${BOLD_RULE}\n\n${advice}\n\n${examples}\n\nWhat the user wrote about themselves\n-----\n${customPrompt}\n-----\n\n${FACT_RULE}
 
-What follows was just heard in the call or seen on the screen. Write only the answer itself.`;
+What follows was just heard in the call or seen on the screen. Write only the answer itself.${onlyWhenAsked ? `\n\n${ASKED_RULE}` : ''}`;
 }

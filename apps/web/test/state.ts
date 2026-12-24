@@ -16,6 +16,7 @@ export const settings: Settings = {
     opacity: 1,
     marker: true,
     hearNames: false,
+    onlyWhenAsked: false,
     theme: 'dark',
     keybinds: DEFAULT_KEYBINDS,
 };

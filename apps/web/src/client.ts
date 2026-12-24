@@ -225,6 +225,7 @@ export function eraseAll() {
 export const startSession = () => call(client => client['session.start']());
 export const stopSession = () => call(client => client['session.stop']());
 export const ask = (text: string) => call(client => client['session.ask']({ text }));
+export const answerNow = () => call(client => client['session.answerNow']());
 export const stopAnswer = () => call(client => client['session.stopAnswer']());
 export const askScreenshot = (jpeg: Uint8Array) => call(client => client['session.askScreenshot']({ jpeg }));
 

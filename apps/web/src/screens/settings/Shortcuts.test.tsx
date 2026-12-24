@@ -146,10 +146,10 @@ it('Escape while recording leaves the dialog open, and the next one closes it', 
     expect(screen.queryByRole('dialog')).toBe(null);
 });
 
-it('shows all twelve in three groups, with the keys as people write them', async () => {
+it('shows all thirteen in three groups, with the keys as people write them', async () => {
     await open('Shortcuts');
     expect(screen.getAllByRole('heading', { level: 4 }).map(({ textContent }) => textContent)).toEqual(['During a call', 'Window', 'Emergency']);
-    expect(screen.getAllByRole('listitem')).toHaveLength(12);
+    expect(screen.getAllByRole('listitem')).toHaveLength(13);
     expect([...button('Scroll the answer up: Ctrl+Shift+Up').querySelectorAll('kbd')].map(({ textContent }) => textContent)).toEqual([
         'Ctrl',
         'Shift',

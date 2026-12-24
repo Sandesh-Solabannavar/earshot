@@ -160,3 +160,13 @@ it('the switch for names from the notes is off at first, and saves', async () =>
     expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ hearNames: true }]]);
     expect(names().getAttribute('aria-checked')).toBe('true');
 });
+
+it('the switch for answers only on request is off at first, names the keys, and saves', async () => {
+    await open('Listening');
+    const asked = () => screen.getByRole('switch', { name: 'Answer only when I ask' });
+    expect(asked().getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByText(/^What is heard waits until you press/).textContent).toContain('Ctrl + Shift + ↵');
+    await act(async () => void fireEvent.click(asked()));
+    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ onlyWhenAsked: true }]]);
+    expect(asked().getAttribute('aria-checked')).toBe('true');
+});
