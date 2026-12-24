@@ -1,9 +1,25 @@
-import { Component, memo, type ReactNode } from 'react';
+import { Component, type ComponentProps, memo, type ReactNode, useRef } from 'react';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
+import { CopyButton } from './Copy.tsx';
 
 const isHttps = (url: string | undefined): url is string => url !== undefined && URL.canParse(url) && new URL(url).protocol === 'https:';
+
+function Code({ children }: ComponentProps<'pre'>) {
+    const code = useRef<HTMLPreElement>(null);
+    return (
+        <div className="relative">
+            <pre ref={code}>{children}</pre>
+            <CopyButton
+                label="Copy the code"
+                // Markdown ends all code with a line break.
+                getText={() => code.current!.textContent.replace(/\n$/, '')}
+                className="absolute top-1 right-1 bg-well"
+            />
+        </div>
+    );
+}
 
 const components: Components = {
     a: ({ href, children }) =>
@@ -22,6 +38,7 @@ const components: Components = {
         ),
     // Loading a picture would send its address, which can contain anything from the call.
     img: ({ alt }) => <>{alt}</>,
+    pre: Code,
 };
 const remarkPlugins = [remarkGfm];
 const rehypePlugins = [rehypeHighlight];

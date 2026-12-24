@@ -409,3 +409,18 @@ it('strong text is marked, and not with the setting off', async () => {
     await change({ settings: { ...settings, marker: false } });
     expect(isMarked()).toBe(false);
 });
+
+it('copies the answer that is shown, and not before it has text', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    render(<App />);
+    await change({ session: running(answer('1', { text: '**First** answer.' }), answer('2', { text: '', done: false })) });
+    expect(button('Copy the answer').disabled).toBe(true);
+    await click('Previous answer');
+    await click('Copy the answer');
+    expect(writeText.mock.calls).toEqual([['First answer.']]);
+    expect(button('Copied')).toBeTruthy();
+    // It is about the other answer.
+    await click('Next answer');
+    expect(button('Copy the answer')).toBeTruthy();
+});

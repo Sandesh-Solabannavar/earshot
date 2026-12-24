@@ -164,10 +164,11 @@ it.each([
     ['an address in a list behind code', '[a]\n\n# b\n\n- ```\n  c\n  ```\n  [a]: https://a.example'],
     ['a footnote in a quote', 'a[^1]\n\n# b\n\n> [^1]: note'],
 ])('shows %s at every moment like one document', (_name, text) => {
-    // Unfinished addresses are no links in an answer, so the address itself is compared below. Line breaks beside a block are invisible.
+    // Unfinished addresses are no links in an answer, so the address itself is compared below. Only the answer has copy buttons. Line breaks beside a block are invisible.
     const html = (element: ReactElement) =>
         renderToStaticMarkup(element)
             .replaceAll(/<\/?a\b[^>]*>/g, '')
+            .replaceAll(/<div class="relative">(<pre>.*?<\/pre>)<button.*?<\/button><\/div>/gs, '$1')
             .replaceAll(/\n(?=<)|(?<=>)\n/g, '');
     // The long one only every third moment, or it takes seconds.
     for (let length = 1; length <= text!.length; length += text === LONG ? 3 : 1) {

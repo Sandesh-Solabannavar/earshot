@@ -3,6 +3,7 @@ import { Trash2 } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs.tsx';
+import { CopyAnswer } from '../../Copy.tsx';
 import { Markdown } from '../../Markdown.tsx';
 import { useStore } from '../../store.ts';
 import { answererName, dayLabel, formatLength, formatTime, profileName } from '../../view.ts';
@@ -19,7 +20,10 @@ function Entries({ entries, hasMarker }: { entries: ReadonlyArray<Entry>; hasMar
         <article key={index} className="grid grid-cols-[3.6rem_minmax(0,1fr)] border-t py-4 first:border-t-0">
             <p className="pt-0.5 text-sm text-muted-foreground tabular-nums">{formatTime(timestamp)}</p>
             <div className="wrap-anywhere">
-                {title.trim() && <h3 className="mb-1.5 text-[16.5px] leading-snug font-semibold whitespace-pre-wrap">{title}</h3>}
+                <div className="mb-1.5 flex items-start gap-2">
+                    {title.trim() && <h3 className="flex-1 text-[16.5px] leading-snug font-semibold whitespace-pre-wrap">{title}</h3>}
+                    <CopyAnswer text={answer} className="-my-1 ml-auto" />
+                </div>
                 <div className="text-soft">
                     <Markdown text={answer} hasMarker={hasMarker} />
                 </div>

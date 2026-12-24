@@ -228,3 +228,13 @@ it('stays open behind the settings, and closes when all past calls are deleted t
     await click('Close');
     expect(isHome()).toBe(true);
 });
+
+it('copies each answer of a past call, also those to screenshots', async () => {
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    await open();
+    await click('Copy the answer');
+    await showTab('Screenshots, 1');
+    await click('Copy the answer');
+    expect(writeText.mock.calls).toEqual([['A lock.'], ['Use `map`.']]);
+});
