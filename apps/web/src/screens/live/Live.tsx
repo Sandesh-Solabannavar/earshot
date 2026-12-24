@@ -1,12 +1,14 @@
 import type { HotkeyAction, Settings } from '@earshot/contracts';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { closeStill } from '../../capture/screenshot.ts';
 import { ask, recap, shorten } from '../../client.ts';
 import { makePressFilter } from '../../keybind.ts';
 import { useStore } from '../../store.ts';
 import { answerIndex, type CardEvent, cardAfter, type CardState } from '../../view.ts';
 import { Bar } from './Bar.tsx';
 import { Card } from './Card.tsx';
+import { PartCard } from './PartCard.tsx';
 
 /** The desktop app keeps the window below this part of the screen's free area too. */
 const MAX_PART = 0.8;
@@ -15,7 +17,7 @@ const heightOf = (element: Element) => element.getBoundingClientRect().height;
 
 /** The whole page during a session. The window is as high as this says. */
 export function Live({ settings, isClickThrough, isEraseAsked }: { settings: Settings; isClickThrough: boolean; isEraseAsked: boolean }) {
-    const { session, error } = useStore();
+    const { session, error, part, still } = useStore();
     const { answers } = session;
     const [card, setCard] = useState<CardState>({ isOpen: false, viewed: null });
     /** Here, so that it is still there after the card was closed. */
@@ -28,6 +30,8 @@ export function Live({ settings, isClickThrough, isEraseAsked }: { settings: Set
     const content = useRef<HTMLDivElement>(null);
     const box = useRef<HTMLInputElement>(null);
     const typeButton = useRef<HTMLButtonElement>(null);
+    const partButton = useRef<HTMLButtonElement>(null);
+    const partElement = useRef<HTMLDivElement>(null);
     const { desktop } = window;
 
     /** The newest state. Two events can come before the page is drawn again. */
@@ -35,6 +39,8 @@ export function Live({ settings, isClickThrough, isEraseAsked }: { settings: Set
 
     const index = answerIndex(answers, card.viewed);
     const answer = answers[index];
+    /** The still picture takes its place. */
+    const isCardShown = card.isOpen && !still;
     const newest = answers.at(-1);
     const problem = error || (session.isError ? session.message : '');
 
@@ -76,20 +82,22 @@ export function Live({ settings, isClickThrough, isEraseAsked }: { settings: Set
         const hidden = view.current && content.current ? Math.max(0, heightOf(content.current) - heightOf(view.current)) : 0;
         const shown = Math.max(heightOf(root.current!), root.current!.scrollHeight);
         const wanted = Math.min(shown + hidden, MAX_PART * window.screen.availHeight);
-        const runningId = card.isOpen && answer && !answer.done ? answer.id : undefined;
+        const runningId = isCardShown && answer && !answer.done ? answer.id : undefined;
         const mustGrow = runningId !== undefined && runningId === told.current.runningId;
         const height = mustGrow ? Math.max(told.current.height, wanted) : wanted;
         told.current = { runningId, height };
         desktop?.setLiveHeight(height);
     });
-    const hasAnswer = card.isOpen && newest !== undefined;
+    const hasAnswer = isCardShown && newest !== undefined;
     // Calls back only after all effects, so after App has made the window a bar. Before that the height would be ignored.
     useEffect(() => {
         const observer = new ResizeObserver(() => tellHeight());
         observer.observe(root.current!);
         if (hasAnswer) observer.observe(content.current!);
+        // Its picture has a height only once it is loaded.
+        if (still) observer.observe(partElement.current!);
         return () => observer.disconnect();
-    }, [hasAnswer]);
+    }, [hasAnswer, still]);
     // In a window that is as high as the page, nothing gets larger when something is added. The answer part only gets smaller.
     useEffect(() => tellHeight());
 
@@ -110,12 +118,17 @@ export function Live({ settings, isClickThrough, isEraseAsked }: { settings: Set
                 isEraseAsked={isEraseAsked}
                 hasProblem={problem !== ''}
                 typeButton={typeButton}
+                partButton={partButton}
                 onType={() => {
-                    flushSync(() => change('typing'));
+                    flushSync(() => {
+                        closeStill();
+                        change('typing');
+                    });
                     box.current!.focus();
                 }}
             />
-            {card.isOpen && (
+            {still && <PartCard element={partElement} button={partButton} still={still} part={part} />}
+            {isCardShown && (
                 <Card
                     element={cardElement}
                     view={view}

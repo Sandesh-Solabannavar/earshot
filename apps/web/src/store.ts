@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react';
 import type { UpdateState } from '@earshot/desktop';
+import type { Part } from './capture/screen.ts';
 import type { ProviderId, ProviderInfo, SessionEvent, SessionState, SessionSummary, Settings, SpeechModel, Usage } from '@earshot/contracts';
 
 interface State {
@@ -22,6 +23,10 @@ interface State {
     readonly signingIn: ProviderId | null;
     /** The screen shared for screenshots. `message` says why there is none, or what to do. */
     readonly screen: { readonly status: 'off' | 'asking' | 'on' | 'taking'; readonly message: string };
+    /** What screenshots show of the shared screen. Null for all of it. */
+    readonly part: Part | null;
+    /** A picture of the whole shared screen, while the part is chosen on it. It never leaves the page. */
+    readonly still: Uint8Array<ArrayBuffer> | null;
     /** Why the microphone is not heard, or empty. */
     readonly microphone: string;
     /** Why the call is not heard at the moment, or empty. Only on Windows, where the page records it. */
@@ -46,6 +51,8 @@ let state: State = {
     error: '',
     signingIn: null,
     screen: NOT_SHARED,
+    part: null,
+    still: null,
     microphone: '',
     callSound: '',
     update: undefined,

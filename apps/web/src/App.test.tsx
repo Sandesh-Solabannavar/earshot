@@ -33,7 +33,7 @@ const setKeybinds = vi.fn();
 /** One shared screen. `end` is the user stopping it outside the app. */
 function share() {
     const { promise: ended, resolve: end } = Promise.withResolvers<void>();
-    const capture = { jpeg: vi.fn(async () => jpeg), stop: vi.fn(), ended };
+    const capture = { jpeg: vi.fn(async (..._: unknown[]) => jpeg), stop: vi.fn(), ended };
     return { capture, end };
 }
 let shared: ReturnType<typeof share>;
@@ -156,7 +156,7 @@ it('nextStep starts on Home and takes a screenshot on Live', async () => {
     await vi.advanceTimersByTimeAsync(1000);
     await press('nextStep');
     expect(startSession).toHaveBeenCalledOnce();
-    expect(shared.capture.jpeg.mock.calls).toEqual([['low']]);
+    expect(shared.capture.jpeg.mock.calls).toEqual([['low', undefined]]);
     expect(vi.mocked(askScreenshot).mock.calls).toEqual([[jpeg]]);
 });
 
@@ -306,6 +306,110 @@ it('a screen that gives no picture is given up, so that another one can be chose
     expect(shared.capture.stop).toHaveBeenCalledOnce();
     expect(askScreenshot).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Share screen' })).toBeTruthy();
+});
+
+const CHOOSE = 'Choose a part of the screen';
+const CHANGE = 'Change the part of the screen';
+const frame = () => screen.queryByRole('application', { name: /^Part for screenshots/ });
+
+it('takes only the chosen part, until the whole screen is chosen again', async () => {
+    render(<App />);
+    await startWith(() => click('Start session'));
+    await click(CHOOSE);
+    // The still picture shows everything and is not sent.
+    expect(shared.capture.jpeg.mock.lastCall).toEqual(['high']);
+    expect(askScreenshot).not.toHaveBeenCalled();
+    await click('Use this part');
+    expect(frame()).toBe(null);
+
+    const part = { x: 0.25, y: 0.1, width: 0.5, height: 0.8 };
+    await click('Screenshot');
+    expect(shared.capture.jpeg.mock.lastCall).toEqual([settings.imageQuality, part]);
+    await vi.advanceTimersByTimeAsync(1000);
+    await press('nextStep');
+    expect(shared.capture.jpeg.mock.lastCall).toEqual([settings.imageQuality, part]);
+    expect(askScreenshot).toHaveBeenCalledTimes(2);
+
+    await click(CHANGE);
+    await click('Whole screen');
+    await click('Screenshot');
+    expect(shared.capture.jpeg.mock.lastCall).toEqual([settings.imageQuality, undefined]);
+});
+
+it('takes no screenshot while the part is being chosen, and changes nothing when that is closed', async () => {
+    render(<App />);
+    await startWith(() => click('Start session'));
+    await click(CHOOSE);
+    await vi.advanceTimersByTimeAsync(1000);
+    await press('nextStep');
+    expect(askScreenshot).not.toHaveBeenCalled();
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Screenshot' }).disabled).toBe(true);
+    await click(CHOOSE);
+    expect(frame()).toBe(null);
+    await click(CHOOSE);
+    await act(async () => void fireEvent.keyDown(frame()!, { key: 'Escape' }));
+    expect(frame()).toBe(null);
+    expect(screen.getByRole('button', { name: CHOOSE })).toBe(document.activeElement);
+});
+
+it('takes no screenshot between the press of the button and the still picture', async () => {
+    render(<App />);
+    await startWith(() => click('Start session'));
+    const made = Promise.withResolvers<typeof jpeg>();
+    shared.capture.jpeg.mockReturnValueOnce(made.promise);
+    await click(CHOOSE);
+    await click(CHOOSE);
+    await click('Screenshot');
+    expect(shared.capture.jpeg).toHaveBeenCalledOnce();
+    await act(async () => made.resolve(jpeg));
+    expect(frame()).toBeTruthy();
+    await click('Whole screen');
+    await click('Screenshot');
+    expect(askScreenshot).toHaveBeenCalledOnce();
+});
+
+it('forgets the part with the screen it is on, and says so', async () => {
+    render(<App />);
+    await startWith(() => click('Start session'));
+    await click(CHOOSE);
+    await click('Use this part');
+    await click(CHANGE);
+    await act(async () => shared.end());
+    expect(frame()).toBe(null);
+    expect(screen.getByText('Screen sharing stopped, so screenshots are off. The part you chose is forgotten.')).toBeTruthy();
+
+    shared = share();
+    // Asks for the screen first, like the button for a screenshot.
+    await click(CHOOSE);
+    expect(startScreenCapture).toHaveBeenCalledTimes(2);
+    expect(frame()).toBe(null);
+    await click(CHOOSE);
+    await click('Use this part');
+    await change({ session: idle });
+    shared = share();
+    await startWith(() => click('Start session'));
+    expect(screen.getByRole('button', { name: CHOOSE })).toBeTruthy();
+});
+
+it('shows no still picture that is ready only after the session has ended', async () => {
+    render(<App />);
+    await startWith(() => click('Start session'));
+    const made = Promise.withResolvers<typeof jpeg>();
+    shared.capture.jpeg.mockReturnValueOnce(made.promise);
+    await click(CHOOSE);
+    await change({ session: idle });
+    shared = share();
+    await startWith(() => click('Start session'));
+    await act(async () => made.resolve(jpeg));
+    expect(frame()).toBe(null);
+});
+
+it('a screen that gives no still picture is given up', async () => {
+    render(<App />);
+    await startWith(() => click('Start session'));
+    shared.capture.jpeg.mockRejectedValueOnce(new Error());
+    await click(CHOOSE);
+    expect(screen.getByText('The shared screen gave no picture, so screenshots are off.')).toBeTruthy();
 });
 
 it('stops sharing when the session ends', async () => {

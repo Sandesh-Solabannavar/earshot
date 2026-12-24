@@ -1,8 +1,9 @@
 import type { Settings } from '@earshot/contracts';
-import { CircleStop, EyeOff, Keyboard, MessageCircleQuestionMark, ScanLine, X } from 'lucide-react';
+import { CircleStop, Crop, EyeOff, Keyboard, MessageCircleQuestionMark, ScanLine, X } from 'lucide-react';
 import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
-import { takeScreenshot } from '../../capture/screenshot.ts';
+import { cn } from '@/utils/tailwind.ts';
+import { choosePart, takeScreenshot } from '../../capture/screenshot.ts';
 import { answerNow, stopAnswer, stopSession } from '../../client.ts';
 import { showKeys } from '../../keybind.ts';
 import { Keys } from '../../Keys.tsx';
@@ -83,6 +84,7 @@ export function Bar({
     isEraseAsked,
     hasProblem,
     typeButton,
+    partButton,
     onType,
 }: {
     keybinds: Settings['keybinds'];
@@ -93,15 +95,17 @@ export function Bar({
     isEraseAsked: boolean;
     hasProblem: boolean;
     typeButton: RefObject<HTMLButtonElement | null>;
+    partButton: RefObject<HTMLButtonElement | null>;
     onType: () => void;
 }) {
-    const { isConnected, session, screen, microphone, callSound } = useStore();
+    const { isConnected, session, screen, part, still, microphone, callSound } = useStore();
     const { status, message, startedAt, asked, sound, answers } = session;
     const newest = answers.at(-1);
     const isReading = screen.status === 'taking' || asked?.kind === 'screen' || (newest?.kind === 'screen' && !newest.done && !newest.text);
     const working = status === 'listening' && sound === null ? 'No sound yet' : STATES[status];
-    const state = hasProblem ? 'Problem' : isReading ? 'Reading screen' : working;
+    const state = hasProblem ? 'Problem' : isReading ? 'Reading' : working;
     const isHeard = isConnected && sound === true;
+    const partLabel = part ? 'Change the part of the screen' : 'Choose a part of the screen';
     const { desktop } = window;
 
     return (
@@ -155,11 +159,24 @@ export function Bar({
                         className={NARROW_BUTTON}
                         aria-label={SCREEN_BUTTON[screen.status]}
                         title={`${SCREEN_BUTTON[screen.status]} (${showKeys(keybinds.nextStep)})`}
-                        disabled={status === 'starting' || screen.status === 'asking' || screen.status === 'taking'}
+                        disabled={status === 'starting' || screen.status === 'asking' || screen.status === 'taking' || still !== null}
                         onClick={takeScreenshot}
                     >
                         <ScanLine />
                         {!canWait && <Keys keybind={keybinds.nextStep} className={NARROW_KEYS} />}
+                    </Button>
+                    <Button
+                        ref={partButton}
+                        variant="ghost"
+                        size="sm"
+                        className={cn(NARROW_BUTTON, part && 'bg-ring/20 text-ring')}
+                        aria-label={partLabel}
+                        title={partLabel}
+                        aria-expanded={still !== null}
+                        disabled={status === 'starting' || screen.status === 'asking'}
+                        onClick={choosePart}
+                    >
+                        <Crop />
                     </Button>
                     {desktop && (
                         <Button
