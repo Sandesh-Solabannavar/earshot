@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, ScanLine, X } from 'lucide-react';
 import { type RefObject, useLayoutEffect } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { Input } from '@/components/ui/input.tsx';
+import { CopyAnswer } from '../../Copy.tsx';
 import { Markdown } from '../../Markdown.tsx';
 import type { CardEvent } from '../../view.ts';
 
@@ -93,6 +94,7 @@ export function Card({
                 />
                 {answer && (
                     <>
+                        <CopyAnswer key={answer.id} text={answer.text} />
                         <Button
                             type="button"
                             variant="ghost"

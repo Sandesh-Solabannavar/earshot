@@ -1,9 +1,10 @@
 import { DEFAULT_MODELS, type ProviderId, type ProviderInfo, type Settings } from '@earshot/contracts';
 import { Check } from 'lucide-react';
-import { type FormEvent, useEffect, useId, useState } from 'react';
+import { type FormEvent, useId, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { Input } from '@/components/ui/input.tsx';
 import { cancelSignIn, refreshProviders, signIn, updateSettings } from '../../client.ts';
+import { useCopy } from '../../Copy.tsx';
 import { useStore } from '../../store.ts';
 import { PROVIDER_STATES } from '../../view.ts';
 import { Page, Row, save, Section } from './rows.tsx';
@@ -14,28 +15,12 @@ function dotOf(state: ProviderInfo['state']) {
 }
 
 function Command({ command }: { command: string }) {
-    /** A new object for each try, so that its time begins again. */
-    const [copied, setCopied] = useState<{ readonly worked: boolean } | null>(null);
-    useEffect(() => {
-        if (!copied?.worked) return;
-        const timer = setTimeout(() => setCopied(null), 2000);
-        return () => clearTimeout(timer);
-    }, [copied]);
-
-    async function copy() {
-        try {
-            await navigator.clipboard.writeText(command);
-            setCopied({ worked: true });
-        } catch {
-            setCopied({ worked: false });
-        }
-    }
-
+    const { copied, copy } = useCopy();
     return (
         <>
             <div className="mt-2 flex items-center gap-2">
                 <code className="min-w-0 flex-1 rounded-lg bg-well px-3 py-2 text-[13px] wrap-anywhere">{command}</code>
-                <Button variant="secondary" size="sm" aria-live="polite" onClick={copy}>
+                <Button variant="secondary" size="sm" aria-live="polite" onClick={() => copy(command)}>
                     {copied?.worked ? 'Copied' : 'Copy'}
                 </Button>
             </div>
