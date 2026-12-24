@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { fitWidth, startScreenCapture } from './screen.ts';
+import { fitWidth, type Part, startScreenCapture } from './screen.ts';
 
 /** The parts of Chromium that happy-dom does not have. `frame` is what the shared screen shows in the video now. */
 let frame = { width: 0, height: 0, picture: '' };
@@ -71,7 +71,24 @@ it.each([
     const jpeg = capture.jpeg(quality);
     show('screen');
     expect(decode(await jpeg)).toEqual(['screen', { type: 'image/jpeg', quality: value }]);
-    expect(drawn).toEqual([['screen', 0, 0, 1280, 720]]);
+    expect(drawn).toEqual([['screen', 0, 0, 2560, 1440, 0, 0, 1280, 720]]);
+});
+
+it('cuts out the part before it makes the picture smaller', async () => {
+    const capture = await startScreenCapture();
+    const take = async (part: Part) => {
+        const jpeg = capture.jpeg('high', part);
+        show('wide', 3440, 1440);
+        await jpeg;
+        return drawn.pop();
+    };
+    show('wide', 3440, 1440);
+    expect(await take({ x: 0.25, y: 0, width: 0.5, height: 1 })).toEqual(['wide', 860, 0, 1720, 1440, 0, 0, 1280, 1072]);
+    // Smaller than the limit: as sharp as on the screen.
+    expect(await take({ x: 0.75, y: 0.5, width: 0.25, height: 0.5 })).toEqual(['wide', 2580, 720, 860, 720, 0, 0, 860, 720]);
+    // Rounding never goes past the edge: 1720.5 and 1719.5 pixels would both go up.
+    const half = 1720.5 / 3440;
+    expect(await take({ x: half, y: 0, width: 1 - half, height: 1 })).toEqual(['wide', 1721, 0, 1719, 1440, 0, 0, 1280, 1072]);
 });
 
 it('waits for the next frame, because the last one can be from before the key press', async () => {

@@ -96,6 +96,8 @@ beforeEach(() => {
         screen: { status: 'on', message: '' },
         microphone: '',
         callSound: '',
+        part: null,
+        still: null,
     });
 });
 afterEach(() => {
@@ -115,6 +117,7 @@ it('only the bar is there until something happens', async () => {
     expect(screen.getAllByRole('button').map(element => element.getAttribute('aria-label'))).toEqual([
         'Type a question',
         'Screenshot',
+        'Choose a part of the screen',
         'Hide',
         'End',
     ]);
@@ -249,7 +252,7 @@ it('says in words what is going on', async () => {
     expect(screen.queryByText('Starting Claude...')).toBe(null);
     expect(button('Screenshot').disabled).toBe(true);
     await change({ session: running(answer('1', { kind: 'screen', text: '', done: false })) });
-    expect(screen.getByText('Reading screen')).toBeTruthy();
+    expect(screen.getByText('Reading')).toBeTruthy();
     await change({ session: running(answer('1', { kind: 'screen', done: false })) });
     expect(screen.getByText('Answering')).toBeTruthy();
     // No problem, but more than one of the words.
@@ -276,7 +279,7 @@ it('shows the question while its answer is on the way, and leaves the last answe
     expect(region()!.textContent).toBe('And when?A2');
 
     await change({ session: { ...running(), asked: { kind: 'screen', question: 'Solve this' } } });
-    expect(screen.getByText('Reading screen')).toBeTruthy();
+    expect(screen.getByText('Reading')).toBeTruthy();
     expect(screen.queryByText('Solve this')).toBe(null);
 });
 
@@ -335,6 +338,7 @@ it('every button of the call says what it does under the mouse, with its keys', 
         'Stop the answer',
         'Type a question',
         'Share screen (Ctrl + ↵)',
+        'Choose a part of the screen',
         'Hide (Ctrl + \\)',
         'End the session',
         'Close the message',
@@ -349,6 +353,25 @@ it('every button of the call says what it does under the mouse, with its keys', 
     // Without the mouse there is no tooltip.
     expect(button('Next answer').disabled).toBe(true);
     expect(button('Next answer').className).not.toContain('disabled:pointer-events-none');
+});
+
+it('choosing a part takes the place of the answer, which is there again afterwards', async () => {
+    render(<App />);
+    await change({ session: running(answer('1', { text: 'x'.repeat(300), done: false })) });
+    const before = height()!;
+    await change({ still: new Uint8Array([1]) });
+    expect(region()).toBe(null);
+    expect(height()).toBeLessThan(before);
+    // An answer that comes in the meantime does not take the picture away.
+    await change({ session: { ...live, answers: [answer('1'), answer('2')] } });
+    expect(region()).toBe(null);
+    await click('Use this part');
+    expect(region()!.textContent).toContain('A2');
+
+    await change({ still: new Uint8Array([1]) });
+    await click('Type a question');
+    expect(document.activeElement).toBe(box());
+    expect(screen.queryByRole('button', { name: 'Use this part' })).toBe(null);
 });
 
 it('a closed message comes back only when it is another one', async () => {
