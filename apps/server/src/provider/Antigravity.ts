@@ -133,8 +133,9 @@ const checkFailed = new ProviderError({
 
 /** agy has no field for the reason of a failure, only words. Google's part of them says when a limit ends. */
 const errorOf = (words: string) => {
-    if (!/RESOURCE_EXHAUSTED|\b429\b/.test(words)) return failed;
-    const reason = /(?:Message: |\(code 429\): )(.+?)(?:, (?:Status|Details):|["\\\n]|$)/.exec(words)?.[1]?.trim();
+    if (!/RESOURCE_EXHAUSTED|\b429\b|[Qq]uota reached/.test(words)) return failed;
+    // The last one stands alone: "⚠ Individual quota reached. Resets in 5h."
+    const reason = /(?:Message: |\(code 429\): |⚠ (?=[^:\n]*[Qq]uota reached))(.+?)(?:, (?:Status|Details):|["\\\n]|$)/.exec(words)?.[1]?.trim();
     const message = reason ? `Antigravity: ${reason.slice(0, 300)}` : 'Antigravity has reached its usage limit. Try again later.';
     return new ProviderError({ kind: 'usageLimit', message });
 };

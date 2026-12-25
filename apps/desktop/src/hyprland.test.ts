@@ -352,3 +352,18 @@ it('finds the keys that something else has bound as well', async () => {
     for (const keybind of keybinds) hyprland.register(keybind, () => {});
     expect(await hyprland.findTaken(keybinds)).toEqual(['Ctrl+M', 'Ctrl+Shift+Up', 'Super+Alt+1']);
 });
+
+it('gives one key back, and still finds out whether something else has bound it', async () => {
+    const { hyprland, sent } = await setUp();
+    hyprland.register('Ctrl+M', () => {});
+    hyprland.register('Ctrl+Up', () => {});
+    hyprland.unregister('control+m');
+    getBinds = async () => {
+        expect(boundKeys(sent.at(-1))).toHaveLength(1);
+        return [
+            { modmask: 4, key: 'M', keycode: 0, submap: '' },
+            { modmask: 4, key: 'Up', keycode: 0, submap: '' },
+        ];
+    };
+    expect(await hyprland.findTaken(['Ctrl+M', 'Ctrl+Up', 'Ctrl+E'])).toEqual(['Ctrl+M']);
+});

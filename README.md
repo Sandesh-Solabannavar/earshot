@@ -63,6 +63,8 @@ The app looks for a new version when it starts and every hour. When there is one
 | `Ctrl` + `Up`, `Down`, `Left` or `Right` | Move the window                         |
 | `Ctrl` + `Shift` + `E`, twice            | Erase everything and quit               |
 
+Without a call, only three of them are active, so that the other keys work in your other programs: show or hide the window, erase, and `Ctrl` + `Enter` while the window is open. Hide or minimize the window to use `Ctrl` + `Enter` elsewhere.
+
 You can change all of them in Settings. The app tells you there and on Home when another program uses the same keys. Some Linux desktops do not let it find out.
 
 ## Your data
