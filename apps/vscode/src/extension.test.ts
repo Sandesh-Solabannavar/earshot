@@ -1,6 +1,6 @@
-import { writeCode } from '@earshot/contracts/editorLink';
+import { MAX_FILE, type OpenFile, writeCode } from '@earshot/contracts/editorLink';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { activate, typeIntoFile } from './extension.ts';
+import { activate, readOpenFile, typeIntoFile } from './extension.ts';
 import { follow, type Link, pair } from './link.ts';
 
 vi.mock('./link.ts');
@@ -42,7 +42,11 @@ const code = await vi.hoisted(async () => {
     }
     function openFile(text: string, line: number, character: number, eol = '\n') {
         const at = new Position(line, character);
-        const document = { text };
+        const document = {
+            text,
+            uri: Object.assign(new URL('file:///home/me/demo.ts'), { scheme: 'file', path: '/home/me/demo.ts' }),
+            getText: () => document.text,
+        };
         const editor = {
             document,
             selection: new Selection(at, at),
@@ -50,21 +54,25 @@ const code = await vi.hoisted(async () => {
             undoStops: [] as [boolean, boolean][],
             revealRange: () => {},
             /** Any change of the file, by the extension or by the user. */
-            change(position: Position, inserted: string) {
+            change(position: Position, inserted: string, end = position) {
                 const lines = document.text.split(eol);
-                const offset = lines.slice(0, position.line).reduce((sum, { length }) => sum + length + eol.length, 0) + position.character;
+                const offset = ({ line, character }: Position) =>
+                    lines.slice(0, line).reduce((sum, { length }) => sum + length + eol.length, 0) + character;
                 const written = inserted.replaceAll('\n', eol);
-                document.text = document.text.slice(0, offset) + written + document.text.slice(offset);
-                events.emit('change', { document, contentChanges: [{ range: new Range(position, position), text: written }] });
+                document.text = document.text.slice(0, offset(position)) + written + document.text.slice(offset(end));
+                events.emit('change', { document, contentChanges: [{ range: new Range(position, end), text: written }] });
             },
             async edit(
-                build: (builder: { insert(position: Position, text: string): void }) => void,
+                build: (builder: { insert(position: Position, text: string): void; delete(range: Range): void }) => void,
                 stops: { undoStopBefore: boolean; undoStopAfter: boolean }
             ) {
                 await Promise.resolve();
                 if (!editor.isWritable) return false;
                 editor.undoStops.push([stops.undoStopBefore, stops.undoStopAfter]);
-                build({ insert: (position, inserted) => editor.change(position, inserted) });
+                build({
+                    insert: (position, inserted) => editor.change(position, inserted),
+                    delete: ({ start, end }) => editor.change(start, '', end),
+                });
                 return true;
             },
         };
@@ -289,6 +297,66 @@ it('says so when no file is open or the file cannot be changed', async () => {
     expect(await typeIntoFile('a')).toBe('failed');
 });
 
+const read = () => readOpenFile() as OpenFile;
+
+it.each(['\n', '\r\n'])('turns the file the AI has read into the new one, and leaves the rest as it is, with %j', async eol => {
+    const before = 'const a = 1;\n\nfunction b() {\n    return a;\n}\n\n';
+    const file = openFile(before.replaceAll('\n', eol), 1, 0, eol);
+    const { name, text, version } = read();
+    expect({ name, text }).toEqual({ name: 'demo.ts', text: before });
+    expect(code.window.setStatusBarMessage).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('gives this file'), 5000);
+    // An answer has no line end after its last line.
+    const after = 'const a = 12;\n\nfunction b() {\n    log(a);\n    return -a;\n}';
+    expect(await typeIntoFile(after, version)).toBe('done');
+    expect(file.document.text).toBe(`${after}\n\n`.replaceAll('\n', eol));
+    // "2", and "log(a);", a new line and "return -" in the place of "return ". All undone at once.
+    expect(file.undoStops).toHaveLength(18);
+    expect(file.undoStops.filter(([before, after]) => before || after)).toEqual([
+        [true, false],
+        [false, true],
+    ]);
+});
+
+it('removes what is no longer in the file, and stops when the user does something', async () => {
+    const file = openFile('keep();\nremove();\nkeep();');
+    expect(await typeIntoFile('keep();\nkeep();', read().version)).toBe('done');
+    expect(file.document.text).toBe('keep();\nkeep();');
+    const typing = typeIntoFile(`${LONG}\nkeep();`, read().version);
+    await typed(file, 30);
+    file.change(new code.Position(0, 0), 'y');
+    expect(await typing).toBe('stopped');
+});
+
+it('does not touch a file that has changed since the AI has read it, or another one', async () => {
+    const file = openFile('a');
+    const { version } = read();
+    file.change(new code.Position(0, 1), 'b');
+    expect(await typeIntoFile('c', version)).toBe('changed');
+    expect(file.document.text).toBe('ab');
+    const other = openFile('a');
+    other.document.uri.pathname = '/other.ts';
+    expect(await typeIntoFile('c', version)).toBe('changed');
+    expect(other.document.text).toBe('a');
+    // The same one again, as after an undo.
+    openFile('a');
+    expect(await typeIntoFile('c', version)).toBe('done');
+});
+
+it('gives no file when none is open, it is too long, or it is being typed in', async () => {
+    expect(readOpenFile()).toBe('noFile');
+    openFile('x').document.uri.scheme = 'output';
+    expect(readOpenFile()).toBe('noFile');
+    openFile('x'.repeat(MAX_FILE + 1));
+    expect(readOpenFile()).toBe('tooLong');
+    expect(code.window.setStatusBarMessage).not.toHaveBeenCalled();
+    const file = openFile();
+    const typing = typeIntoFile(LONG);
+    await typed(file, 3);
+    expect(readOpenFile()).toBe('busy');
+    await run('stopTyping');
+    await typing;
+});
+
 it('types the clipboard, and says why when it does not', async () => {
     code.clipboard.text = 'const a = 1;';
     await run('typeClipboard');
@@ -357,4 +425,17 @@ it('keeps the old pairing when a new code does not work, and says why', async ()
     await run('connect');
     expect(code.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith('Get a new one.');
     expect(secrets.saved).toBe('old');
+});
+
+it.each([
+    ['disconnected', () => run('disconnect')],
+    ['switched off', () => subscriptions.forEach(each => each.dispose())],
+])('does not connect any more when it was %s while VS Code still looked for the key', async (_what, end) => {
+    const reading = Promise.withResolvers<string>();
+    vi.spyOn(secrets, 'get').mockReturnValueOnce(reading.promise);
+    start();
+    await end();
+    reading.resolve(writeCode(PAIRING));
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(follow).not.toHaveBeenCalled();
 });

@@ -3,9 +3,11 @@ import { hostname } from 'node:os';
 import { setTimeout } from 'node:timers/promises';
 import { connect, type TLSSocket } from 'node:tls';
 import {
+    isVersion,
     LINK_TLS,
     makeLineReader,
     MAX_LINE,
+    type OpenFile,
     type Pairing,
     readCode,
     readMessage,
@@ -84,7 +86,14 @@ export function follow(
         isFocused,
         onChange,
         type,
-    }: { isFocused: () => boolean; onChange: (isConnected: boolean) => void; type: (text: string) => Promise<TypeResult> },
+        read,
+    }: {
+        isFocused: () => boolean;
+        onChange: (isConnected: boolean) => void;
+        type: (text: string, version?: string) => Promise<TypeResult>;
+        /** The open file, or why there is none. */
+        read: () => OpenFile | TypeResult;
+    },
     retryMs = RETRY_MS
 ): Link {
     const ended = new AbortController();
@@ -96,10 +105,17 @@ export function follow(
         socket.setTimeout(SILENCE_MS);
         listen(socket, line => {
             if (!line) return void socket.write('\n');
-            const { type: kind, id, text } = readMessage(line) ?? {};
-            if (kind !== 'type' || typeof id !== 'number' || typeof text !== 'string') return;
-            void type(text).then(result => socket.writable && socket.write(writeMessage({ type: 'result', id, result })));
+            const { type: kind, id, text, version } = readMessage(line) ?? {};
+            if (typeof id !== 'number') return;
+            if (kind === 'read') {
+                const file = read();
+                socket.write(writeMessage(typeof file === 'string' ? { type: 'result', id, result: file } : { type: 'file', id, ...file }));
+            }
+            // A version it cannot read must not turn a change into something new at the cursor.
+            if (kind !== 'type' || typeof text !== 'string' || (version !== undefined && !isVersion(version))) return;
+            void type(text, version).then(result => socket.writable && socket.write(writeMessage({ type: 'result', id, result })));
         });
+        socket.write(writeMessage({ type: 'canRead' }));
         if (isFocused()) socket.write(writeMessage({ type: 'focus' }));
         onChange(true);
         // It can be gone already.

@@ -39,6 +39,7 @@ const DEFAULTS: SettingsContract = {
     hideFromTaskbar: true,
     answerTo: 'everything',
     otherComputers: false,
+    readOpenFile: false,
     theme: 'dark',
     keybinds: DEFAULT_KEYBINDS,
 };

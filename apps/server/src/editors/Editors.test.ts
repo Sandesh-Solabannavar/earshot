@@ -214,6 +214,7 @@ it.live.each([
     ['busy', 'still typing'],
     ['noFile', 'No file is open'],
     ['failed', 'could not change'],
+    ['changed', 'not the one the AI has read'],
     ['lost', 'connection to VS Code broke'],
 ] as [TypeResult | 'lost', string | undefined][])('says what came of it: %s', ([result, message]) =>
     withFolder(folder =>
@@ -347,6 +348,88 @@ it.live(
                 assert.isFalse(awake.socket.destroyed);
             }),
             { pingMs: 50, silenceMs: 300 }
+        )
+    )
+);
+
+const VERSION = 'a'.repeat(64);
+const FILE = { name: 'demo.ts', text: 'const a = "ä";\n', version: VERSION };
+
+it.live(
+    'reads the open file, and says for which version a text is',
+    withFolder(folder =>
+        withEditors(
+            folder,
+            Effect.gen(function* () {
+                const editors = yield* Editors.Editors;
+                assert.isUndefined(yield* editors.read);
+                const { socket, got } = yield* connected(yield* pairAs('Laptop'));
+                socket.write(writeMessage({ type: 'canRead' }));
+                yield* Effect.sleep(50);
+                /** What comes of a reading when VS Code sends this. */
+                const readWith = Effect.fnUntraced(function* (...replies: ((id: number) => object)[]) {
+                    const count = got.length;
+                    const reading = yield* Effect.forkChild(Effect.result(editors.read));
+                    yield* until(() => got.length === count + 1);
+                    const { type, id } = got.at(-1)!;
+                    assert.strictEqual(type, 'read');
+                    for (const reply of replies) socket.write(`${JSON.stringify(reply(id as number))}\n`);
+                    const result = yield* Fiber.join(reading);
+                    return result._tag === 'Success' ? result.success : result.failure.message;
+                });
+                // Those that are no file do not count.
+                const wrong = [{ version: '1' }, { text: 1 }, { name: undefined }, { text: 'x'.repeat(20_001) }];
+                const file =
+                    (change = {}) =>
+                    (id: number) => ({ type: 'file', id, ...FILE, ...change });
+                assert.deepStrictEqual(yield* readWith(...wrong.map(file), file()), FILE);
+                const result = (result: TypeResult) => (id: number) => ({ type: 'result', id, result });
+                assert.isUndefined(yield* readWith(result('noFile')));
+                assert.include(yield* readWith(result('tooLong')), 'up to 20,000 characters');
+                assert.include(yield* readWith(result('busy')), 'still typing');
+                // It sends nothing.
+                assert.include(yield* readWith(), 'in time');
+                // The question can come before the first words of an extension that has just connected.
+                const early = yield* connected(yield* pairAs('New', OTHER_KEY));
+                early.socket.write(writeMessage({ type: 'focus' }));
+                yield* Effect.sleep(50);
+                const reading = yield* Effect.forkChild(editors.read);
+                yield* until(() => early.got.length === 1);
+                early.socket.write(writeMessage({ type: 'canRead' }));
+                early.socket.write(writeMessage({ type: 'file', id: early.got[0]!.id as number, ...FILE }));
+                assert.deepStrictEqual(yield* Fiber.join(reading), FILE);
+                const cut = yield* Effect.forkChild(Effect.flip(editors.read));
+                yield* until(() => early.got.length === 2);
+                early.socket.destroy();
+                assert.include((yield* Fiber.join(cut)).message, 'broke');
+
+                const typing = yield* Effect.forkChild(editors.type('b', VERSION));
+                yield* until(() => got.at(-1)!.type === 'type');
+                const { id, ...rest } = got.at(-1)!;
+                assert.deepStrictEqual(rest, { type: 'type', text: 'b', version: VERSION });
+                socket.write(writeMessage({ type: 'result', id: id as number, result: 'done' }));
+                yield* Fiber.join(typing);
+            })
+        )
+    )
+);
+
+it.live(
+    'an older extension gets nothing it would take for something else',
+    withFolder(folder =>
+        withEditors(
+            folder,
+            Effect.gen(function* () {
+                const editors = yield* Editors.Editors;
+                const { got } = yield* connected(yield* pairAs('Laptop'));
+                yield* Effect.sleep(50);
+                assert.include((yield* Effect.flip(editors.read)).message, 'too old');
+                assert.include((yield* Effect.flip(editors.type('all of the file', VERSION))).message, 'too old');
+                // The next question does not wait for it again.
+                assert.include((yield* Effect.flip(editors.read)).message, 'too old');
+                // It does not know this word, and does nothing.
+                assert.deepStrictEqual(got, [{ type: 'read', id: 1 }]);
+            })
         )
     )
 );

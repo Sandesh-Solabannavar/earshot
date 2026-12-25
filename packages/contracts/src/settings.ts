@@ -83,6 +83,8 @@ export const Settings = Schema.Struct({
     answerTo: Schema.Literals(['everything', 'questions', 'asked']),
     /** VS Code on another computer can connect too, with a code. */
     otherComputers: Schema.Boolean,
+    /** The file that is open in VS Code goes to the AI with each question. */
+    readOpenFile: Schema.Boolean,
     theme: Schema.String,
     keybinds: Schema.Record(HotkeyAction, Schema.String),
 });

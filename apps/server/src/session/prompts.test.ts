@@ -6,6 +6,7 @@ import {
     EXAMPLES_RULE,
     FACT_RULE,
     MISHEARD_RULE,
+    openFilePrompt,
     QUESTIONS_RULE,
     SCREENSHOT_PROMPT,
     screenshotQuestion,
@@ -36,4 +37,12 @@ it('the rule about the background is only there when something can wait', () => 
     const usual = systemPrompt('meeting', '', 'everything');
     expect(systemPrompt('meeting', '', 'questions')).toBe(`${usual}\n\n${QUESTIONS_RULE}`);
     expect(systemPrompt('meeting', '', 'asked')).toBe(`${usual}\n\n${ASKED_RULE}`);
+});
+
+it('the open file goes along as it is, and later only that it is the same', () => {
+    const file = { name: 'a "b".ts', text: 'const a = `$&`;\n' };
+    const whole = openFilePrompt(file, false);
+    expect(whole).toMatchSnapshot();
+    expect(whole).toContain(`\n-----\n${file.text}\n-----\n`);
+    expect(openFilePrompt(file, true)).toMatchSnapshot();
 });

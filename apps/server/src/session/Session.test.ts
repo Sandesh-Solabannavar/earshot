@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { NO_NOTES, type SessionEvent, type SessionState } from '@earshot/contracts';
+import { AppError, NO_NOTES, type SessionEvent, type SessionState } from '@earshot/contracts';
+import type { OpenFile } from '@earshot/contracts/editorLink';
 import { assert, it } from '@effect/vitest';
 import * as Cause from 'effect/Cause';
 import * as Clock from 'effect/Clock';
@@ -13,7 +14,7 @@ import * as Scheduler from 'effect/Scheduler';
 import * as Stream from 'effect/Stream';
 import * as TestClock from 'effect/testing/TestClock';
 import { savedAnswers, savedSessions, settle, storage, until, withFolder } from '../../test/storage.ts';
-import type { Editors } from '../editors/Editors.ts';
+import { Editors } from '../editors/Editors.ts';
 import { noEditors, noSoundTest, noSummary } from '../../test/speech.ts';
 import { eraseAll } from '../handlers.ts';
 import { type Provider, ProviderError } from '../provider/Provider.ts';
@@ -76,11 +77,12 @@ function makeFake(
 
 type Services = Editors | Session.Session | Providers.Providers | SoundTest | Summary | Layer.Success<ReturnType<typeof storage>>;
 
-const withSession = <A, E>(folder: string, provider: Provider, test: Effect.Effect<A, E, Services>) =>
+const withSession = <A, E>(folder: string, provider: Provider, test: Effect.Effect<A, E, Services>, editors: Layer.Layer<Editors> = noEditors) =>
     test.pipe(
         Effect.provide(
             Session.layer.pipe(
-                Layer.merge(Layer.mergeAll(noEditors, noSoundTest, noSummary)),
+                Layer.merge(Layer.mergeAll(noSoundTest, noSummary)),
+                Layer.provideMerge(editors),
                 Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
                 Layer.provideMerge(storage(folder))
             )
@@ -263,6 +265,7 @@ const startWithFallback = (first: ReturnType<Provider['usage']>, second: ReturnT
         }).pipe(
             Effect.provide(
                 Session.layer.pipe(
+                    Layer.provide(noEditors),
                     Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([claude.provider, { ...codex.provider, check }]))),
                     Layer.provideMerge(storage(folder))
                 )
@@ -356,6 +359,36 @@ it.effect(
         }).pipe(
             Effect.provide(
                 Session.layer.pipe(
+                    Layer.provide(noEditors),
+                    Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([claude.provider, codex.provider]))),
+                    Layer.provideMerge(storage(folder))
+                )
+            )
+        );
+    })
+);
+
+it.effect(
+    'says why the fallback model did not get the open file',
+    withFolder(folder => {
+        const claude = makeFake();
+        const codex = makeFake({ id: 'codex' });
+        const { editor, layer } = makeEditor(Effect.succeed(FILE));
+        return Effect.gen(function* () {
+            yield* (yield* Settings.Settings).update({ fallbackModel: CODEX, readOpenFile: true });
+            yield* (yield* Session.Session).start;
+            yield* ask('one');
+            editor.result = new AppError({ message: 'Too long.' });
+            yield* claude.fail('usageLimit');
+            yield* until(() => codex.asked.length === 1);
+            yield* settle;
+            const state = yield* currentState;
+            assert.deepStrictEqual(statusOf(state), ['answering', 'Too long. It answers without the file.', true]);
+            assert.strictEqual(state.provider, 'codex');
+        }).pipe(
+            Effect.provide(
+                Session.layer.pipe(
+                    Layer.provide(layer),
                     Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([claude.provider, codex.provider]))),
                     Layer.provideMerge(storage(folder))
                 )
@@ -1962,6 +1995,98 @@ it.effect(
                 yield* settle;
                 assert.deepStrictEqual(statusOf(yield* currentState), ['listening', 'Listening...', false]);
             })
+        );
+    })
+);
+
+const FILE: OpenFile = { name: 'demo.ts', text: 'const a = 1;', version: '1' };
+/** The result of reading can change, and each reading is counted. */
+function makeEditor(result: Effect.Effect<OpenFile | undefined, AppError>) {
+    const editor = { result, reads: 0 };
+    const read = Effect.suspend(() => (editor.reads++, editor.result));
+    return {
+        editor,
+        layer: Layer.effect(
+            Editors,
+            Effect.map(Editors, editors => ({ ...editors, read }))
+        ).pipe(Layer.provide(noEditors)),
+    };
+}
+
+it.effect(
+    'the open file goes to the AI only when the user allows it, and is not saved with the call',
+    withFolder(folder => {
+        const { provider, asked, say, end } = makeFake();
+        const { editor, layer } = makeEditor(Effect.succeed(FILE));
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                const session = yield* Session.Session;
+                yield* session.start;
+                yield* ask('one');
+                yield* say('A');
+                yield* end;
+                assert.deepStrictEqual(asked, ['one']);
+                assert.strictEqual(editor.reads, 0);
+                assert.notProperty((yield* currentState).answers[0], 'fileVersion');
+                yield* session.stop;
+                // Or the next call would have the same id.
+                yield* TestClock.adjust('1 second');
+
+                yield* (yield* Settings.Settings).update({ readOpenFile: true });
+                yield* session.start;
+                yield* ask('two');
+                yield* say('B');
+                assert.notProperty((yield* currentState).answers[0], 'fileVersion');
+                yield* end;
+                assert.include(asked[1], 'const a = 1;');
+                assert.deepInclude((yield* currentState).answers[0], { question: 'two', text: 'B', fileVersion: '1' });
+                yield* session.stop;
+                yield* until(() => savedAnswers(folder).length === 2);
+                const saved = yield* Effect.forEach(savedSessions(folder), id => Effect.flatMap(History.History, history => history.get(id)));
+                assert.notInclude(JSON.stringify(saved), 'const a');
+            }),
+            layer
+        );
+    })
+);
+
+it.effect(
+    'answers without the open file when it cannot be read, and says why once, and again after it could be read',
+    withFolder(folder => {
+        const { provider, asked, say, end } = makeFake();
+        const tooLong = new AppError({ message: 'Too long.' });
+        const { editor, layer } = makeEditor(tooLong);
+        return withSession(
+            folder,
+            provider,
+            Effect.gen(function* () {
+                yield* (yield* Settings.Settings).update({ readOpenFile: true });
+                yield* (yield* Session.Session).start;
+                yield* ask('one');
+                assert.deepStrictEqual(statusOf(yield* currentState), ['answering', 'Too long. It answers without the file.', true]);
+                yield* say('A');
+                yield* end;
+                assert.isTrue((yield* currentState).isError);
+                /** The next question is only sent once the answer before it is saved. */
+                const askNext = Effect.fnUntraced(function* (count: number) {
+                    yield* until(() => savedAnswers(folder).length === count - 1);
+                    yield* ask(`${count}`);
+                    yield* until(() => asked.length === count);
+                    const status = statusOf(yield* currentState);
+                    yield* say('A');
+                    yield* end;
+                    return status;
+                });
+                assert.deepStrictEqual(yield* askNext(2), ['answering', 'Answering...', false]);
+                assert.deepStrictEqual(asked, ['one', '2']);
+                editor.result = Effect.succeed(FILE);
+                yield* askNext(3);
+                editor.result = tooLong;
+                assert.deepStrictEqual(yield* askNext(4), ['answering', 'Too long. It answers without the file.', true]);
+            }),
+            layer
         );
     })
 );

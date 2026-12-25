@@ -50,13 +50,14 @@ function ConnectRow() {
     );
 }
 
-export function Editors({ settings: { keybinds, otherComputers } }: { settings: Settings }) {
+export function Editors({ settings: { keybinds, otherComputers, readOpenFile } }: { settings: Settings }) {
     const { editors } = useStore();
     const othersId = useId();
+    const readId = useId();
     return (
         <Page
             title="VS Code"
-            intro={`During a call, ${showKeys(keybinds.typeCode)} types the code of the answer you see into the file that is open in VS Code, letter by letter. VS Code shows that an AI is typing.`}
+            intro={`During a call, ${showKeys(keybinds.typeCode)} types the code of the answer you see into the file that is open in VS Code, letter by letter. When the answer changes that file, it types only what is different. VS Code shows that an AI is typing.`}
         >
             <div className="mt-3">
                 <Row
@@ -71,6 +72,17 @@ export function Editors({ settings: { keybinds, otherComputers } }: { settings: 
                     <Switch id={othersId} checked={otherComputers} onCheckedChange={otherComputers => save({ otherComputers })} />
                 </Row>
                 <ConnectRow />
+                <Row
+                    label="Let the AI read the open file"
+                    hint={
+                        readOpenFile
+                            ? 'In a call, the file you see in VS Code goes to the AI you picked, with each question, so that it can change it. Never another file. Check first that you may share it.'
+                            : 'Now the AI does not see your file, and can only write new code.'
+                    }
+                    controlId={readId}
+                >
+                    <Switch id={readId} checked={readOpenFile} onCheckedChange={readOpenFile => save({ readOpenFile })} />
+                </Row>
             </div>
             {editors?.error && (
                 <p role="alert" className="mt-3 text-destructive">

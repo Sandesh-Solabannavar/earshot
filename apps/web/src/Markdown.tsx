@@ -1,16 +1,40 @@
 import { Component, type ComponentProps, memo, type ReactNode, useRef } from 'react';
-import ReactMarkdown, { type Components } from 'react-markdown';
+import ReactMarkdown, { type Components, type ExtraProps } from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
 import { CopyButton } from './Copy.tsx';
 
 const isHttps = (url: string | undefined): url is string => url !== undefined && URL.canParse(url) && new URL(url).protocol === 'https:';
 
-function Code({ children }: ComponentProps<'pre'>) {
+/** The prompt asks for this word behind the language when the code is all of the open file. */
+const NEW_VERSION = 'new-version';
+
+type Element = NonNullable<ExtraProps['node']>;
+const textOf = (node: Element['children'][number]): string => ('children' in node ? node.children.map(textOf).join('') : node.value);
+
+/** Whether the end of the code is there. Without it, the end of the open file would be deleted. */
+function isWhole({ children, position }: Element) {
+    if (!position) return false;
+    const { start, end } = position;
+    const code = children.map(textOf).join('');
+    // With as many backticks, a line of the code itself has ended it.
+    const inside = Array.from(code.matchAll(/^ {0,3}(`{3,})/gm), ([, mark = '']) => mark.length);
+    // Two more lines than the code, and the last one is wide enough to be its end.
+    return end.line - start.line === code.split('\n').length && end.column - start.column > Math.max(2, ...inside);
+}
+
+function Code({ children, node }: ComponentProps<'pre'> & ExtraProps) {
+    const [first] = node?.children ?? [];
+    // Neither is shown. Without a language the word is in its place.
+    const isNewVersion =
+        first?.type === 'element' &&
+        (first.data?.meta?.split(/\s+/).includes(NEW_VERSION) || [first.properties.className].flat().includes(`language-${NEW_VERSION}`));
     const code = useRef<HTMLPreElement>(null);
     return (
         <div className="relative">
-            <pre ref={code}>{children}</pre>
+            <pre ref={code} data-new-version={isNewVersion ? isWhole(node!) : undefined}>
+                {children}
+            </pre>
             <CopyButton
                 label="Copy the code"
                 // Markdown ends all code with a line break.

@@ -67,11 +67,12 @@ const provider = (id: Provider['id']): Provider => ({
 });
 
 const TestServer = Http.layer(TestHandlers).pipe(
-    Layer.provide(Layer.mergeAll(Listener.layer, SoundTest.layer, Editors.layer)),
+    Layer.provide(Layer.mergeAll(Listener.layer, SoundTest.layer)),
     // Not started in these tests.
     Layer.provide(SystemAudio.layer),
     Layer.provide(Layer.merge(CallAudio.layer, LocalSpeech.layer)),
     Layer.provide(Layer.merge(Session.layer, Summary.layer)),
+    Layer.provide(Editors.layer),
     Layer.provide(Layer.effect(Providers.Providers, Providers.make([provider('claude'), provider('codex'), provider('antigravity')]))),
     Layer.provide(Layer.mergeAll(Settings.layer, History.layer)),
     Layer.provide(JsonFile.layer),

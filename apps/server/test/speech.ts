@@ -68,6 +68,7 @@ export const noEditors = Layer.succeed(Editors, {
     pair: Effect.succeed(''),
     remove: () => Effect.void,
     type: () => Effect.void,
+    read: Effect.succeed(undefined),
     stop: Effect.void,
 });
 export const noSoundTest = Layer.succeed(SoundTest, { run: Stream.empty, micAudio: () => Effect.void, stop: Effect.void });

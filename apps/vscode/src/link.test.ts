@@ -4,6 +4,7 @@ import { createServer, type TLSSocket } from 'node:tls';
 import {
     LINK_TLS,
     makeLineReader,
+    type OpenFile,
     type Pairing,
     readCode,
     readMessage,
@@ -47,9 +48,13 @@ async function startEarshot(key = KEY, port = 0) {
     return { pairing, sockets, got, stop, answers: () => answers };
 }
 
-function connect(getPairing: () => Pairing, type: (text: string) => Promise<TypeResult> = async () => 'done') {
+function connect(
+    getPairing: () => Pairing,
+    type: (text: string, version?: string) => Promise<TypeResult> = async () => 'done',
+    read: () => OpenFile | TypeResult = () => 'noFile'
+) {
     const states: boolean[] = [];
-    const link: Link = follow(getPairing, { isFocused: () => true, onChange: isConnected => states.push(isConnected), type }, 20);
+    const link: Link = follow(getPairing, { isFocused: () => true, onChange: isConnected => states.push(isConnected), type, read }, 20);
     cleanups.push(link.dispose);
     return { link, states };
 }
@@ -92,9 +97,11 @@ it('types what it is told, says what came of it, and does nothing else', async (
     const { pairing, sockets, got, answers } = await startEarshot();
     const type = vi.fn(async (): Promise<TypeResult> => 'stopped');
     const { link } = connect(() => pairing, type);
-    await vi.waitFor(() => expect(got).toEqual([{ type: 'focus' }]));
+    await vi.waitFor(() => expect(got).toEqual([{ type: 'canRead' }, { type: 'focus' }]));
     const [socket] = sockets;
-    socket!.write('{"type":"run","command":"ls"}\nnull\nnot json\n{"type":"type","id":"1","text":"a"}\n{"type":"type","id":1}\n\n');
+    socket!.write(
+        '{"type":"run","command":"ls"}\nnull\nnot json\n{"type":"type","id":"1","text":"a"}\n{"type":"type","id":1}\n{"type":"type","id":1,"text":"a","version":"1"}\n\n'
+    );
     // An empty line is answered with one.
     await vi.waitFor(() => expect(answers()).toBe(1));
     expect(type).not.toHaveBeenCalled();
@@ -105,7 +112,7 @@ it('types what it is told, says what came of it, and does nothing else', async (
     await new Promise(resolve => setTimeout(resolve, 20));
     socket!.write(bytes.subarray(middle));
     await vi.waitFor(() => expect(got.at(-1)).toEqual({ type: 'result', id: 7, result: 'stopped' }));
-    expect(type).toHaveBeenCalledExactlyOnceWith('const ä = 1;\n');
+    expect(type).toHaveBeenCalledExactlyOnceWith('const ä = 1;\n', undefined);
     link.focus();
     await vi.waitFor(() => expect(got.at(-1)).toEqual({ type: 'focus' }));
 });
@@ -118,7 +125,7 @@ it('comes back by itself, also at another address, and goes on typing in between
         () => pairing,
         () => typing.promise
     );
-    await vi.waitFor(() => expect(first.got).toHaveLength(1));
+    await vi.waitFor(() => expect(first.got).toHaveLength(2));
     first.sockets[0]!.write(writeMessage({ type: 'type', id: 1, text: 'a' }));
     await first.stop();
     await vi.waitFor(() => expect(states).toEqual([true, false]));
@@ -128,7 +135,7 @@ it('comes back by itself, also at another address, and goes on typing in between
     // Nobody waits for it any more.
     typing.resolve('done');
     await new Promise(resolve => setTimeout(resolve, 50));
-    expect(second.got).toEqual([{ type: 'focus' }]);
+    expect(second.got).toEqual([{ type: 'canRead' }, { type: 'focus' }]);
     link.dispose();
     await vi.waitFor(() => expect(second.sockets[0]!.destroyed).toBe(true));
     await new Promise(resolve => setTimeout(resolve, 100));
@@ -148,4 +155,22 @@ it('reads a code only when it is whole', () => {
     expect(readCode(writeCode(pairing))).toEqual(pairing);
     expect(readCode(writeCode({ ...pairing, addresses: [] }))).toBe(null);
     expect(readCode(writeCode({ ...pairing, addresses: ['http://a'] }))).toBe(null);
+});
+
+it('gives the open file only when it is asked, and passes on for which version a text is', async () => {
+    const { pairing, sockets, got } = await startEarshot();
+    const type = vi.fn(async (): Promise<TypeResult> => 'changed');
+    const file = { name: 'demo.ts', text: 'a\n"ä"', version: 'a'.repeat(64) };
+    const read = vi.fn<() => OpenFile | TypeResult>(() => file);
+    connect(() => pairing, type, read);
+    await vi.waitFor(() => expect(got).toHaveLength(2));
+    expect(read).not.toHaveBeenCalled();
+    sockets[0]!.write(writeMessage({ type: 'read', id: 1 }));
+    await vi.waitFor(() => expect(got.at(-1)).toEqual({ type: 'file', id: 1, ...file }));
+    read.mockReturnValue('tooLong');
+    sockets[0]!.write(writeMessage({ type: 'read', id: 2 }));
+    await vi.waitFor(() => expect(got.at(-1)).toEqual({ type: 'result', id: 2, result: 'tooLong' }));
+    sockets[0]!.write(writeMessage({ type: 'type', id: 3, text: 'b', version: file.version }));
+    await vi.waitFor(() => expect(got.at(-1)).toEqual({ type: 'result', id: 3, result: 'changed' }));
+    expect(type).toHaveBeenCalledExactlyOnceWith('b', file.version);
 });

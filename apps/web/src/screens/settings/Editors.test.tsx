@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { button, click, field, open, setUp, tearDown } from '../../../test/settings.tsx';
 import { pairEditor, removeEditor, updateSettings } from '../../client.ts';
 import { setState } from '../../store.ts';
+import { settings } from '../../../test/state.ts';
 
 vi.mock('../../client.ts');
 
@@ -39,6 +40,16 @@ it('lets other computers in only after the switch', async () => {
     expect(others.getAttribute('aria-checked')).toBe('false');
     await act(async () => void fireEvent.click(others));
     expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ otherComputers: true }]]);
+});
+
+it('lets the AI read the open file only after the switch, and says where it goes', async () => {
+    await open('VS Code');
+    const read = field('Let the AI read the open file');
+    expect(read.getAttribute('aria-checked')).toBe('false');
+    await act(async () => void fireEvent.click(read));
+    expect(vi.mocked(updateSettings).mock.calls).toEqual([[{ readOpenFile: true }]]);
+    await act(async () => setState({ settings: { ...settings, readOpenFile: true } }));
+    expect(document.body.textContent).toContain('goes to the AI you picked');
 });
 
 it('shows which computers are connected, removes one, and says why none can connect', async () => {

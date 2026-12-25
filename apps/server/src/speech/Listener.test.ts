@@ -93,8 +93,9 @@ const setUp = Effect.fnUntraced(function* (
                     Layer.effect(Listener.Listener, Listener.make({ transcriptionUrl: url })).pipe(
                         Layer.provide(Layer.succeed(SystemAudio, { chunks })),
                         localSpeech ? Layer.provide(Layer.succeed(LocalSpeech.LocalSpeech, localSpeech)) : layer => layer,
-                        Layer.merge(Layer.mergeAll(noEditors, noSoundTest, noSummary)),
+                        Layer.merge(Layer.mergeAll(noSoundTest, noSummary)),
                         Layer.provideMerge(Session.layer),
+                        Layer.provideMerge(noEditors),
                         Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
                         Layer.provideMerge(log),
                         Layer.provideMerge(storage(folder))

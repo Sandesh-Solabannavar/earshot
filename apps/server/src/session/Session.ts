@@ -22,6 +22,7 @@ import * as Scheduler from 'effect/Scheduler';
 import * as Scope from 'effect/Scope';
 import * as Stream from 'effect/Stream';
 import * as SubscriptionRef from 'effect/SubscriptionRef';
+import { Editors } from '../editors/Editors.ts';
 import { describeUnexpected, Log } from '../log.ts';
 import { STOP_LIMIT } from '../process/lineProcess.ts';
 import type { ProviderError } from '../provider/Provider.ts';
@@ -159,6 +160,7 @@ const make = Effect.gen(function* () {
     const settings = yield* Settings.Settings;
     const history = yield* History.History;
     const providers = yield* Providers.Providers;
+    const editors = yield* Editors;
     const { refusal } = yield* JsonFiles;
     const log = yield* Log;
 
@@ -263,6 +265,18 @@ const make = Effect.gen(function* () {
         const saved = yield* settings.get;
         const { defaultModel, fallbackModel, profile, hearNames, fullText, answerTo, audioMode, language, transcriptionProvider, useGraphicsCard } =
             saved;
+        let fileProblem = '';
+        const readFile = editors.read.pipe(
+            Effect.tap(() => Effect.sync(() => void (fileProblem = ''))),
+            Effect.catch(({ message }) =>
+                Effect.sync(() => {
+                    // Told once, not with every question.
+                    if (current === session && message !== fileProblem) showStatus(state.status, `${message} It answers without the file.`, true);
+                    fileProblem = message;
+                    return undefined;
+                })
+            )
+        );
         const context = Settings.contextOf(saved, profile);
         session.screenshotPrompt = saved.screenshotPrompt;
         yield* Settings.checkPromptSize(context);
@@ -324,11 +338,16 @@ const make = Effect.gen(function* () {
                 return Effect.forkIn(Effect.uninterruptible(write), session.scope, { startImmediately: true });
             }).pipe(Effect.asVoid);
 
-        const showText = (text: string | undefined, done: boolean) => {
+        const showText = (text: string | undefined, done: boolean, fileVersion?: string) => {
             const old = state.answers.find(answer => answer.id === session.answerId);
             if (!old && text === undefined) return;
             session.answerId = old?.id ?? `${record.sessionId}-${++session.answerCount}`;
-            showAnswer({ id: session.answerId, ...(text === undefined ? old! : { ...session.question, text }), done });
+            showAnswer({
+                id: session.answerId,
+                ...(text === undefined ? old! : { ...session.question, text }),
+                done,
+                ...(fileVersion && { fileVersion }),
+            });
             if (done) session.answerId = undefined;
         };
 
@@ -358,14 +377,20 @@ const make = Effect.gen(function* () {
                     answerer = fallback!;
                     record = { ...record, fallback: { provider: answerer.provider.id, model: answerer.model } };
                     session.note = `${OUT_OF_USAGE}. ${FALLBACK_ANSWERS}`;
-                    return showState({ ...state, message: session.note, provider: answerer.provider.id, model: answerer.model });
+                    // The fallback may have had to go without the open file.
+                    return showState({
+                        ...state,
+                        message: state.isError ? state.message : session.note,
+                        provider: answerer.provider.id,
+                        model: answerer.model,
+                    });
                 case 'text':
                     if (!state.isError && state.message !== (session.note || MESSAGES.answering)) showProgress('answering');
                     // A new text after an interrupted answer takes its place. Blanks alone are no answer yet.
                     if (event.text.trim()) showText(event.text, false);
                     return;
                 case 'answered':
-                    showText(event.answer, true);
+                    showText(event.answer, true, event.fileVersion);
                     return yield* save(event.question, event.answer, event.isScreen);
                 case 'error':
                     if (event.isFinal) return yield* end(session, new AppError({ message: event.message }));
@@ -381,6 +406,7 @@ const make = Effect.gen(function* () {
             effort,
             fallback,
             systemPrompt: systemPrompt(profile, context, answerTo),
+            ...(saved.readOpenFile && { readFile }),
             onEvent: handle,
         }).pipe(
             Scope.provide(session.scope),

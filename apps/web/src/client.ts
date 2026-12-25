@@ -182,8 +182,9 @@ export async function pairEditor(): Promise<string | undefined> {
     return code;
 }
 export const removeEditor = (id: string) => call(client => client['editors.remove']({ id }));
-/** Returns when all of it is typed, or when that was stopped in VS Code. */
-export const typeInEditor = (code: string) => call(client => client['editors.type']({ code }));
+/** Returns when all of it is typed, or when that was stopped in VS Code. With a version, the code is what that file should become. */
+export const typeInEditor = (code: string, version?: string) =>
+    call(client => client['editors.type']({ code, ...(version !== undefined && { version }) }));
 
 /** What is known stays while it is read again. */
 export async function loadHistory(): Promise<void> {

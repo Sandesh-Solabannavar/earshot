@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
+import { posix } from 'node:path';
 import { setTimeout } from 'node:timers/promises';
-import { isAddress, type Pairing, readCode, type TypeResult, writeCode } from '@earshot/contracts/editorLink';
+import { isAddress, MAX_FILE, type OpenFile, type Pairing, readCode, type TypeResult, writeCode } from '@earshot/contracts/editorLink';
 import * as vscode from 'vscode';
 import { follow, type Link, pair } from './link.ts';
-import { endOf, splitIntoSteps } from './steps.ts';
+import { type Change, findChanges, stepsOf } from './steps.ts';
 
 const DEFAULT_SPEED = 15;
 /** Where VS Code keeps the pairing, encrypted by the system. */
@@ -22,17 +24,48 @@ function readDelay() {
     return 1000 / (speed >= 1 ? speed : DEFAULT_SPEED);
 }
 
-/** Types at the cursor of the open file until the end, or until the user does anything in the editor. */
-export async function typeIntoFile(text: string): Promise<TypeResult> {
+/** With the line ends that Earshot uses. */
+const textOf = (document: vscode.TextDocument) => document.getText().replaceAll('\r\n', '\n');
+const versionOf = (document: vscode.TextDocument) =>
+    createHash('sha256')
+        .update(`${document.uri}\n${textOf(document)}`)
+        .digest('hex');
+
+/** The open file for the AI, or why there is none. */
+export function readOpenFile(): OpenFile | TypeResult {
+    if (stop) return 'busy';
+    const document = vscode.window.activeTextEditor?.document;
+    // What programs print is shown in an editor too.
+    if (!document || document.uri.scheme === 'output') return 'noFile';
+    const text = textOf(document);
+    if (text.length > MAX_FILE) return 'tooLong';
+    vscode.window.setStatusBarMessage('$(eye) Earshot gives this file to the AI.', 5000);
+    return { name: posix.basename(document.uri.path), text, version: versionOf(document) };
+}
+
+/** What turns the file into the text. The line ends at the end of the file stay, because an answer has none there. */
+function changesFor(document: vscode.TextDocument, text: string) {
+    const before = textOf(document);
+    return findChanges(before, text.replace(/\r\n?/g, '\n').replace(/\n+$/, '') + /\n*$/.exec(before)![0]);
+}
+
+/**
+ * Types until the end, or until the user does anything in the editor: at the cursor of the open file or, with a version, where the file has
+ * to change to become the text.
+ */
+export async function typeIntoFile(text: string, version?: string): Promise<TypeResult> {
     if (stop) return 'busy';
     const editor = vscode.window.activeTextEditor;
     if (!editor) return 'noFile';
     const { document } = editor;
+    // The user has worked in it since, or it is another one.
+    if (version !== undefined && versionOf(document) !== version) return 'changed';
+    const { active } = editor.selection;
+    const changes: Change[] = version === undefined ? [{ start: active, end: active, text }] : changesFor(document, text);
     const stopped = new AbortController();
     stop = () => stopped.abort();
-    let position = editor.selection.active;
-    /** What is being inserted right now. Every other change is one of the user. */
-    let own: string | undefined;
+    /** What is being done right now. Every other change is one of the user. */
+    let own: { readonly range: vscode.Range; readonly text: string } | undefined;
     const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, Number.MAX_SAFE_INTEGER);
     status.text = '$(sparkle) AI is typing. Press Esc to stop.';
     status.backgroundColor = new vscode.ThemeColor('statusBarItem.warningBackground');
@@ -46,8 +79,9 @@ export async function typeIntoFile(text: string): Promise<TypeResult> {
             const [change] = contentChanges;
             const isOwn =
                 contentChanges.length === 1 &&
-                change!.text.replaceAll('\r\n', '\n') === own &&
-                change!.range.isEqual(new vscode.Range(position, position));
+                own !== undefined &&
+                change!.text.replaceAll('\r\n', '\n') === own.text &&
+                change!.range.isEqual(own.range);
             if (!isOwn) stop?.();
         }),
         vscode.window.onDidChangeActiveTextEditor(active => {
@@ -60,26 +94,29 @@ export async function typeIntoFile(text: string): Promise<TypeResult> {
     ];
     void vscode.commands.executeCommand('setContext', 'earshot.isTyping', true);
     try {
-        // The cursor moves along with what is inserted, and nothing that was selected is replaced.
-        editor.selection = new vscode.Selection(position, position);
-        const steps = splitIntoSteps(text);
+        const steps = changes.flatMap(change => stepsOf(change).map((step, index) => ({ ...step, isFirst: index === 0 })));
         const delay = readDelay();
-        for (const [index, step] of steps.entries()) {
+        for (const [index, { start, end, text, isFirst }] of steps.entries()) {
             const next = performance.now() + delay;
-            own = step;
+            const from = new vscode.Position(start.line, start.character);
+            const to = new vscode.Position(end.line, end.character);
+            // From there the cursor moves along with what is inserted. Nothing that the user had selected is replaced.
+            if (isFirst) editor.selection = new vscode.Selection(from, to);
+            own = { range: new vscode.Range(from, to), text };
             // Inserted instead of typed, so that no suggestion and no automatic bracket changes it.
-            const isInserted = await editor
-                .edit(builder => builder.insert(position, step), { undoStopBefore: index === 0, undoStopAfter: index === steps.length - 1 })
+            const isDone = await editor
+                .edit(builder => (text ? builder.insert(from, text) : builder.delete(new vscode.Range(from, to))), {
+                    undoStopBefore: index === 0,
+                    undoStopAfter: index === steps.length - 1,
+                })
                 .then(
                     isDone => isDone,
                     () => false
                 );
             own = undefined;
             if (stopped.signal.aborted) return 'stopped';
-            if (!isInserted) return 'failed';
-            const { line, character } = endOf(position, step);
-            position = new vscode.Position(line, character);
-            editor.revealRange(new vscode.Range(position, position));
+            if (!isDone) return 'failed';
+            editor.revealRange(new vscode.Range(from, from));
             if (index < steps.length - 1)
                 await setTimeout(Math.max(0, next - performance.now()), undefined, { signal: stopped.signal }).catch(() => {});
             if (stopped.signal.aborted) return 'stopped';
@@ -104,6 +141,7 @@ async function typeClipboard() {
 /** Keeps the connection to Earshot for as long as there is a pairing. All windows share the pairing, and each has a connection. */
 function startLink({ secrets, subscriptions }: vscode.ExtensionContext) {
     let link: Link | undefined;
+    let restarts = 0;
     const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right);
 
     function show(isConnected: boolean) {
@@ -112,7 +150,10 @@ function startLink({ secrets, subscriptions }: vscode.ExtensionContext) {
         status.show();
     }
     async function restart() {
+        const turn = ++restarts;
         const saved = readCode((await secrets.get(SECRET)) ?? '');
+        // It was changed or deleted in the meantime.
+        if (turn !== restarts) return;
         link?.dispose();
         link = undefined;
         if (!saved) return status.hide();
@@ -125,6 +166,7 @@ function startLink({ secrets, subscriptions }: vscode.ExtensionContext) {
             isFocused: () => vscode.window.state.focused,
             onChange: isConnected => link === mine && show(isConnected),
             type: typeIntoFile,
+            read: readOpenFile,
         });
         link = mine;
     }
@@ -152,7 +194,7 @@ function startLink({ secrets, subscriptions }: vscode.ExtensionContext) {
         // Also when another window has changed it.
         secrets.onDidChange(({ key }) => key === SECRET && restart()),
         vscode.window.onDidChangeWindowState(({ focused }) => focused && link?.focus()),
-        { dispose: () => link?.dispose() }
+        { dispose: () => (restarts++, link?.dispose()) }
     );
     void restart();
 }

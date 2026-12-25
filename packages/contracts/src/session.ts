@@ -8,6 +8,8 @@ export const Answer = Schema.Struct({
     question: Schema.String,
     text: Schema.String,
     done: Schema.Boolean,
+    /** Which version of the file in VS Code the AI knew. Missing when it knew none. */
+    fileVersion: Schema.optionalKey(Schema.String),
 });
 export type Answer = typeof Answer.Type;
 
