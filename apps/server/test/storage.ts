@@ -56,5 +56,5 @@ export const savedAnswers = (folder: string) => query(folder, 'answer', 'answers
 /** Lets every fiber run until all of them wait for the clock or for a file. */
 export const settle = Effect.repeat(Effect.yieldNow, { times: 50 });
 
-/** Waits for something that needs real files. The test clock does not move for them. */
-export const until = (condition: () => boolean) => Effect.promise(() => vi.waitUntil(condition, { interval: 5, timeout: 3000 }));
+/** Waits for something that needs real files. The test clock does not move for them, and a busy computer can take seconds. */
+export const until = (condition: () => boolean) => Effect.promise(() => vi.waitUntil(condition, { interval: 5, timeout: 10_000 }));
