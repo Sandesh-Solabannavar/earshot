@@ -3,6 +3,7 @@ import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Fiber from 'effect/Fiber';
 import { ServerConfig } from './config.ts';
+import * as Editors from './editors/Editors.ts';
 import { makeReport } from './logSummary.ts';
 import { parentPort } from './parentPort.ts';
 import * as Providers from './provider/Providers.ts';
@@ -26,8 +27,9 @@ export const eraseAll = Effect.gen(function* () {
     const soundTest = yield* SoundTest.SoundTest;
     const localSpeech = yield* LocalSpeech.LocalSpeech;
     const summary = yield* Summary.Summary;
+    const editors = yield* Editors.Editors;
     // First, because sessions and providers write files. Together, because the desktop waits only 3 s for all of it.
-    const erasing = yield* Effect.all([session.stop, providers.stop, soundTest.stop, summary.stop, localSpeech.stop], {
+    const erasing = yield* Effect.all([session.stop, providers.stop, soundTest.stop, summary.stop, localSpeech.stop, editors.stop], {
         concurrency: 'unbounded',
     }).pipe(
         Effect.andThen(history.eraseAll),
@@ -56,6 +58,7 @@ export const layer = Api.toLayer(
         const soundTest = yield* SoundTest.SoundTest;
         const localSpeech = yield* LocalSpeech.LocalSpeech;
         const summary = yield* Summary.Summary;
+        const editors = yield* Editors.Editors;
         const { configDir } = yield* ServerConfig;
         return {
             'providers.list': () => providers.list,
@@ -78,6 +81,10 @@ export const layer = Api.toLayer(
             'session.callAudio': ({ pcm }) => callAudio.receive(pcm),
             'session.events': () => session.events,
             'sound.test': () => soundTest.run,
+            'editors.state': () => editors.state,
+            'editors.pair': () => editors.pair,
+            'editors.remove': ({ id }) => editors.remove(id),
+            'editors.type': ({ code }) => editors.type(code),
             'speech.model': () => localSpeech.model,
             'speech.download': () => localSpeech.download,
             'speech.remove': () => localSpeech.remove,

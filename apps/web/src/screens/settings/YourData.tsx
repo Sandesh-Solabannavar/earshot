@@ -229,7 +229,7 @@ export function YourData({
                     label="Restore default settings"
                     hint="Past calls and your key stay"
                     action="Restore"
-                    question="This resets the pages General and Shortcuts, what is listened to, the speech language and the kind of call, and empties About you, the notes for each kind of call and the text for screenshots. The full text of calls is not saved any more. Past calls and your keys stay, and so do the provider, the models and the speech service."
+                    question="This resets the pages General and Shortcuts, what is listened to, the speech language and the kind of call, and empties About you, the notes for each kind of call and the text for screenshots. The full text of calls is not saved any more, and VS Code on other computers cannot connect. Past calls and your keys stay, and so do the provider, the models and the speech service."
                     done="The default settings are back."
                     onConfirm={async () => {
                         const isRestored = await restoreDefaults();

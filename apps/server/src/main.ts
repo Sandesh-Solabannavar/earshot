@@ -9,6 +9,7 @@ import * as FiberSet from 'effect/FiberSet';
 import * as Layer from 'effect/Layer';
 import * as Schema from 'effect/Schema';
 import * as ServerConfig from './config.ts';
+import * as Editors from './editors/Editors.ts';
 import * as Handlers from './handlers.ts';
 import * as Http from './http.ts';
 import * as Log from './log.ts';
@@ -36,7 +37,14 @@ const obeyDesktop = Effect.gen(function* () {
     if (!parentPort) return;
     const log = yield* Log.Log;
     const run = yield* FiberSet.makeRuntime<
-        History.History | JsonFile.JsonFiles | LocalSpeech.LocalSpeech | Providers.Providers | Session.Session | SoundTest.SoundTest | Summary.Summary
+        | Editors.Editors
+        | History.History
+        | JsonFile.JsonFiles
+        | LocalSpeech.LocalSpeech
+        | Providers.Providers
+        | Session.Session
+        | SoundTest.SoundTest
+        | Summary.Summary
     >();
     // The desktop gets no answer when it fails, and stops waiting by itself.
     const erase = Effect.catch(Handlers.eraseAll, error => Effect.logError(error.message));
@@ -56,7 +64,7 @@ const HttpServerLive = Layer.unwrap(
 const SystemAudioLive: Layer.Layer<SystemAudio.SystemAudio, never, CallAudio.CallAudio> =
     process.platform === 'win32' ? CallAudio.systemAudio : SystemAudio.layer;
 
-const ServicesLive = Layer.merge(Listener.layer, SoundTest.layer).pipe(
+const ServicesLive = Layer.mergeAll(Listener.layer, SoundTest.layer, Editors.layer).pipe(
     Layer.provide(SystemAudioLive),
     Layer.provideMerge(Layer.merge(CallAudio.layer, LocalSpeech.layer)),
     Layer.provideMerge(Layer.merge(Session.layer, Summary.layer)),

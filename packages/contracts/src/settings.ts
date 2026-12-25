@@ -19,6 +19,7 @@ export const HotkeyAction = Schema.Literals([
     'answerNow',
     'shorter',
     'recap',
+    'typeCode',
     'previousResponse',
     'nextResponse',
     'scrollUp',
@@ -38,6 +39,7 @@ export const DEFAULT_KEYBINDS: Record<HotkeyAction, string> = {
     answerNow: 'Ctrl+Shift+Enter',
     shorter: 'Ctrl+Shift+,',
     recap: 'Ctrl+Shift+.',
+    typeCode: 'Ctrl+Shift+/',
     previousResponse: 'Ctrl+[',
     nextResponse: 'Ctrl+]',
     scrollUp: 'Ctrl+Shift+Up',
@@ -79,6 +81,8 @@ export const Settings = Schema.Struct({
     hideFromTaskbar: Schema.Boolean,
     /** Which sentences are answered. What else is heard waits for the next question, or until the user wants an answer. */
     answerTo: Schema.Literals(['everything', 'questions', 'asked']),
+    /** VS Code on another computer can connect too, with a code. */
+    otherComputers: Schema.Boolean,
     theme: Schema.String,
     keybinds: Schema.Record(HotkeyAction, Schema.String),
 });

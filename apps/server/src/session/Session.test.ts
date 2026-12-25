@@ -13,7 +13,8 @@ import * as Scheduler from 'effect/Scheduler';
 import * as Stream from 'effect/Stream';
 import * as TestClock from 'effect/testing/TestClock';
 import { savedAnswers, savedSessions, settle, storage, until, withFolder } from '../../test/storage.ts';
-import { noSoundTest, noSummary } from '../../test/speech.ts';
+import type { Editors } from '../editors/Editors.ts';
+import { noEditors, noSoundTest, noSummary } from '../../test/speech.ts';
 import { eraseAll } from '../handlers.ts';
 import { type Provider, ProviderError } from '../provider/Provider.ts';
 import * as Providers from '../provider/Providers.ts';
@@ -73,13 +74,13 @@ function makeFake(
     };
 }
 
-type Services = Session.Session | Providers.Providers | SoundTest | Summary | Layer.Success<ReturnType<typeof storage>>;
+type Services = Editors | Session.Session | Providers.Providers | SoundTest | Summary | Layer.Success<ReturnType<typeof storage>>;
 
 const withSession = <A, E>(folder: string, provider: Provider, test: Effect.Effect<A, E, Services>) =>
     test.pipe(
         Effect.provide(
             Session.layer.pipe(
-                Layer.merge(Layer.merge(noSoundTest, noSummary)),
+                Layer.merge(Layer.mergeAll(noEditors, noSoundTest, noSummary)),
                 Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
                 Layer.provideMerge(storage(folder))
             )

@@ -75,7 +75,17 @@ it('handles move, visibility, click-through and erase itself and forwards the ot
     press('Ctrl+M');
     expect(log.splice(0)).toEqual(['hide', 'show', 'click-through']);
 
-    for (const keybind of ['Ctrl+Enter', 'Ctrl+Shift+Enter', 'Ctrl+[', 'Ctrl+]', 'Ctrl+Shift+Up', 'Ctrl+Shift+Down', 'Ctrl+Shift+,', 'Ctrl+Shift+.'])
+    for (const keybind of [
+        'Ctrl+Enter',
+        'Ctrl+Shift+Enter',
+        'Ctrl+[',
+        'Ctrl+]',
+        'Ctrl+Shift+Up',
+        'Ctrl+Shift+Down',
+        'Ctrl+Shift+,',
+        'Ctrl+Shift+.',
+        'Ctrl+Shift+/',
+    ])
         press(keybind);
     expect(log.splice(0)).toEqual([
         'page: nextStep',
@@ -86,6 +96,7 @@ it('handles move, visibility, click-through and erase itself and forwards the ot
         'page: scrollDown',
         'page: shorter',
         'page: recap',
+        'page: typeCode',
     ]);
 
     press('Ctrl+Shift+E');
@@ -100,9 +111,9 @@ it('outside a call leaves the keys that only a call needs to other programs', ()
     expect([...pressed.keys()].toSorted()).toEqual(idle.toSorted());
     registrations.length = 0;
     hotkeys.setLive(true);
-    expect(pressed.size).toBe(15);
+    expect(pressed.size).toBe(16);
     // A key that is still held would act again if it was registered anew.
-    expect(registrations).toHaveLength(12);
+    expect(registrations).toHaveLength(13);
     expect(registrations).not.toEqual(expect.arrayContaining(['Ctrl+Enter']));
     hotkeys.setLive(false);
     expect([...pressed.keys()].toSorted()).toEqual(idle.toSorted());
@@ -128,7 +139,7 @@ it('in a call all hotkeys stay while the window is hidden, and none comes back w
     const { hotkeys, press, pressed } = setUp();
     press('Ctrl+\\');
     hotkeys.update();
-    expect(pressed.size).toBe(15);
+    expect(pressed.size).toBe(16);
     hotkeys.setPaused(true);
     hotkeys.setLive(false);
     hotkeys.setLive(true);
@@ -149,12 +160,12 @@ it('tells before a call that another program uses the keys of one', async () => 
 it('keeps the other hotkeys when one cannot be registered', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const taken = setUp(keybind => keybind !== 'Ctrl+M');
-    expect(taken.pressed.size).toBe(14);
+    expect(taken.pressed.size).toBe(15);
     const invalid = setUp(keybind => {
         if (keybind === 'Ctrl+M') throw new TypeError('Invalid accelerator');
         return true;
     });
-    expect(invalid.pressed.size).toBe(14);
+    expect(invalid.pressed.size).toBe(15);
     // Each at the start, and again when the call begins.
     expect(warn).toHaveBeenCalledTimes(4);
 });
@@ -174,7 +185,7 @@ it('one press of emergency erase only asks for another one, which has to come wi
     now.mockReturnValue(6000);
     press('Ctrl+Shift+E');
     expect(log.splice(0)).toEqual(['page: emergencyErase', 'page: emergencyErase']);
-    expect(pressed.size).toBe(15);
+    expect(pressed.size).toBe(16);
     // Other keys, or a change of the settings, do not count as an answer.
     press('Ctrl+M');
     hotkeys.setKeybinds(DEFAULT_KEYBINDS);
@@ -219,7 +230,7 @@ it('while a combination is recorded no hotkey works, and afterwards the newest o
     press('Ctrl+Enter');
     press('Ctrl+J');
     expect(log).toEqual(['page: nextStep']);
-    expect(pressed.size).toBe(15);
+    expect(pressed.size).toBe(16);
 });
 
 it('nothing brings the hotkeys back after an emergency erase has begun', () => {

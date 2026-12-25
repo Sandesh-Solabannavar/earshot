@@ -2,7 +2,7 @@
     "name": "earshot-vscode",
     "displayName": "Earshot",
     "version": "0.0.1",
-    "description": "Types code into the open file at a steady pace, so that others can follow it.",
+    "description": "Types code from Earshot or the clipboard into the open file at a steady pace, so that others can follow it.",
     "publisher": "earshot",
     "license": "GPL-3.0",
     "private": true,
@@ -25,6 +25,9 @@
     "extensionKind": [
         "ui"
     ],
+    "activationEvents": [
+        "onStartupFinished"
+    ],
     "capabilities": {
         "untrustedWorkspaces": {
             "supported": true
@@ -33,6 +36,16 @@
     },
     "contributes": {
         "commands": [
+            {
+                "command": "earshot.connect",
+                "title": "Connect to Earshot",
+                "category": "Earshot"
+            },
+            {
+                "command": "earshot.disconnect",
+                "title": "Disconnect from Earshot",
+                "category": "Earshot"
+            },
             {
                 "command": "earshot.typeClipboard",
                 "title": "Type the Text from the Clipboard",
@@ -61,6 +74,12 @@
                     "minimum": 1,
                     "maximum": 100,
                     "description": "How fast the text is typed, in letters per second."
+                },
+                "earshot.address": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "machine",
+                    "description": "Where Earshot is, as the name or the address of its computer. Empty for the addresses from the code. Needed only when Earshot is no longer found."
                 }
             }
         }
@@ -71,6 +90,7 @@
         "typecheck": "tsc --noEmit"
     },
     "devDependencies": {
+        "@earshot/contracts": "0.0.0",
         "@types/vscode": "1.100.0"
     }
 }

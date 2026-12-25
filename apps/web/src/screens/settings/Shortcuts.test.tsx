@@ -149,7 +149,7 @@ it('Escape while recording leaves the dialog open, and the next one closes it', 
 it('shows all of them in three groups, with the keys as people write them', async () => {
     await open('Shortcuts');
     expect(screen.getAllByRole('heading', { level: 4 }).map(({ textContent }) => textContent)).toEqual(['During a call', 'Window', 'Emergency']);
-    expect(screen.getAllByRole('list').map(({ children }) => children.length)).toEqual([8, 6, 1]);
+    expect(screen.getAllByRole('list').map(({ children }) => children.length)).toEqual([9, 6, 1]);
     expect(button('Recap of the call so far: Ctrl+Shift+.').closest('section')!.textContent).toContain('During a call');
     expect([...button('Scroll the answer up: Ctrl+Shift+Up').querySelectorAll('kbd')].map(({ textContent }) => textContent)).toEqual([
         'Ctrl',

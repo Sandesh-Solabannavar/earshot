@@ -11,6 +11,7 @@ const ACTIONS: Record<HotkeyAction, string> = {
     answerNow: 'Answer now, without waiting for a pause',
     shorter: 'Make the answer shorter',
     recap: 'Recap of the call so far',
+    typeCode: 'Type the code of the answer in VS Code',
     previousResponse: 'Previous answer',
     nextResponse: 'Next answer',
     scrollUp: 'Scroll the answer up',
@@ -25,9 +26,9 @@ const ACTIONS: Record<HotkeyAction, string> = {
 };
 const ACTION_IDS = Object.keys(ACTIONS) as HotkeyAction[];
 const GROUPS: Record<string, readonly HotkeyAction[]> = {
-    'During a call': ACTION_IDS.slice(0, 8),
-    Window: ACTION_IDS.slice(8, 14),
-    Emergency: ACTION_IDS.slice(14),
+    'During a call': ACTION_IDS.slice(0, 9),
+    Window: ACTION_IDS.slice(9, 15),
+    Emergency: ACTION_IDS.slice(15),
 };
 
 const RECORDING = 'Press the new keys, or Escape';

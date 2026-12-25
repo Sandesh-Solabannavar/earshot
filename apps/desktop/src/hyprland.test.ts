@@ -74,6 +74,7 @@ it('converts all default hotkeys to the right Hyprland keys', () => {
         'CTRL + SHIFT + Return',
         'CTRL + SHIFT + comma',
         'CTRL + SHIFT + period',
+        'CTRL + SHIFT + slash',
         'CTRL + bracketleft',
         'CTRL + bracketright',
         'CTRL + SHIFT + Up',

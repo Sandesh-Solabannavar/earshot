@@ -10,6 +10,7 @@ import * as Scheduler from 'effect/Scheduler';
 import * as Stream from 'effect/Stream';
 import * as TestClock from 'effect/testing/TestClock';
 import { beforeEach, vi } from 'vitest';
+import * as Editors from './editors/Editors.ts';
 import * as Log from './log.ts';
 import { noSoundTest } from '../test/speech.ts';
 import { settle, storage, until, withFolder } from '../test/storage.ts';
@@ -65,11 +66,15 @@ const makeFake = (
 const withServer = <A, E>(
     folder: string,
     provider: Provider,
-    test: Effect.Effect<A, E, Session.Session | Summary.Summary | Providers.Providers | SoundTest | Layer.Success<ReturnType<typeof storage>>>
+    test: Effect.Effect<
+        A,
+        E,
+        Editors.Editors | Session.Session | Summary.Summary | Providers.Providers | SoundTest | Layer.Success<ReturnType<typeof storage>>
+    >
 ) =>
     test.pipe(
         Effect.provide(
-            Layer.mergeAll(Session.layer, Summary.layer, noSoundTest).pipe(
+            Layer.mergeAll(Session.layer, Summary.layer, noSoundTest, Layer.effect(Editors.Editors, Editors.make({ port: 0 }))).pipe(
                 Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
                 // It writes in the same folder.
                 Layer.provideMerge(Log.layer),
@@ -82,11 +87,13 @@ const record = {
     ...{ sessionId: '1', createdAt: 1, lastUpdated: 1, profile: null, customPrompt: null, screenAnalysisHistory: [] },
     conversationHistory: [{ timestamp: 1, transcription: 'What is a process?', ai_response: 'A running program.' }],
 };
-type Services = History.History | Session.Session | Summary.Summary | Providers.Providers | Settings.Settings;
+type Services = Editors.Editors | History.History | Session.Session | Summary.Summary | Providers.Providers | Settings.Settings;
 const WRITERS: [string, Effect.Effect<unknown, AppError, Services>][] = [
     ['settings.update', Effect.flatMap(Settings.Settings, settings => settings.update({ profile: 'exam' }))],
     ['settings.setKey', Effect.flatMap(Settings.Settings, settings => settings.setKey('openai', 'sk-made-up'))],
     ['settings.restoreDefaults', Effect.flatMap(Settings.Settings, settings => settings.restoreDefaults)],
+    ['editors.pair', Effect.flatMap(Editors.Editors, editors => editors.pair)],
+    ['editors.remove', Effect.flatMap(Editors.Editors, editors => editors.remove('1'))],
     ['providers.refresh', Effect.flatMap(Providers.Providers, providers => providers.refresh)],
     ['providers.signIn', Effect.flatMap(Providers.Providers, providers => providers.signIn('claude'))],
     ['history.save', Effect.flatMap(History.History, history => history.save(record))],

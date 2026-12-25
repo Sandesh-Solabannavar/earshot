@@ -2,9 +2,9 @@ import type { HotkeyAction, Settings } from '@earshot/contracts';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { closeStill } from '../../capture/screenshot.ts';
-import { ask, recap, shorten } from '../../client.ts';
+import { ask, recap, shorten, typeInEditor } from '../../client.ts';
 import { makePressFilter } from '../../keybind.ts';
-import { useStore } from '../../store.ts';
+import { setState, useStore } from '../../store.ts';
 import { answerIndex, type CardEvent, cardAfter, type CardState } from '../../view.ts';
 import { Bar } from './Bar.tsx';
 import { Card } from './Card.tsx';
@@ -56,6 +56,17 @@ export function Live({ settings, isClickThrough, isEraseAsked }: { settings: Set
     const askShorter = () => canAsk && answer && void shorten(answer.id);
     const askRecap = () => canAsk && void recap();
 
+    /** Types only what the user sees. An answer can also have a command to install something, or an example, which are shorter. */
+    function typeCode() {
+        // As with the button that copies the code.
+        const codes = Array.from(content.current?.querySelectorAll('pre') ?? [], ({ textContent }) => textContent.replace(/\n$/, ''));
+        const [code] = codes.toSorted((a, b) => b.length - a.length);
+        if (!isCardShown || !answer) setState({ error: 'Open the answer with the code, then press the keys again.' });
+        else if (!answer.done) setState({ error: 'The answer is not finished yet. Press the keys again when it is.' });
+        else if (!code) setState({ error: 'This answer has no code to type.' });
+        else void typeInEditor(code);
+    }
+
     const onChange = useEffectEvent(change);
     useEffect(() => {
         if (newest) onChange(newest.kind === 'aside' ? 'aside' : 'arrived');
@@ -70,6 +81,7 @@ export function Live({ settings, isClickThrough, isEraseAsked }: { settings: Set
         if (action === 'previousResponse') change('previous');
         if (action === 'nextResponse') change('next');
         if ((action === 'shorter' || action === 'recap') && isNewPress(action)) (action === 'shorter' ? askShorter : askRecap)();
+        if (action === 'typeCode' && isNewPress(action)) typeCode();
         if (action === 'scrollUp') current?.scrollBy(0, current.clientHeight * -0.3);
         if (action === 'scrollDown') current?.scrollBy(0, current.clientHeight * 0.3);
     });

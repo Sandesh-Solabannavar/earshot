@@ -1,5 +1,9 @@
+import { writeCode } from '@earshot/contracts/editorLink';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { activate, typeIntoFile } from './extension.ts';
+import { follow, type Link, pair } from './link.ts';
+
+vi.mock('./link.ts');
 
 /** As much of VS Code as the extension uses, with one open file. */
 const code = await vi.hoisted(async () => {
@@ -73,14 +77,20 @@ const code = await vi.hoisted(async () => {
         onDidChangeActiveTextEditor: on('editor'),
         onDidChangeTextEditorSelection: on('selection'),
         createStatusBarItem() {
-            const item = { text: '', isShown: false, show: () => void (item.isShown = true), dispose: () => void (item.isShown = false) };
+            const hide = () => void (item.isShown = false);
+            const item = { text: '', isShown: false, show: () => void (item.isShown = true), hide, dispose: hide };
             items.push(item);
             return item;
         },
         setStatusBarMessage: vi.fn(),
         showWarningMessage: vi.fn(),
+        showInformationMessage: vi.fn(),
+        showErrorMessage: vi.fn(),
+        showInputBox: vi.fn(),
+        state: { focused: true },
+        onDidChangeWindowState: on('window'),
     };
-    const settings = { lettersPerSecond: 1000 as unknown };
+    const settings: Record<string, unknown> = { lettersPerSecond: 1000 };
     const commands = new Map<string, () => unknown>();
     const executeCommand = vi.fn();
     return { events, items, window, settings, commands, executeCommand, openFile, Position, Range, Selection, clipboard: { text: '' } };
@@ -91,12 +101,12 @@ vi.mock('vscode', () => ({
     Range: code.Range,
     Selection: code.Selection,
     ThemeColor: class {},
-    StatusBarAlignment: { Left: 1 },
+    StatusBarAlignment: { Left: 1, Right: 2 },
     TextEditorSelectionChangeKind: { Keyboard: 1, Mouse: 2, Command: 3 },
     window: code.window,
     workspace: {
         onDidChangeTextDocument: (listener: (event: unknown) => void) => on('change', listener),
-        getConfiguration: () => ({ get: () => code.settings.lettersPerSecond }),
+        getConfiguration: () => ({ get: (name: string) => code.settings[name] }),
     },
     commands: {
         executeCommand: code.executeCommand,
@@ -119,11 +129,36 @@ const openFile = (text = '', line = 0, character = 0, eol?: string) => code.open
 const typed = (file: ReturnType<typeof openFile>, letters: number) =>
     vi.waitFor(() => expect(file.document.text.length).toBeGreaterThanOrEqual(letters), { interval: 1 });
 const LONG = 'x'.repeat(2000);
+/** The status of the typing. The first item is that of the connection. */
+const typingItems = () => code.items.slice(1);
+
+const secrets = {
+    saved: undefined as string | undefined,
+    get: async () => secrets.saved,
+    async store(key: string, value: string) {
+        secrets.saved = value;
+        code.events.emit('secret', { key });
+    },
+    async delete(key: string) {
+        secrets.saved = undefined;
+        code.events.emit('secret', { key });
+    },
+    onDidChange: (listener: (event: unknown) => void) => on('secret', listener),
+};
+const PAIRING = { id: '0123456789abcdef', key: 'A'.repeat(43), port: 27429, addresses: ['127.0.0.1'] };
+const start = () => activate({ subscriptions, secrets } as unknown as Parameters<typeof activate>[0]);
+/** Of each connection that was begun. */
+const links = () =>
+    vi
+        .mocked(follow)
+        .mock.calls.map(([getPairing, options], index) => ({ getPairing, ...options, link: vi.mocked(follow).mock.results[index]!.value as Link }));
 
 beforeEach(() => {
     code.settings.lettersPerSecond = 1000;
     code.window.activeTextEditor = undefined;
-    activate({ subscriptions } as unknown as Parameters<typeof activate>[0]);
+    secrets.saved = undefined;
+    vi.mocked(follow).mockImplementation(() => ({ focus: vi.fn(), dispose: vi.fn() }));
+    start();
 });
 afterEach(() => {
     subscriptions.splice(0).forEach(({ dispose }) => dispose());
@@ -184,11 +219,11 @@ it('says that an AI is typing as long as it does', async () => {
     const file = openFile();
     const typing = typeIntoFile(LONG);
     await typed(file, 3);
-    expect(code.items).toMatchObject([{ text: expect.stringContaining('AI is typing'), isShown: true }]);
+    expect(typingItems()).toMatchObject([{ text: expect.stringContaining('AI is typing'), isShown: true }]);
     expect(code.executeCommand).toHaveBeenLastCalledWith('setContext', 'earshot.isTyping', true);
     await run('stopTyping');
     expect(await typing).toBe('stopped');
-    expect(code.items[0]!.isShown).toBe(false);
+    expect(typingItems()[0]!.isShown).toBe(false);
     expect(code.executeCommand).toHaveBeenLastCalledWith('setContext', 'earshot.isTyping', false);
 });
 
@@ -265,4 +300,61 @@ it('types the clipboard, and says why when it does not', async () => {
     await run('typeClipboard');
     expect(code.window.showWarningMessage).toHaveBeenLastCalledWith(expect.stringContaining('clipboard is empty'));
     expect(code.window.showWarningMessage).toHaveBeenCalledTimes(2);
+});
+
+it('connects with the code, keeps the pairing, and shows whether Earshot is there', async () => {
+    expect(follow).not.toHaveBeenCalled();
+    expect(code.items[0]!.isShown).toBe(false);
+    code.window.showInputBox.mockResolvedValue('the code');
+    vi.mocked(pair).mockResolvedValue(PAIRING);
+    await run('connect');
+    // Nobody should read it on a shared screen.
+    expect(code.window.showInputBox).toHaveBeenCalledWith(expect.objectContaining({ password: true }));
+    expect(pair).toHaveBeenCalledExactlyOnceWith('the code');
+    expect(secrets.saved).toBe(writeCode(PAIRING));
+    await vi.waitFor(() => expect(links()).toHaveLength(1));
+    const [first] = links();
+    expect(first!.getPairing()).toEqual(PAIRING);
+    expect(code.items[0]).toMatchObject({ text: expect.stringContaining('disconnect'), isShown: true });
+    first!.onChange(true);
+    expect(code.items[0]!.text).toBe('$(plug) Earshot');
+
+    // It types into the open file, as with the clipboard.
+    const file = openFile();
+    expect(await first!.type('abc')).toBe('done');
+    expect(file.document.text).toBe('abc');
+
+    code.events.emit('window', { focused: false });
+    expect(first!.link.focus).not.toHaveBeenCalled();
+    code.events.emit('window', { focused: true });
+    expect(first!.link.focus).toHaveBeenCalledOnce();
+
+    await run('disconnect');
+    await vi.waitFor(() => expect(first!.link.dispose).toHaveBeenCalled());
+    expect(secrets.saved).toBeUndefined();
+    expect(code.items[0]!.isShown).toBe(false);
+});
+
+it('connects by itself in a new window, and to another address when the settings have one', async () => {
+    secrets.saved = writeCode(PAIRING);
+    start();
+    await vi.waitFor(() => expect(links()).toHaveLength(1));
+    const [{ getPairing }] = links() as [ReturnType<typeof links>[0]];
+    code.settings.address = ' my-pc ';
+    expect(getPairing()).toEqual({ ...PAIRING, addresses: ['my-pc'] });
+    code.settings.address = 'http://my-pc';
+    expect(getPairing()).toEqual(PAIRING);
+    delete code.settings.address;
+});
+
+it('keeps the old pairing when a new code does not work, and says why', async () => {
+    secrets.saved = 'old';
+    code.window.showInputBox.mockResolvedValue(undefined);
+    await run('connect');
+    expect(pair).not.toHaveBeenCalled();
+    code.window.showInputBox.mockResolvedValue('wrong');
+    vi.mocked(pair).mockRejectedValue(new Error('Get a new one.'));
+    await run('connect');
+    expect(code.window.showErrorMessage).toHaveBeenCalledExactlyOnceWith('Get a new one.');
+    expect(secrets.saved).toBe('old');
 });

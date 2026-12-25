@@ -1,3 +1,4 @@
+export * from './editors.ts';
 export * from './history.ts';
 export * from './log.ts';
 export * from './provider.ts';

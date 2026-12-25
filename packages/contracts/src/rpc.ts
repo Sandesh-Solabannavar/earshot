@@ -1,6 +1,7 @@
 import * as Schema from 'effect/Schema';
 import * as Rpc from 'effect/rpc/Rpc';
 import * as RpcGroup from 'effect/rpc/RpcGroup';
+import { EditorState } from './editors.ts';
 import { SearchHit, SessionRecord, SessionSummary } from './history.ts';
 import { ModelChoice, ProviderId, ProviderInfo, Usage } from './provider.ts';
 import { SessionEvent, SoundTest } from './session.ts';
@@ -48,6 +49,13 @@ export const Api = RpcGroup.make(
     Rpc.make('session.events', { success: SessionEvent, error, stream: true }),
     /** Listens for a few seconds without a session, and ends by itself. The page sends the sound as in a session. */
     Rpc.make('sound.test', { success: SoundTest, error, stream: true }),
+    /** Of the connection to VS Code. Begins with the current state. */
+    Rpc.make('editors.state', { success: EditorState, error, stream: true }),
+    /** Gives a code with which one VS Code can connect, once. Whoever has it can connect. */
+    Rpc.make('editors.pair', { success: Schema.String, error }),
+    Rpc.make('editors.remove', { payload: { id: Schema.String }, error }),
+    /** Types into the open file of VS Code, and ends when that is done or was stopped there. */
+    Rpc.make('editors.type', { payload: { code: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)) }, error }),
     /** Of the speech model on this computer. Begins with the current state. */
     Rpc.make('speech.model', { success: SpeechModel, error, stream: true }),
     /** Only begins it. */

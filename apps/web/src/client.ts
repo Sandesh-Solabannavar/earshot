@@ -47,10 +47,11 @@ export function connect(token: string) {
             showSettings(settings);
             // The server has just started.
             if (providers.some(({ state }) => state === 'checking')) void waitForCheck();
-            yield* Effect.raceFirst(
+            yield* Effect.raceAllFirst([
                 Stream.runForEach(connected['session.events'](), event => Effect.sync(() => receive(event))),
-                Stream.runForEach(connected['speech.model'](), speechModel => Effect.sync(() => setState({ speechModel })))
-            );
+                Stream.runForEach(connected['speech.model'](), speechModel => Effect.sync(() => setState({ speechModel }))),
+                Stream.runForEach(connected['editors.state'](), editors => Effect.sync(() => setState({ editors }))),
+            ]);
         });
         yield* load.pipe(
             // The streams end only with the connection.
@@ -173,6 +174,16 @@ export const setKey = (provider: SpeechService, key: string) => changeSettings(c
 export const downloadSpeechModel = () => call(client => client['speech.download']());
 /** Also stops a download. */
 export const removeSpeechModel = () => call(client => client['speech.remove']());
+
+/** Gives a new code for VS Code, or undefined when it failed. */
+export async function pairEditor(): Promise<string | undefined> {
+    let code: string | undefined;
+    await call(client => Effect.map(client['editors.pair'](), text => void (code = text)));
+    return code;
+}
+export const removeEditor = (id: string) => call(client => client['editors.remove']({ id }));
+/** Returns when all of it is typed, or when that was stopped in VS Code. */
+export const typeInEditor = (code: string) => call(client => client['editors.type']({ code }));
 
 /** What is known stays while it is read again. */
 export async function loadHistory(): Promise<void> {

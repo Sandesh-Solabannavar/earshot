@@ -1,18 +1,19 @@
 import type { ProviderId, Settings } from '@earshot/contracts';
-import { AudioLines, Keyboard, Lock, MessageSquare, SlidersHorizontal, User, X } from 'lucide-react';
+import { AudioLines, Code, Keyboard, Lock, MessageSquare, SlidersHorizontal, User, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '@/components/ui/dialog.tsx';
 import { eraseAll } from '../../client.ts';
 import { useStore } from '../../store.ts';
 import { Context, type Draft, isUnsaved, type OnDraft } from './Context.tsx';
+import { Editors } from './Editors.tsx';
 import { type Dragged, General, type OnDrag } from './General.tsx';
 import { Listening } from './Listening.tsx';
 import { Providers } from './Providers.tsx';
 import { Shortcuts } from './Shortcuts.tsx';
 import { YourData } from './YourData.tsx';
 
-type SettingsPage = 'general' | 'providers' | 'listening' | 'context' | 'shortcuts' | 'data';
+type SettingsPage = 'general' | 'providers' | 'listening' | 'context' | 'shortcuts' | 'editors' | 'data';
 export interface SettingsTarget {
     readonly page: SettingsPage;
     /** Which one the Providers page shows. */
@@ -25,6 +26,7 @@ const PAGES = [
     { id: 'listening', name: 'Listening', Icon: AudioLines },
     { id: 'context', name: 'Context', Icon: User },
     { id: 'shortcuts', name: 'Shortcuts', Icon: Keyboard },
+    { id: 'editors', name: 'VS Code', Icon: Code },
     { id: 'data', name: 'Your data', Icon: Lock },
 ] as const satisfies ReadonlyArray<{ id: SettingsPage; name: string; Icon: unknown }>;
 
@@ -131,6 +133,7 @@ export function SettingsDialog({
                             {page === 'listening' && <Listening settings={settings} />}
                             {page === 'context' && <Context settings={settings} draft={draft} onDraft={onDraft} />}
                             {page === 'shortcuts' && <Shortcuts keybinds={settings.keybinds} />}
+                            {page === 'editors' && <Editors settings={settings} />}
                             {page === 'data' && <YourData settings={settings} onRestored={() => onDraft(() => ({}))} onErase={erase} />}
                         </fieldset>
                     </div>
