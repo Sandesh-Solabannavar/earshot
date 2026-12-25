@@ -51,4 +51,4 @@ Before a commit, run the tests and the type check, and `npx prettier --write` on
 
 ## Releases
 
-A tag such as `v1.0.0` on `master` runs the tests, builds the app for Windows and Linux and publishes both. Installed apps find the new version by themselves.
+A tag such as `v1.0.0` on `master` runs the tests, builds the app for Windows and Linux and the extension for VS Code, and publishes them. Installed apps find the new version by themselves.

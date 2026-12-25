@@ -62,6 +62,23 @@ jobs:
                   if-no-files-found: error
                   compression-level: 0
                   retention-days: 1
+            # Last, because it downloads the tool that packs it, which must not reach the app.
+            - name: Build the extension for VS Code
+              working-directory: apps/vscode
+              shell: bash
+              env:
+                  VERSION: ${{ inputs.version }}
+              run: |
+                  if [ -n "$VERSION" ]; then npm pkg set "version=${VERSION#v}"; fi
+                  npm run make
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              if: inputs.version
+              with:
+                  name: app-vscode
+                  path: apps/vscode/dist/earshot-vscode.vsix
+                  if-no-files-found: error
+                  compression-level: 0
+                  retention-days: 1
 
     windows:
         name: Tests and app (Windows)
