@@ -21,8 +21,12 @@ const token = randomBytes(32).toString('hex');
 app.commandLine.appendSwitch('password-store', 'basic');
 app.commandLine.appendSwitch('disable-features', 'DbusSecretPortal');
 const isWindows = process.platform === 'win32';
-// The installer gives it to the shortcuts, so that Windows sees them and the window as one app.
-if (isWindows) app.setAppUserModelId('app.earshot');
+if (isWindows) {
+    // The installer gives it to the shortcuts, so that Windows sees them and the window as one app.
+    app.setAppUserModelId('app.earshot');
+    // Otherwise a window that opens behind a maximized one is never drawn, and ignores every click also when it is in front.
+    app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+}
 // There the folder for temporary files belongs to the user alone.
 const profile = makeProfile(isWindows ? tmpdir() : process.env.XDG_RUNTIME_DIR, tmpdir());
 app.setPath('userData', profile);
@@ -130,6 +134,11 @@ async function start() {
         },
         quit: () => app.quit(),
     });
+    // One by one: `on` has a type of its own for each event.
+    window.on('show', hotkeys.update);
+    window.on('hide', hotkeys.update);
+    window.on('minimize', hotkeys.update);
+    window.on('restore', hotkeys.update);
     const updates = startUpdates({
         updater: found?.updater,
         current: app.getVersion(),
@@ -167,6 +176,7 @@ async function start() {
     on('setLive', value => {
         isLive = value === true;
         setLive(isLive);
+        hotkeys.setLive(isLive);
     });
     on('setLiveHeight', height => {
         if (typeof height === 'number') setHeight(height);

@@ -314,17 +314,22 @@ export function startHyprland({
             void sync();
             return true;
         },
-        /** Of the registered ones, those that something else has bound as well. Hyprland then does both. */
+        unregister(keybind: string) {
+            const keys = toHyprlandKeys(keybind);
+            if (keys !== undefined && callbacks.delete(keys)) void sync();
+        },
+        /** Those that something else has bound. Hyprland then does both. */
         async findTaken(keybinds: string[]) {
             await last;
             const binds = await getBinds();
             return keybinds.filter(keybind => {
-                const parts = toHyprlandKeys(keybind)?.split(' + ') ?? [];
+                const keys = toHyprlandKeys(keybind);
+                const parts = keys?.split(' + ') ?? [];
                 const key = parts.pop()?.toLowerCase();
                 const modmask = parts.reduce((mask, part) => mask | MASKS.get(part)!, 0);
                 const same = binds.filter(bind => !bind.submap && bind.modmask === modmask && keyOf(bind)?.toLowerCase() === key);
-                // One is the app's own.
-                return key !== undefined && same.length > 1;
+                const own = keys !== undefined && callbacks.has(keys) ? 1 : 0;
+                return key !== undefined && same.length > own;
             });
         },
         unregisterAll() {

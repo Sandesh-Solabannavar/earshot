@@ -2,10 +2,13 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { DEFAULT_KEYBINDS } from '@earshot/contracts';
 import { startHotkeys } from './hotkeys.ts';
 
-function setUp(register: (keybind: string) => boolean = () => true, findTaken?: (keybinds: string[]) => Promise<string[]>) {
+/** In a call, unless `isLive` is false. */
+function setUp(register: (keybind: string) => boolean = () => true, findTaken?: (keybinds: string[]) => Promise<string[]>, isLive = true) {
     const log: string[] = [];
     const pressed = new Map<string, () => void>();
+    const registrations: string[] = [];
     let isVisible = true;
+    let isMinimized = false;
     let position = [500, 400];
     const taken: string[][] = [];
     const erased = Promise.withResolvers<void>();
@@ -14,13 +17,16 @@ function setUp(register: (keybind: string) => boolean = () => true, findTaken?: 
             register: (keybind, callback) => {
                 if (!register(keybind)) return false;
                 pressed.set(keybind, callback);
+                registrations.push(keybind);
                 return true;
             },
+            unregister: keybind => void pressed.delete(keybind),
             unregisterAll: () => pressed.clear(),
             findTaken,
         },
         window: {
             isVisible: () => isVisible,
+            isMinimized: () => isMinimized,
             hide: () => {
                 isVisible = false;
                 log.push('hide');
@@ -41,8 +47,14 @@ function setUp(register: (keybind: string) => boolean = () => true, findTaken?: 
         },
         quit: () => log.push('quit'),
     });
+    if (isLive) hotkeys.setLive(true);
     const press = (keybind: string) => pressed.get(keybind)?.();
-    return { hotkeys, taken, log, pressed, press, erased, getPosition: () => position };
+    /** As the window does by its own button. */
+    const minimize = (value: boolean) => {
+        isMinimized = value;
+        hotkeys.update();
+    };
+    return { hotkeys, taken, log, pressed, registrations, press, minimize, erased, getPosition: () => position };
 }
 
 afterEach(() => void vi.restoreAllMocks());
@@ -82,6 +94,58 @@ it('handles move, visibility, click-through and erase itself and forwards the ot
     expect(log).toEqual(['hide', 'erase']);
 });
 
+it('outside a call leaves the keys that only a call needs to other programs', () => {
+    const { hotkeys, pressed, registrations } = setUp(undefined, undefined, false);
+    const idle = ['Ctrl+\\', 'Ctrl+Enter', 'Ctrl+Shift+E'];
+    expect([...pressed.keys()].toSorted()).toEqual(idle.toSorted());
+    registrations.length = 0;
+    hotkeys.setLive(true);
+    expect(pressed.size).toBe(15);
+    // A key that is still held would act again if it was registered anew.
+    expect(registrations).toHaveLength(12);
+    expect(registrations).not.toEqual(expect.arrayContaining(['Ctrl+Enter']));
+    hotkeys.setLive(false);
+    expect([...pressed.keys()].toSorted()).toEqual(idle.toSorted());
+    hotkeys.setKeybinds({ ...DEFAULT_KEYBINDS, nextStep: 'Ctrl+J' });
+    expect([...pressed.keys()].toSorted()).toEqual(['Ctrl+J', 'Ctrl+Shift+E', 'Ctrl+\\']);
+});
+
+it('outside a call the keys that start one work only while the window can be seen', () => {
+    const { hotkeys, press, pressed, minimize } = setUp(undefined, undefined, false);
+    press('Ctrl+\\');
+    hotkeys.update();
+    expect([...pressed.keys()].toSorted()).toEqual(['Ctrl+Shift+E', 'Ctrl+\\']);
+    press('Ctrl+\\');
+    hotkeys.update();
+    expect(pressed.has('Ctrl+Enter')).toBe(true);
+    minimize(true);
+    expect(pressed.has('Ctrl+Enter')).toBe(false);
+    minimize(false);
+    expect(pressed.has('Ctrl+Enter')).toBe(true);
+});
+
+it('in a call all hotkeys stay while the window is hidden, and none comes back while a combination is recorded', () => {
+    const { hotkeys, press, pressed } = setUp();
+    press('Ctrl+\\');
+    hotkeys.update();
+    expect(pressed.size).toBe(15);
+    hotkeys.setPaused(true);
+    hotkeys.setLive(false);
+    hotkeys.setLive(true);
+    expect(pressed.size).toBe(0);
+});
+
+it('tells before a call that another program uses the keys of one', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let isFree = false;
+    const { hotkeys, taken, pressed } = setUp(keybind => isFree || keybind !== 'Ctrl+M', undefined, false);
+    await vi.waitFor(() => expect(taken).toEqual([['Ctrl+M']]));
+    isFree = true;
+    hotkeys.setLive(true);
+    await vi.waitFor(() => expect(taken).toEqual([['Ctrl+M'], []]));
+    expect(pressed.has('Ctrl+M')).toBe(true);
+});
+
 it('keeps the other hotkeys when one cannot be registered', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const taken = setUp(keybind => keybind !== 'Ctrl+M');
@@ -91,7 +155,8 @@ it('keeps the other hotkeys when one cannot be registered', () => {
         return true;
     });
     expect(invalid.pressed.size).toBe(14);
-    expect(warn).toHaveBeenCalledTimes(2);
+    // Each at the start, and again when the call begins.
+    expect(warn).toHaveBeenCalledTimes(4);
 });
 
 it('keys that the user has given to something else before the shortcut for an answer existed stay there', () => {
@@ -182,7 +247,8 @@ it('also tells the taken ones that register does not refuse, but not from a chec
     const checks: ((keybinds: string[]) => void)[] = [];
     const { hotkeys, taken } = setUp(
         keybind => keybind !== 'Ctrl+M',
-        () => new Promise(resolve => checks.push(resolve))
+        () => new Promise(resolve => checks.push(resolve)),
+        false
     );
     hotkeys.setPaused(true);
     checks[0]!(['Ctrl+Up']);

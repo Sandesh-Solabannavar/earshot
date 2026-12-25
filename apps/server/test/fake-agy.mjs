@@ -90,6 +90,10 @@ function serve() {
             if (padding) chunk('');
             return end('end_turn');
         }
+        if (text.startsWith('bare ')) {
+            chunk(`\n⚠ ${text.slice(5)}\n`);
+            return end('end_turn');
+        }
         if (text.includes('warning')) {
             for (const piece of ['one', '\n⚠ Careful\n', 'two']) chunk(piece);
             return end('end_turn');

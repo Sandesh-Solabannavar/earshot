@@ -251,6 +251,11 @@ it.live('a quota error becomes usageLimit', () =>
         }
         const bare = yield* errorOf(session, 'notice RESOURCE_EXHAUSTED secret words');
         assert.deepStrictEqual([bare.kind, bare.message], ['usageLimit', 'Antigravity has reached its usage limit. Try again later.']);
+        const alone = yield* errorOf(session, 'bare Individual quota reached. Please upgrade your subscription. Resets in 108h59m48s.');
+        assert.deepStrictEqual(
+            [alone.kind, alone.message],
+            ['usageLimit', 'Antigravity: Individual quota reached. Please upgrade your subscription. Resets in 108h59m48s.']
+        );
         const long = yield* errorOf(session, `notice Error 429, Message: ${'long '.repeat(200)}, Status: RESOURCE_EXHAUSTED`);
         assert.isAtMost(long.message.length, 'Antigravity: '.length + 300);
         yield* answersNext(session);
