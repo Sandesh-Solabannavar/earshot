@@ -1,4 +1,7 @@
-// What `npm run log` prints: the calls in the log, how long they made the user wait, and what went wrong.
+// The problem report in Settings, which `npm run log` prints too: the calls in the log, how long they made the user wait, and what
+// went wrong.
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
 
@@ -17,6 +20,7 @@ type Line = typeof Line.Type;
 const parseLine = Schema.decodeUnknownOption(Schema.fromJsonString(Line));
 
 const SERVICES: Record<string, string> = { local: 'this computer', openai: 'OpenAI', groq: 'Groq' };
+const SYSTEMS: Record<string, string> = { win32: 'Windows', linux: 'Linux' };
 const FINE = ['answered', 'cancelled', 'interrupted', 'text', 'empty'];
 
 /** What went wrong, or undefined when nothing did. */
@@ -144,4 +148,22 @@ export function describeLog(content: string, since: number): string {
     if (recent.length === 0) return 'The log has nothing from this time.';
     const calls = recent.filter(({ event }) => event === 'callStart').length;
     return [...output, '', `All together: calls ${calls}, problems (marked with !) ${problems}`, ...describeDelays(recent)].join('\n');
+}
+
+/** Of the last days, from the log in the folder of the app. */
+export function makeReport(configDir: string, days: number, now: number): string {
+    const content = ['old.jsonl', 'new.jsonl']
+        .map(name => {
+            try {
+                return readFileSync(join(configDir, 'log', name), 'utf8');
+            } catch {
+                // There is no older one yet, or no log at all.
+                return '';
+            }
+        })
+        .join('');
+    const start = content.split('\n').findLast(line => line.includes('"event":"start"'));
+    const { version, platform = '', arch } = Option.getOrElse(parseLine(start ?? ''), (): Partial<Line> => ({}));
+    const app = version ? `Earshot ${version} on ${SYSTEMS[platform] ?? platform} (${arch})` : 'Earshot';
+    return `${app}, the last ${days === 1 ? 'day' : `${days} days`}\n\n${describeLog(content, now - days * 24 * 60 * 60 * 1000)}`;
 }

@@ -1,9 +1,12 @@
 import type { Settings } from '@earshot/contracts';
+import { Check, Copy } from 'lucide-react';
 import { type ReactNode, useId, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { Button } from '@/components/ui/button.tsx';
 import { Switch } from '@/components/ui/switch.tsx';
-import { deleteHistory, restoreDefaults } from '../../client.ts';
+import { cn } from '@/utils/tailwind';
+import { deleteHistory, getReport, restoreDefaults } from '../../client.ts';
+import { useCopy } from '../../Copy.tsx';
 import { Keys } from '../../Keys.tsx';
 import { Page, Row, save } from './rows.tsx';
 
@@ -135,6 +138,75 @@ function FullTextRow({ isOn }: { isOn: boolean }) {
     );
 }
 
+/** Outside the component, or each render would take the focus again. */
+const focus = (element: HTMLElement | null) => element?.focus();
+
+/** Shows the report before it can be copied, so that nobody passes on what they have not seen. */
+function ReportRow() {
+    const [report, setReport] = useState<string>();
+    const [isLoading, setLoading] = useState(false);
+    const { copied, copy } = useCopy();
+    const trigger = useRef<HTMLButtonElement>(null);
+    const label = 'Problem report';
+
+    async function show() {
+        setLoading(true);
+        setReport(await getReport());
+        setLoading(false);
+    }
+    function close() {
+        flushSync(() => setReport(undefined));
+        trigger.current!.focus();
+    }
+
+    if (report === undefined)
+        return (
+            <Row label={label} hint="Errors and delays of the last 7 days, to send to somebody who can help. No words from your calls.">
+                <Button
+                    ref={trigger}
+                    variant="secondary"
+                    size="sm"
+                    className="aria-disabled:opacity-50"
+                    aria-label="Show the problem report"
+                    // Not `disabled`, which would take the focus away.
+                    aria-disabled={isLoading}
+                    onClick={() => !isLoading && show()}
+                >
+                    Show
+                </Button>
+            </Row>
+        );
+    return (
+        <div>
+            <Row label={label} hint="This is all of it. Earshot does not send it, you decide where to paste it.">
+                <Button variant="secondary" size="sm" aria-label="Close the problem report" onClick={close}>
+                    Close
+                </Button>
+                <Button
+                    variant={copied ? 'secondary' : 'default'}
+                    size="sm"
+                    className={cn(copied?.worked && 'text-ok', copied?.worked === false && 'text-destructive')}
+                    aria-live="polite"
+                    onClick={() => copy(report)}
+                >
+                    {copied?.worked ? <Check /> : <Copy />}
+                    {copied ? (copied.worked ? 'Copied' : 'Not copied') : 'Copy'}
+                </Button>
+            </Row>
+            <pre
+                ref={focus}
+                // It scrolls, also by keyboard.
+                tabIndex={0}
+                role="region"
+                aria-label={label}
+                className="mb-3 max-h-65 overflow-y-auto rounded-lg bg-well px-3.5 py-3 font-mono text-[12.5px] leading-relaxed wrap-anywhere whitespace-pre-wrap text-soft"
+            >
+                {report}
+            </pre>
+        </div>
+    );
+}
+
 export function YourData({
     settings: { fullText, keybinds },
     onRestored,
@@ -152,6 +224,7 @@ export function YourData({
         >
             <div className="mt-3">
                 <FullTextRow isOn={fullText} />
+                <ReportRow />
                 <ConfirmRow
                     label="Restore default settings"
                     hint="Past calls and your key stay"

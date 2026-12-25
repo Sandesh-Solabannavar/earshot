@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -193,6 +193,20 @@ layer(TestServer, { excludeTestServices: true })('http', it => {
             assert.deepStrictEqual(receivedIds, []);
             yield* client['history.get']({ id: '1700000000000' });
             assert.deepStrictEqual(receivedIds, ['1700000000000']);
+        }).pipe(Effect.provide(Layer.unwrap(Effect.map(origin, base => connection(`/ws?token=${TOKEN}`, { origin: base })))))
+    );
+
+    it.effect('gives the problem report of the last 7 days', () =>
+        Effect.gen(function* () {
+            const start = (days: number, version: string) =>
+                `${JSON.stringify({ time: new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString(), event: 'start', version, platform: 'linux', arch: 'x64' })}\n`;
+            mkdirSync(join(folder, 'log'));
+            writeFileSync(join(folder, 'log', 'new.jsonl'), start(8, '1.0.0') + start(6, '1.0.1'));
+            const client = yield* RpcClient.make(Api);
+            const report = yield* client['log.report']();
+            assert.match(report, /^Earshot 1\.0\.1 on Linux \(x64\), the last 7 days\n\n/);
+            assert.include(report, 'Earshot 1.0.1 started');
+            assert.notInclude(report, '1.0.0');
         }).pipe(Effect.provide(Layer.unwrap(Effect.map(origin, base => connection(`/ws?token=${TOKEN}`, { origin: base })))))
     );
 

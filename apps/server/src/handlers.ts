@@ -1,6 +1,9 @@
 import { Api } from '@earshot/contracts';
+import * as Clock from 'effect/Clock';
 import * as Effect from 'effect/Effect';
 import * as Fiber from 'effect/Fiber';
+import { ServerConfig } from './config.ts';
+import { makeReport } from './logSummary.ts';
 import { parentPort } from './parentPort.ts';
 import * as Providers from './provider/Providers.ts';
 import { SCREENSHOT_PROMPT } from './session/prompts.ts';
@@ -53,6 +56,7 @@ export const layer = Api.toLayer(
         const soundTest = yield* SoundTest.SoundTest;
         const localSpeech = yield* LocalSpeech.LocalSpeech;
         const summary = yield* Summary.Summary;
+        const { configDir } = yield* ServerConfig;
         return {
             'providers.list': () => providers.list,
             'providers.refresh': () => providers.refresh,
@@ -83,6 +87,7 @@ export const layer = Api.toLayer(
             'history.delete': ({ id }) => history.delete(id),
             'history.summarize': ({ id }) => summary.write(id),
             'history.deleteAll': () => deletePastCalls,
+            'log.report': () => Effect.map(Clock.currentTimeMillis, now => makeReport(configDir, 7, now)),
             'data.eraseAll': () => eraseAll,
         };
     })

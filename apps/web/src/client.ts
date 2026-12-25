@@ -220,6 +220,13 @@ export async function deleteHistory() {
     return isDeleted;
 }
 
+/** Undefined when it failed. */
+export async function getReport(): Promise<string | undefined> {
+    let report: string | undefined;
+    await call(client => Effect.map(client['log.report'](), text => void (report = text)));
+    return report;
+}
+
 export function eraseAll() {
     // The server would stop it too, and that would look like an error.
     cancelSignIn();

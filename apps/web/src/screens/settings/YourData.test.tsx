@@ -3,7 +3,7 @@ import { act, fireEvent, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { button, click, field, open, quit, setUp, tearDown, type } from '../../../test/settings.tsx';
 import { summary } from '../../../test/state.ts';
-import { deleteHistory, eraseAll, restoreDefaults, updateSettings } from '../../client.ts';
+import { deleteHistory, eraseAll, getReport, restoreDefaults, updateSettings } from '../../client.ts';
 import { setState } from '../../store.ts';
 
 vi.mock('../../client.ts');
@@ -117,6 +117,52 @@ it('deletes all data only after confirming, and then quits', async () => {
     expect(quit).not.toHaveBeenCalled();
     await act(async () => erased.resolve(true));
     expect(quit).toHaveBeenCalledOnce();
+});
+
+it('shows the problem report before it can be copied, and copies exactly that', async () => {
+    const text = 'Earshot 1.0.0 on Windows (x64)\n    first words of answer 0.8 s typical';
+    const writeText = vi.fn(async () => {});
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const loaded = Promise.withResolvers<string>();
+    vi.mocked(getReport).mockReturnValueOnce(loaded.promise);
+    await open('Your data');
+    expect(getReport).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: 'Copy' })).toBe(null);
+    await click('Show the problem report');
+    // It is on its way.
+    await click('Show the problem report');
+    await act(async () => loaded.resolve(text));
+    expect(getReport).toHaveBeenCalledOnce();
+    const shown = screen.getByRole('region', { name: 'Problem report' });
+    expect(shown.textContent).toBe(text);
+    expect(document.activeElement).toBe(shown);
+    expect(writeText).not.toHaveBeenCalled();
+    await click('Copy');
+    expect(writeText.mock.calls).toEqual([[text]]);
+    // The focus stays on the button.
+    expect(document.activeElement).toBe(button('Copied'));
+    await click('Close the problem report');
+    expect(screen.queryByRole('region')).toBe(null);
+    expect(document.activeElement).toBe(button('Show the problem report'));
+});
+
+it('says when the report could not be copied', async () => {
+    vi.stubGlobal('navigator', { clipboard: { writeText: () => Promise.reject(new Error('Refused.')) } });
+    vi.mocked(getReport).mockResolvedValueOnce('A report.');
+    await open('Your data');
+    await click('Show the problem report');
+    await click('Copy');
+    expect(button('Not copied')).toBeTruthy();
+});
+
+it('can be asked for the report again after it failed, and shows why it did', async () => {
+    vi.mocked(getReport).mockImplementationOnce(async () => void setState({ error: 'There is no connection to the server. Try again.' }));
+    vi.mocked(getReport).mockResolvedValueOnce('A report.');
+    await open('Your data');
+    await click('Show the problem report');
+    expect(screen.getByRole('alert').textContent).toMatch(/no connection/);
+    await click('Show the problem report');
+    expect(screen.getByText('A report.')).toBeTruthy();
 });
 
 it.each(['while everything is deleted', 'afterwards'])('%s nothing can be changed on any page, and the dialog stays', async when => {
