@@ -325,5 +325,5 @@ it.effect.each(WRITERS.slice(-3))(
             }
         }),
     // On Windows each of the 60 erases starts two programs.
-    20_000
+    60_000
 );
