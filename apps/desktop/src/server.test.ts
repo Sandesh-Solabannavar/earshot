@@ -65,6 +65,16 @@ it('restarts once after an unexpected exit, then reports it as gone', () => {
     expect(servers).toHaveLength(2);
 });
 
+it('hands messages to the server that runs, and says when there is none', () => {
+    const { server, servers } = start();
+    const message = { type: 'log', time: 1, entry: { event: 'pageBack' } } as const;
+    servers[0].exit();
+    expect(server.post(message)).toBe(true);
+    expect(servers.map(({ received }) => received)).toEqual([[], [message]]);
+    servers[1].exit();
+    expect(server.post(message)).toBe(false);
+});
+
 it('does not restart after stop()', async () => {
     const { server, servers, onGone } = start();
     const stopped = server.stop();

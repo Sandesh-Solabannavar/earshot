@@ -10,6 +10,7 @@ import * as Scheduler from 'effect/Scheduler';
 import * as Stream from 'effect/Stream';
 import * as TestClock from 'effect/testing/TestClock';
 import { beforeEach, vi } from 'vitest';
+import * as Log from './log.ts';
 import { noSoundTest } from '../test/speech.ts';
 import { settle, storage, until, withFolder } from '../test/storage.ts';
 import type { Provider } from './provider/Provider.ts';
@@ -70,6 +71,8 @@ const withServer = <A, E>(
         Effect.provide(
             Layer.mergeAll(Session.layer, Summary.layer, noSoundTest).pipe(
                 Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
+                // It writes in the same folder.
+                Layer.provideMerge(Log.layer),
                 Layer.provideMerge(storage(folder))
             )
         )
@@ -133,6 +136,28 @@ it.effect.each(WRITERS)('%s cannot bring files back: before, during and after an
             })
         )
     )()
+);
+
+it.effect(
+    'an erase deletes the log, and nothing that happens later brings it back',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            yield* withServer(
+                folder,
+                makeFake(folder),
+                Effect.gen(function* () {
+                    const log = yield* Log.Log;
+                    log({ event: 'pageBack' });
+                    assert.include(listOf(folder), 'log');
+                    yield* eraseAll;
+                    log({ event: 'pageBack' });
+                    assert.deepStrictEqual(listOf(folder), []);
+                })
+            );
+            // The end of the app writes an entry too.
+            assert.deepStrictEqual(listOf(folder), []);
+        })
+    )
 );
 
 it.effect(

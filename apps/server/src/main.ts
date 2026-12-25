@@ -3,12 +3,15 @@ import * as NodeFileSystem from '@effect/platform-node/NodeFileSystem';
 import * as NodeHttpServer from '@effect/platform-node/NodeHttpServer';
 import * as NodeRuntime from '@effect/platform-node/NodeRuntime';
 import * as Console from 'effect/Console';
+import { LogMessage } from '@earshot/contracts';
 import * as Effect from 'effect/Effect';
 import * as FiberSet from 'effect/FiberSet';
 import * as Layer from 'effect/Layer';
+import * as Schema from 'effect/Schema';
 import * as ServerConfig from './config.ts';
 import * as Handlers from './handlers.ts';
 import * as Http from './http.ts';
+import * as Log from './log.ts';
 import { parentPort } from './parentPort.ts';
 import * as Providers from './provider/Providers.ts';
 import * as Session from './session/Session.ts';
@@ -28,8 +31,10 @@ const announce = Effect.gen(function* () {
     else yield* Console.log(`http://127.0.0.1:${port}`);
 });
 
+const isLog = Schema.is(LogMessage);
 const obeyDesktop = Effect.gen(function* () {
     if (!parentPort) return;
+    const log = yield* Log.Log;
     const run = yield* FiberSet.makeRuntime<
         History.History | JsonFile.JsonFiles | LocalSpeech.LocalSpeech | Providers.Providers | Session.Session | SoundTest.SoundTest | Summary.Summary
     >();
@@ -38,6 +43,7 @@ const obeyDesktop = Effect.gen(function* () {
     parentPort.on('message', ({ data }) => {
         const type = (data as { type?: unknown } | null)?.type;
         if (type === 'eraseAll') run(erase);
+        if (isLog(data)) log(data.entry, data.time);
         // Windows has no signals. A real one would end this process at once, without the end of the session.
         if (type === 'stop') process.emit('SIGTERM', 'SIGTERM');
     });
@@ -56,6 +62,7 @@ const ServicesLive = Layer.merge(Listener.layer, SoundTest.layer).pipe(
     Layer.provideMerge(Layer.merge(Session.layer, Summary.layer)),
     Layer.provideMerge(Providers.layer),
     Layer.provideMerge(Layer.mergeAll(Settings.layer, History.layer)),
+    Layer.provideMerge(Log.layer),
     Layer.provideMerge(JsonFile.layer),
     Layer.provide(NodeFileSystem.layer)
 );

@@ -8,6 +8,7 @@ import * as Queue from 'effect/Queue';
 import * as Scope from 'effect/Scope';
 import * as Stream from 'effect/Stream';
 import * as TestClock from 'effect/testing/TestClock';
+import { Log, type LogEntry } from '../log.ts';
 import { type Provider, ProviderError } from '../provider/Provider.ts';
 import { type ConversationEvent, makeConversation, type Question } from './conversation.ts';
 
@@ -473,6 +474,44 @@ it.effect('a finished answer allows another restart later', () =>
         assert.deepStrictEqual(events, [...each('one'), ...each('two')]);
         assert.strictEqual(calls.filter(call => call === 'open model').length, 3);
     })
+);
+
+it.effect('the log says how long each answer took and how it ended, without its words', () =>
+    Effect.gen(function* () {
+        const entries: LogEntry[] = [];
+        yield* Effect.gen(function* () {
+            const { ask, say, end, fail, stopAnswer } = yield* start({ hasFallback: true });
+            yield* ask('secret question');
+            yield* wait('900 millis');
+            yield* say('secret');
+            yield* wait('600 millis');
+            yield* say(' answer');
+            yield* end;
+            yield* ask('to stop', { manual: true });
+            yield* stopAnswer;
+            yield* ask('empty', { jpeg: newScreen });
+            yield* end;
+            yield* ask('too much');
+            yield* fail('usageLimit');
+            yield* say('Other answer');
+            yield* end;
+            yield* ask('hangs');
+            yield* wait('30 seconds');
+        }).pipe(Effect.provideService(Log, entry => void entries.push(entry)));
+        const fake = { provider: 'claude', model: 'model' };
+        const other = { provider: 'codex', model: 'other' };
+        const answer = { event: 'answer', kind: 'question', isManual: false, firstMs: null, ms: 0 };
+        assert.deepStrictEqual<unknown>(entries, [
+            { ...answer, ...fake, firstMs: 900, ms: 1500, result: 'answered' },
+            { ...answer, ...fake, isManual: true, result: 'cancelled' },
+            { ...answer, ...fake, kind: 'screen', result: 'empty' },
+            { ...answer, ...fake, result: 'usageLimit' },
+            { event: 'fallback', isOk: true, ...other },
+            { ...answer, ...other, firstMs: 0, result: 'answered' },
+            { ...answer, ...other, ms: 30_000, result: 'silent' },
+            { event: 'restart', isOk: true, ...other },
+        ]);
+    }).pipe(Effect.scoped)
 );
 
 it.effect('usageLimit, toolAttempt and failed are reported and the next question still works', () =>
