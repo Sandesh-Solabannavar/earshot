@@ -15,6 +15,7 @@ import * as TestClock from 'effect/testing/TestClock';
 import { vi } from 'vitest';
 import { isWindows } from '../../test/programs.ts';
 import { settle, storage, until, withFolder } from '../../test/storage.ts';
+import { Log, type LogEntry } from '../log.ts';
 import { JsonFiles } from '../storage/jsonFile.ts';
 import * as LocalSpeech from './LocalSpeech.ts';
 import type { SpeechRequest } from './speechProcess.ts';
@@ -489,6 +490,42 @@ const NOT_READY: [string, (gpu: ReturnType<typeof makeProcess>) => Effect.Effect
     ['it crashes', gpu => gpu.crash],
     ['it hangs', () => TestClock.adjust('3 minutes')],
 ];
+/** What a test wrote in the log. */
+const logged = <A, E, R>(test: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+        const entries: LogEntry[] = [];
+        yield* Effect.provideService(test, Log, entry => void entries.push(entry));
+        return entries;
+    });
+
+it.effect('the log says what speech to text runs on, and when the graphics card fails', () =>
+    Effect.gen(function* () {
+        const entries = yield* logged(
+            withGpu(({ cpu, gpu, transcribe }) =>
+                Effect.gen(function* () {
+                    yield* TestClock.adjust('9 seconds');
+                    yield* gpu.reply(1, 'gpu');
+                    yield* until(() => cpu.kills() === 1);
+                    const hearing = yield* Effect.forkChild(transcribe(new Uint8Array(2)));
+                    yield* until(() => gpu.sent.length === 2);
+                    yield* TestClock.adjust('5 seconds');
+                    yield* until(() => cpu.sent.length === 2);
+                    yield* cpu.reply(1, 'cpu');
+                    yield* until(() => cpu.sent.length === 3);
+                    yield* cpu.reply(2, 'A secret.');
+                    yield* Fiber.join(hearing);
+                })
+            )()
+        );
+        assert.deepStrictEqual(entries, [
+            { event: 'speechStart', device: 'cpu', isCpuOnly: true, ms: 0 },
+            { event: 'speechStart', device: 'gpu', isCpuOnly: false, ms: 9000 },
+            { event: 'speechCardFailed', reason: 'timeout' },
+            { event: 'speechStart', device: 'cpu', isCpuOnly: true, ms: 0 },
+        ]);
+    })
+);
+
 it.effect.each(NOT_READY)('the call stays on the processor when %s', ([, fail]) =>
     withGpu(({ cpu, gpu, hear }) =>
         Effect.gen(function* () {

@@ -1,5 +1,5 @@
 import { fork } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -47,13 +47,27 @@ function erase(configFolder: string) {
     let output = '';
     for (const stream of [server.stdout, server.stderr]) stream?.on('data', data => (output += data));
     server.send({ type: 'eraseAll' });
-    return { folder, messages, output: () => output };
+    return { folder, messages, output: () => output, send: (message: object) => server.send(message) };
 }
 
 it('tells the desktop that everything is erased', async () => {
     const { folder, messages } = erase('config');
     await expect.poll(() => messages, { timeout: 4000 }).toContainEqual({ type: 'erased' });
     expect(readdirSync(folder)).toEqual([]);
+});
+
+it('writes in the log what the window noticed, and when', async () => {
+    // Refused, so that the log goes on.
+    const { folder, output, send } = erase('.');
+    await expect.poll(output, { timeout: 4000 }).toContain('nothing was deleted');
+    send({ type: 'log', time: 0, entry: { event: 'pageGone', reason: 'crashed' } });
+    send({ type: 'log', time: 0, entry: { event: 'pageGone', words: 'not an entry' } });
+    send({ type: 'log', time: 1000, entry: { event: 'pageBack' } });
+    const read = () => (existsSync(join(folder, 'log')) ? readFileSync(join(folder, 'log', 'new.jsonl'), 'utf8') : '');
+    await expect.poll(read, { timeout: 4000 }).toContain('pageBack');
+    expect(read()).toBe(
+        '{"time":"1970-01-01T00:00:00.000Z","event":"pageGone","reason":"crashed"}\n{"time":"1970-01-01T00:00:01.000Z","event":"pageBack"}\n'
+    );
 });
 
 it('says nothing to the desktop when erasing fails', async () => {

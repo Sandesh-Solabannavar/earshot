@@ -22,6 +22,7 @@ import * as Scheduler from 'effect/Scheduler';
 import * as Scope from 'effect/Scope';
 import * as Stream from 'effect/Stream';
 import * as SubscriptionRef from 'effect/SubscriptionRef';
+import { describeUnexpected, Log } from '../log.ts';
 import { STOP_LIMIT } from '../process/lineProcess.ts';
 import type { ProviderError } from '../provider/Provider.ts';
 import * as Providers from '../provider/Providers.ts';
@@ -159,6 +160,7 @@ const make = Effect.gen(function* () {
     const history = yield* History.History;
     const providers = yield* Providers.Providers;
     const { refusal } = yield* JsonFiles;
+    const log = yield* Log;
 
     // Changed without a pause between the check and the change, so that two calls cannot both start one.
     let current: Current | undefined;
@@ -210,11 +212,18 @@ const make = Effect.gen(function* () {
         Effect.forkScoped
     );
 
+    /** Nothing when the call had not begun. */
+    const logEnd = (isError: boolean) =>
+        Effect.map(Clock.currentTimeMillis, now => {
+            if (state.startedAt !== null) log({ event: 'callEnd', ms: now - state.startedAt, answers: state.answers.length, isError });
+        });
+
     /** Ends the session at once for everybody else. The provider is closed in the background. */
     const end = Effect.fn('Session.end')(
         function* (session: Current, reason?: AppError) {
             if (current !== session) return;
             current = undefined;
+            yield* logEnd(reason !== undefined);
             showState({ ...IDLE, message: reason?.message ?? '', isError: reason !== undefined });
             yield* FiberSet.run(closing, Scope.close(session.scope, Exit.void), { startImmediately: true });
             yield* SubscriptionRef.set(running, null);
@@ -250,6 +259,7 @@ const make = Effect.gen(function* () {
     });
 
     const open = Effect.fn('Session.open')(function* (session: Current) {
+        const begun = yield* Clock.currentTimeMillis;
         const saved = yield* settings.get;
         const { defaultModel, fallbackModel, profile, hearNames, fullText, answerTo, audioMode, language, transcriptionProvider, useGraphicsCard } =
             saved;
@@ -374,9 +384,15 @@ const make = Effect.gen(function* () {
             onEvent: handle,
         }).pipe(
             Scope.provide(session.scope),
-            Effect.mapError(({ message }) => new AppError({ message })),
-            // An unexpected exception. It could quote the prompt, so it is dropped.
-            Effect.catchDefect(() => new AppError({ message: `${provider.name} could not start. Try again.` }))
+            Effect.mapError(({ kind, message }) => {
+                log({ event: 'startFailed', reason: kind, provider: id, model });
+                return new AppError({ message });
+            }),
+            // An unexpected exception. It could quote the prompt, so its words are dropped.
+            Effect.catchDefect(defect => {
+                log(describeUnexpected('start', defect));
+                return new AppError({ message: `${provider.name} could not start. Try again.` });
+            })
         );
         const startedAt = yield* Clock.currentTimeMillis;
         yield* Effect.gen(function* () {
@@ -388,6 +404,9 @@ const make = Effect.gen(function* () {
             // It stays until the first question.
             const message = reason ? `${reason} ${FALLBACK_ANSWERS}` : MESSAGES.listening;
             showState({ ...IDLE, status: 'listening', message, startedAt, provider: id, model });
+            const isFallback = reason !== undefined;
+            const ms = startedAt - begun;
+            log({ event: 'callStart', provider: id, model, effort, isFallback, transcriptionProvider, language, audioMode, answerTo, ms });
             const names = hearNames ? namesIn(context) : [];
             yield* SubscriptionRef.set(running, { audioMode, language, transcriptionProvider, useGraphicsCard, answerTo, names });
             yield* Deferred.succeed(session.started, undefined);
@@ -426,7 +445,9 @@ const make = Effect.gen(function* () {
         Effect.withSpan('Session.stop')
     );
     // The server scope closes this one too, and there without a limit.
-    yield* Effect.addFinalizer(() => Effect.suspend(() => (current ? Scope.close(current.scope, Exit.void) : Effect.void)));
+    yield* Effect.addFinalizer(() =>
+        Effect.suspend(() => (current ? Effect.andThen(logEnd(false), Scope.close(current.scope, Exit.void)) : Effect.void))
+    );
 
     const noSession = new AppError({ message: 'No session is running.' });
     const ask: Session['Service']['ask'] = Effect.fn('Session.ask')(function* (question) {

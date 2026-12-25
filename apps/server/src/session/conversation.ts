@@ -6,6 +6,7 @@ import * as Queue from 'effect/Queue';
 import * as Result from 'effect/Result';
 import * as Scope from 'effect/Scope';
 import * as Stream from 'effect/Stream';
+import { describeUnexpected, Log } from '../log.ts';
 import { type Provider, ProviderError, type ProviderSession } from '../provider/Provider.ts';
 
 const TEXT_LIMIT_MS = 30_000;
@@ -62,6 +63,9 @@ interface Turn {
     answer: string;
     /** When the time for more text is over. 0 before the first text. */
     textDeadline: number;
+    readonly startedAt: number;
+    /** When its first text came. */
+    firstTextAt: number | undefined;
     isInterrupting: boolean;
     /** The user wants no more of it. What is there counts as the answer. */
     isStopped: boolean;
@@ -99,6 +103,9 @@ const restartPrompt = (systemPrompt: string, turns: ReadonlyArray<FinishedTurn>)
 /** The session can be asked again after these. */
 const canGoOn = ({ kind }: ProviderError) => kind === 'usageLimit' || kind === 'toolAttempt' || kind === 'failed';
 
+/** For the log. */
+const nameOf = ({ provider, model }: Answerer) => ({ provider: provider.id, model });
+
 const noStart = ({ name }: Provider) => `${name} did not start within 30 seconds. Try again.`;
 const noAnswer = ({ name }: Provider) => `${name} stopped answering. Check your internet connection, then start a new session.`;
 
@@ -111,6 +118,7 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
     }
 ) {
     const { systemPrompt, onEvent } = options;
+    const log = yield* Log;
     let answerer: Answerer = options;
     /** Undefined without one, and after it was tried. */
     let fallback = options.fallback;
@@ -119,8 +127,12 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
     const sessions = yield* Effect.flatMap(Effect.scope, Scope.fork);
 
     let scope = yield* Scope.fork(sessions);
-    /** An unexpected exception. It could quote a question, so it is dropped. */
-    const catchUnexpected = (message: string) => Effect.catchDefect(() => new ProviderError({ kind: 'stopped', message }));
+    /** An unexpected exception. It could quote a question, so its words are dropped. */
+    const catchUnexpected = (message: string) =>
+        Effect.catchDefect(defect => {
+            log(describeUnexpected('ai', defect));
+            return new ProviderError({ kind: 'stopped', message });
+        });
     const open = ({ provider, model, effort }: Answerer, prompt: string, scope: Scope.Scope) =>
         Effect.suspend(() => provider.open({ model, effort, systemPrompt: prompt })).pipe(
             catchUnexpected(`${provider.name} could not start. Try again.`),
@@ -188,6 +200,8 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
             before: unfinished ? textOf(unfinished) : '',
             answer: '',
             textDeadline: 0,
+            startedAt: yield* Clock.currentTimeMillis,
+            firstTextAt: undefined,
             isInterrupting: false,
             isStopped: false,
             error: undefined,
@@ -260,6 +274,7 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
 
         scope = yield* Scope.fork(sessions);
         const opened = yield* Effect.result(open(answerer, restartPrompt(systemPrompt, finished), scope));
+        log({ event: 'restart', isOk: Result.isSuccess(opened), ...nameOf(answerer) });
         if (Result.isFailure(opened)) return yield* stop(opened.failure);
         yield* resume(opened.success, turn);
     });
@@ -269,6 +284,7 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
         yield* onEvent({ type: 'switching' });
         const nextScope = yield* Scope.fork(sessions);
         const opened = yield* Effect.result(open(next, restartPrompt(systemPrompt, finished), nextScope));
+        log({ event: 'fallback', isOk: Result.isSuccess(opened), ...nameOf(next) });
         const unused = Result.isFailure(opened) ? nextScope : scope;
         yield* Effect.forkIn(Scope.close(unused, Exit.void), sessions, { startImmediately: true });
         if (Result.isFailure(opened)) {
@@ -290,7 +306,22 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
         yield* onEvent({ type: 'switched' });
     });
 
+    const logAnswer = (turn: Turn, error: ProviderError | undefined, wasCutShort: boolean, now: number) => {
+        const isSilent = error?.message === noAnswer(answerer.provider);
+        const withoutError = turn.isStopped ? 'cancelled' : wasCutShort ? 'interrupted' : turn.answer.trim() ? 'answered' : 'empty';
+        log({
+            event: 'answer',
+            kind: turn.jpeg ? 'screen' : turn.isAside ? 'aside' : 'question',
+            isManual: turn.manual,
+            firstMs: turn.firstTextAt === undefined ? null : turn.firstTextAt - turn.startedAt,
+            ms: now - turn.startedAt,
+            result: isSilent ? 'silent' : (error?.kind ?? withoutError),
+            ...nameOf(answerer),
+        });
+    };
+
     const finish = Effect.fnUntraced(function* (turn: Turn, error?: ProviderError, wasCutShort = false) {
+        logAnswer(turn, error, wasCutShort, yield* Clock.currentTimeMillis);
         active = undefined;
         // The provider knows this turn, and with it what was said before.
         if (!error && (!wasCutShort || answerer.provider.remembersInterrupted)) forgotten = [];
@@ -338,6 +369,7 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
         if (turn !== active) return;
         if (message.type === 'text') {
             const replaces = turn.before !== '' && turn.answer === '';
+            turn.firstTextAt ??= yield* Clock.currentTimeMillis;
             turn.answer += message.text;
             return yield* onEvent({ type: 'text', text: turn.answer, replaces });
         }

@@ -1,4 +1,6 @@
 import { AppError, NO_NOTES, type SessionEvent, type SettingsPatch } from '@earshot/contracts';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { assert, it } from '@effect/vitest';
 import * as Cause from 'effect/Cause';
 import * as Deferred from 'effect/Deferred';
@@ -13,6 +15,7 @@ import * as TestClock from 'effect/testing/TestClock';
 import { noSoundTest, noSummary, sentence, serve, silence, sound } from '../../test/speech.ts';
 import { settle, storage, until, withFolder } from '../../test/storage.ts';
 import { eraseAll } from '../handlers.ts';
+import * as Log from '../log.ts';
 import type { Provider } from '../provider/Provider.ts';
 import * as Providers from '../provider/Providers.ts';
 import * as Session from '../session/Session.ts';
@@ -76,7 +79,8 @@ const setUp = Effect.fnUntraced(function* (
                 E,
                 Listener.Listener | Session.Session | Providers.Providers | SoundTest | Summary | Layer.Success<ReturnType<typeof storage>>
             >,
-            localSpeech?: LocalSpeech.LocalSpeech['Service']
+            localSpeech?: LocalSpeech.LocalSpeech['Service'],
+            log: typeof Log.layer | Layer.Layer<never> = Layer.empty
         ) =>
             Effect.gen(function* () {
                 const settings = yield* Settings.Settings;
@@ -91,6 +95,7 @@ const setUp = Effect.fnUntraced(function* (
                         Layer.merge(Layer.merge(noSoundTest, noSummary)),
                         Layer.provideMerge(Session.layer),
                         Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
+                        Layer.provideMerge(log),
                         Layer.provideMerge(storage(folder))
                     )
                 )
@@ -150,6 +155,52 @@ it.effect(
                     assert.deepStrictEqual(asked, ['What is a closure?', 'And a promise?']);
                 })
             );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'the log of a call holds its times and results, and no word of it',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { run, start, play, reply, asked, failRecording } = yield* setUp({
+                settings: { audioMode: 'both', customPrompt: 'My name is Quillfeather.' },
+            });
+            const path = join(folder, 'log', 'new.jsonl');
+            yield* run(
+                folder,
+                Effect.gen(function* () {
+                    yield* start;
+                    yield* play(...sentence());
+                    yield* TestClock.adjust('300 millis');
+                    yield* reply(5000, 'What is a marmalade?');
+                    yield* until(() => asked.length === 1);
+                    yield* play(...sentence(5001));
+                    yield* reply(5001, 'Bad key zeppelin', 401);
+                    yield* until(() => readFileSync(path, 'utf8').includes('"key"'));
+                    yield* TestClock.adjust('1 minute');
+                    yield* failRecording('The recorder of Quillfeather broke');
+                    yield* (yield* Session.Session).stop;
+                }),
+                undefined,
+                Log.layer
+            );
+            const text = readFileSync(path, 'utf8');
+            for (const word of ['Quillfeather', 'marmalade', 'zeppelin', 'An answer', 'secret-key', 'recorder']) assert.notInclude(text, word);
+            const entries = text
+                .trim()
+                .split('\n')
+                .map(line => JSON.parse(line) as Record<string, unknown>);
+            const heard = { event: 'sentence', isOwn: false };
+            assert.containSubset(entries, [
+                { event: 'callStart', provider: 'claude', transcriptionProvider: 'openai', audioMode: 'both', isFallback: false },
+                { ...heard, textMs: 300, waitMs: 300, result: 'text' },
+                { event: 'answer', kind: 'question', isManual: false, result: 'answered' },
+                { ...heard, result: 'key' },
+                { event: 'soundFailed', hasBegun: true },
+                { event: 'callEnd', ms: 60_300, answers: 1, isError: false },
+                { event: 'end' },
+            ]);
         }).pipe(Effect.scoped)
     )
 );

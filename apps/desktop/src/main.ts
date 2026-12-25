@@ -6,6 +6,7 @@ import * as Schema from 'effect/Schema';
 import { app, globalShortcut, powerMonitor, screen, shell, utilityProcess } from 'electron';
 import { startHotkeys } from './hotkeys.ts';
 import { startHyprland } from './hyprland.ts';
+import { makeLog } from './log.ts';
 import { clearProfile, makeProfile } from './profile.ts';
 import { startServer, type ForkFunction } from './server.ts';
 import { startSpeech } from './speech.ts';
@@ -32,6 +33,8 @@ const profile = makeProfile(isWindows ? tmpdir() : process.env.XDG_RUNTIME_DIR, 
 app.setPath('userData', profile);
 const isKeybinds = Schema.is(Settings.fields.keybinds);
 
+/** Of the last server that ended. */
+let exitCode = 0;
 const fork: ForkFunction = (port, onMessage, onExit) => {
     // Values from the user's shell must not open the socket to another origin or serve another folder.
     const { ALLOWED_ORIGIN, WEB_DIR, ...env } = process.env;
@@ -49,7 +52,10 @@ const fork: ForkFunction = (port, onMessage, onExit) => {
         if (type === 'speech') startSpeech(child, join(dist, 'speech.cjs'), id, isCpuOnly === true);
         else onMessage(message);
     });
-    child.on('exit', onExit);
+    child.on('exit', code => {
+        exitCode = code;
+        onExit();
+    });
     // child.kill() would not let us choose the signal.
     function kill(signal: 'SIGTERM' | 'SIGKILL') {
         // On Windows every signal ends it at once, before it has ended its session.
@@ -75,6 +81,7 @@ async function start() {
     let isLive = false;
     let isErasing = false;
     const found = findUpdater();
+    const log = makeLog(message => server?.post(message) ?? false);
     app.on('will-quit', event => {
         if (hasStopped) return;
         event.preventDefault();
@@ -98,6 +105,7 @@ async function start() {
             fork,
             onReady: port => showPage(devUrl ?? `http://127.0.0.1:${port}`),
             onGone(willRestart) {
+                log({ event: 'serverGone', code: exitCode, willRestart });
                 if (!willRestart) showGone();
             },
             onErased: () => app.quit(),
@@ -106,9 +114,18 @@ async function start() {
         preload: join(dist, 'preload.cjs'),
         token,
         hyprland,
-        onRestart: () => (server = run()),
+        onRestart() {
+            server = run();
+            log();
+        },
     });
     server = run();
+    log({ event: 'start', version: app.getVersion(), platform: process.platform, arch: process.arch });
+    window.on('unresponsive', () => log({ event: 'pageFrozen' }));
+    window.on('responsive', () => log({ event: 'pageBack' }));
+    app.on('child-process-gone', (_event, { type, reason }) => {
+        if (type === 'GPU' && reason !== 'clean-exit') log({ event: 'drawingGone', reason });
+    });
 
     let taken: string[] = [];
     const hotkeys = startHotkeys({
@@ -163,7 +180,10 @@ async function start() {
     window.webContents.on('did-start-navigation', ({ isMainFrame, isSameDocument }) => {
         if (isMainFrame && !isSameDocument) hotkeys.setPaused(false);
     });
-    window.webContents.on('render-process-gone', () => hotkeys.setPaused(false));
+    window.webContents.on('render-process-gone', (_event, { reason }) => {
+        hotkeys.setPaused(false);
+        if (reason !== 'clean-exit') log({ event: 'pageGone', reason });
+    });
 
     function on(channel: string, handler: (value: unknown) => void) {
         window.webContents.ipc.on(channel, (event, value: unknown) => {

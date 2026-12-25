@@ -1,3 +1,5 @@
+import type { LogMessage } from '@earshot/contracts';
+
 const LIMIT_MS = 3000;
 
 interface ServerProcess {
@@ -36,6 +38,8 @@ export function startServer({
     stop(): Promise<void>;
     /** Only for the emergency erase: afterwards nothing is reported any more, and the app has to quit. */
     eraseAll(): Promise<void>;
+    /** Without a server it does nothing and gives false. */
+    post(message: LogMessage): boolean;
 } {
     // Kept for the restart, so that the open page finds the server again.
     let port = 0;
@@ -103,6 +107,10 @@ export function startServer({
                 else launch();
             }
             await erasing.promise;
+        },
+        post(message) {
+            current?.postMessage(message);
+            return current !== undefined;
         },
     };
 }

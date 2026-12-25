@@ -42,8 +42,11 @@ const PROVIDERS = {
     },
 };
 
-/** The user sees `message`, so it never contains the key or what was said. */
-export class TranscriptionError extends Schema.TaggedError<TranscriptionError>()('TranscriptionError', { message: Schema.String }) {}
+/** The user sees `message`, so it never contains the key or what was said. `reason` is for the log. */
+export class TranscriptionError extends Schema.TaggedError<TranscriptionError>()('TranscriptionError', {
+    message: Schema.String,
+    reason: Schema.Literals(['key', 'noCredit', 'rateLimit', 'refused', 'unreachable', 'timeout', 'unreadable', 'stopped']),
+}) {}
 
 const Transcript = Schema.fromJsonString(
     Schema.Struct({
@@ -77,14 +80,14 @@ export function makeWav(pcm16k: Uint8Array): Uint8Array<ArrayBuffer> {
 }
 
 function httpError(name: string, status: number, body: string, key: string): TranscriptionError {
-    const fail = (message: string) => new TranscriptionError({ message });
+    const fail = (message: string, reason: TranscriptionError['reason']) => new TranscriptionError({ message, reason });
     const error = Option.getOrUndefined(Schema.decodeUnknownOption(ErrorBody)(body))?.error;
-    if (status === 401) return fail(`${name} rejected the API key`);
-    if (error?.code === 'insufficient_quota') return fail(`${name} account has no credit left, check its billing page`);
-    if (status === 429) return fail(`${name} rate limit reached`);
+    if (status === 401) return fail(`${name} rejected the API key`, 'key');
+    if (error?.code === 'insufficient_quota') return fail(`${name} account has no credit left, check its billing page`, 'noCredit');
+    if (status === 429) return fail(`${name} rate limit reached`, 'rateLimit');
     const detail = typeof error?.message === 'string' ? error.message : '';
     // Checked before the cut, which could leave half a key.
-    return fail(`${name} returned HTTP ${status}${detail && !(key && detail.includes(key)) ? `: ${detail.slice(0, 200)}` : ''}`);
+    return fail(`${name} returned HTTP ${status}${detail && !(key && detail.includes(key)) ? `: ${detail.slice(0, 200)}` : ''}`, 'refused');
 }
 
 export const transcribe = (
@@ -101,7 +104,7 @@ export const transcribe = (
     // `fetch` trims the header, so a service quotes the key without the spaces that were stored.
     const key = options.key.trim();
     const code = languageCode(options.language);
-    const tooLong = new TranscriptionError({ message: `${name} took too long to transcribe` });
+    const tooLong = new TranscriptionError({ message: `${name} took too long to transcribe`, reason: 'timeout' });
 
     // Fails only for what is worth a second try: a lost connection, a 5xx answer or names that the service refuses.
     const attempt = (names: ReadonlyArray<string>) =>
@@ -120,7 +123,7 @@ export const transcribe = (
                 return { ok: response.ok, status: response.status, body: await response.text() };
             },
             // The cause is dropped on purpose: it can quote the headers, which hold the key.
-            catch: () => new TranscriptionError({ message: `Could not reach ${name}` }),
+            catch: () => new TranscriptionError({ message: `Could not reach ${name}`, reason: 'unreachable' }),
         }).pipe(
             Effect.filterOrFail(
                 response => response.status < 500 && !(response.status === 400 && names.length > 0),
@@ -135,7 +138,7 @@ export const transcribe = (
         Effect.flatMap(({ ok, status, body }) => {
             if (!ok) return Effect.fail(httpError(name, status, body, key));
             return Schema.decodeUnknownEffect(Transcript)(body).pipe(
-                Effect.mapError(() => new TranscriptionError({ message: `${name} sent an answer that could not be read` })),
+                Effect.mapError(() => new TranscriptionError({ message: `${name} sent an answer that could not be read`, reason: 'unreadable' })),
                 Effect.map(({ text, segments }) =>
                     (segments
                         ? // Whisper invents text for silence and music. These are the cut-offs its own reference code uses.

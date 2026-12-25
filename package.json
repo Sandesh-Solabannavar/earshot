@@ -11,6 +11,7 @@
         "dev:agent": "node scripts/dev-agent.mjs",
         "lint": "echo \"No linting configured\"",
         "check:providers": "node scripts/check-providers.ts",
+        "log": "node scripts/log.ts",
         "typecheck": "npm run typecheck --workspaces",
         "test": "vitest run"
     },

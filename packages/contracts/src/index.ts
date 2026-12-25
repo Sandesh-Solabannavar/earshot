@@ -1,4 +1,5 @@
 export * from './history.ts';
+export * from './log.ts';
 export * from './provider.ts';
 export * from './rpc.ts';
 export * from './session.ts';

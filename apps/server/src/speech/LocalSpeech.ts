@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, open, readdir, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { AppError, languageCode, type SpeechModel, worksOnComputer } from '@earshot/contracts';
+import * as Clock from 'effect/Clock';
 import * as Context from 'effect/Context';
 import * as Deferred from 'effect/Deferred';
 import * as Effect from 'effect/Effect';
@@ -15,6 +16,7 @@ import * as Semaphore from 'effect/Semaphore';
 import type * as Stream from 'effect/Stream';
 import * as SubscriptionRef from 'effect/SubscriptionRef';
 import { ServerConfig } from '../config.ts';
+import { Log } from '../log.ts';
 import { parentPort, type Port } from '../parentPort.ts';
 import { STOP_LIMIT } from '../process/lineProcess.ts';
 import { JsonFiles } from '../storage/jsonFile.ts';
@@ -117,6 +119,7 @@ export const make = ({
     Effect.gen(function* () {
         const { configDir } = yield* ServerConfig;
         const { refusal } = yield* JsonFiles;
+        const log = yield* Log;
         const folder = join(configDir, 'speech');
         const path = join(folder, model.file);
         const downloading = yield* FiberHandle.make<void>();
@@ -229,6 +232,7 @@ export const make = ({
 
         /** Starts a process and loads the model in it. */
         const launch = Effect.fn('LocalSpeech.launch')(function* (isCpuOnly: boolean) {
+            const begun = yield* Clock.currentTimeMillis;
             const isGone = Deferred.makeUnsafe<void>();
             const waiting = new Map<number, (text: string | null) => void>();
             const speech = yield* Effect.acquireRelease(
@@ -263,6 +267,7 @@ export const make = ({
                     Effect.as(Deferred.await(isGone), null)
                 );
             const device = Option.getOrNull(yield* Effect.timeoutOption(request({ model: path }), isCpuOnly ? START_LIMIT : GPU_START_LIMIT));
+            log({ event: 'speechStart', device: device ?? 'none', isCpuOnly, ms: (yield* Clock.currentTimeMillis) - begun });
             if (device === null) {
                 yield* end(speech);
                 return yield* NOT_STARTED;
@@ -309,6 +314,7 @@ export const make = ({
             const hearSafely = Effect.fnUntraced(function* (pcm16k: Uint8Array) {
                 const reply = yield* hear(pcm16k);
                 if (Option.getOrNull(reply) !== null || current.isOnCpu || letGos !== before) return reply;
+                log({ event: 'speechCardFailed', reason: Option.isNone(reply) ? 'timeout' : 'failed' });
                 yield* end(current.speech);
                 const cpu = yield* Effect.option(Scope.provide(launch(true), scope));
                 if (Option.isNone(cpu)) return reply;
@@ -319,12 +325,12 @@ export const make = ({
                 const reply = yield* turn.withPermit(hearSafely(pcm16k));
                 const text = Option.getOrNull(reply);
                 if (text !== null) return text;
-                return yield* new TranscriptionError({
-                    message:
-                        Option.isSome(reply) && (yield* Deferred.isDone(current.isGone))
-                            ? 'Speech recognition stopped unexpectedly. Start a new session.'
-                            : 'This computer took too long to turn speech into text',
-                });
+                const isStopped = Option.isSome(reply) && (yield* Deferred.isDone(current.isGone));
+                return yield* new TranscriptionError(
+                    isStopped
+                        ? { message: 'Speech recognition stopped unexpectedly. Start a new session.', reason: 'stopped' }
+                        : { message: 'This computer took too long to turn speech into text', reason: 'timeout' }
+                );
             });
             return transcribe;
         });

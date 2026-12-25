@@ -9,6 +9,7 @@ import * as Option from 'effect/Option';
 import * as Queue from 'effect/Queue';
 import * as Result from 'effect/Result';
 import * as Stream from 'effect/Stream';
+import { describeUnexpected, Log } from '../log.ts';
 import { atomic, Session, type SessionConfig } from '../session/Session.ts';
 import { Settings } from '../storage/Settings.ts';
 import { LocalSpeech } from './LocalSpeech.ts';
@@ -32,6 +33,8 @@ interface Sentence {
     pcm?: Uint8Array | undefined;
     /** Only when `use` has to know it. */
     readonly goesOn?: Piece['goesOn'] | undefined;
+    /** Only with sound, for the log: when it ended, and whether the user said it. */
+    readonly said?: { readonly endedAt: number; readonly isOwn: boolean };
     /** The text is empty when nothing was understood. */
     readonly use: (text: string, goesOn: boolean) => Effect.Effect<unknown, AppError>;
 }
@@ -58,6 +61,7 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
         const services = { settings, localSpeech: yield* LocalSpeech };
         const session = yield* Session;
         const systemAudio = yield* SystemAudio;
+        const log = yield* Log;
 
         let hearMicrophone: ((pcm: Uint8Array) => void) | undefined;
         let answerNow: (() => void) | undefined;
@@ -81,6 +85,7 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
             Effect.fn('Listener.giveUp')(function* (error: AppError) {
                 const beginning = beginningOf(config);
                 const hasBegun = yield* Deferred.isDone(beginning);
+                log({ event: 'soundFailed', hasBegun });
                 // When it is over already, the start ends without an error.
                 yield* inSession(config, hasBegun ? session.report(error.message) : Effect.andThen(session.stop, Deferred.fail(beginning, error)));
                 // The stop interrupts listening, and `start` still has to learn why.
@@ -126,11 +131,22 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                 tasks.push(
                     Stream.fromQueue(queue).pipe(
                         Stream.mapEffect(
-                            Effect.fnUntraced(function* ({ pcm, goesOn, use }) {
+                            Effect.fnUntraced(function* ({ pcm, goesOn, said, use }) {
                                 if (!pcm) return { use, result: Result.succeed(''), goesOn: false };
                                 waiting.shift();
                                 const result = yield* Effect.result(transcribe(pcm));
+                                const heardAt = clock.currentTimeMillisUnsafe();
                                 const isKnown = goesOn && (yield* Effect.timeoutOption(Deferred.await(goesOn), GOES_ON_LIMIT));
+                                if (said)
+                                    log({
+                                        event: 'sentence',
+                                        isOwn: said.isOwn,
+                                        // 16 kHz with 2 bytes each.
+                                        soundMs: Math.round(pcm.length / 32),
+                                        textMs: heardAt - said.endedAt,
+                                        waitMs: clock.currentTimeMillisUnsafe() - said.endedAt,
+                                        result: Result.isFailure(result) ? result.failure.reason : result.success ? 'text' : 'empty',
+                                    });
                                 return { use, result, goesOn: isKnown ? Option.getOrElse(isKnown, () => false) : false };
                             }),
                             { concurrency: MAX_TRANSCRIPTIONS }
@@ -149,7 +165,10 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                 return (sentence: Sentence) => {
                     if (sentence.pcm) waiting.push(sentence);
                     // Only the sound: a request between the sentences keeps its place.
-                    if (waiting.length > MAX_WAITING) waiting.shift()!.pcm = undefined;
+                    if (waiting.length > MAX_WAITING) {
+                        waiting.shift()!.pcm = undefined;
+                        log({ event: 'sentenceDropped' });
+                    }
                     Queue.offerUnsafe(queue, sentence);
                 };
             });
@@ -170,6 +189,7 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                     // Kept last: a question hides the message about a save that failed.
                     addSentence({
                         pcm: piece.pcm,
+                        said: { endedAt: timestamp, isOwn },
                         goesOn: isAsked && answerTo !== 'asked' ? piece.goesOn : undefined,
                         use: (text, goesOn) => Effect.ensuring(use(text, goesOn), text ? session.keep({ timestamp, isOwn, text }) : Effect.void),
                     });
@@ -252,7 +272,10 @@ export const make = ({ transcriptionUrl }: { readonly transcriptionUrl?: string 
                     const listenSafely = listen(config).pipe(
                         Effect.scoped,
                         // An unexpected exception. Its text is not made for the user.
-                        Effect.catchDefect(() => new AppError({ message: 'Listening stopped unexpectedly. Start a new session.' })),
+                        Effect.catchDefect(defect => {
+                            log(describeUnexpected('listening', defect));
+                            return new AppError({ message: 'Listening stopped unexpectedly. Start a new session.' });
+                        }),
                         Effect.catch(giveUp(config))
                     );
                     yield* FiberHandle.run(listening, listenSafely);
