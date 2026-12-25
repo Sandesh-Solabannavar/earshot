@@ -8,7 +8,8 @@ import * as Queue from 'effect/Queue';
 import * as Scheduler from 'effect/Scheduler';
 import * as Stream from 'effect/Stream';
 import * as TestClock from 'effect/testing/TestClock';
-import { noSummary, sentence, serve, silence, sound } from '../../test/speech.ts';
+import type { Editors } from '../editors/Editors.ts';
+import { noEditors, noSummary, sentence, serve, silence, sound } from '../../test/speech.ts';
 import { savedSessions, settle, storage, until, withFolder } from '../../test/storage.ts';
 import { eraseAll } from '../handlers.ts';
 import * as Providers from '../provider/Providers.ts';
@@ -69,7 +70,7 @@ const setUp = Effect.fnUntraced(function* (settings: SettingsPatch = { audioMode
             test: Effect.Effect<
                 A,
                 E,
-                SoundTest.SoundTest | Session.Session | Summary | Providers.Providers | Layer.Success<ReturnType<typeof storage>>
+                Editors | SoundTest.SoundTest | Session.Session | Summary | Providers.Providers | Layer.Success<ReturnType<typeof storage>>
             >
         ) =>
             Effect.gen(function* () {
@@ -81,7 +82,7 @@ const setUp = Effect.fnUntraced(function* (settings: SettingsPatch = { audioMode
                 Effect.provide(
                     Layer.effect(SoundTest.SoundTest, SoundTest.make({ transcriptionUrl: url })).pipe(
                         Layer.provide(Layer.succeed(SystemAudio, { chunks })),
-                        Layer.merge(noSummary),
+                        Layer.merge(Layer.merge(noEditors, noSummary)),
                         Layer.provideMerge(Session.layer),
                         Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
                         Layer.provideMerge(storage(folder))

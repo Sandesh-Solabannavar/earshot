@@ -18,6 +18,7 @@ Earshot is a desktop app for Windows and Linux. During a call it turns the speec
 - **Shorter and Recap.** Below each answer, one button makes it shorter and one gives you the main points of the call so far.
 - **Sees your screen when you ask.** One shortcut takes a screenshot and explains or solves what is on it. You can say how, such as only the code, in Python. You can also draw a frame around the part of the screen it may show.
 - **Stays out of the way.** The bar stays on top and lets clicks through. On Windows it is hidden from screen sharing, and also from Alt+Tab and the taskbar until you switch that off on Home. On Linux it is not.
+- **Types the code in VS Code.** One shortcut types the code of an answer into the file that is open in VS Code, letter by letter, so that everybody in a meeting can follow it. VS Code shows that an AI is typing. It also works with VS Code on another computer.
 - **Knows your background.** Add your CV for every call, and notes of their own for each kind of call, such as the job post for an interview. You can load them from a PDF, text or Markdown file.
 - **Keeps past calls** on your computer, and finds them by the words in their questions and answers. **Copy call** copies a whole one as text. If you switch it on, everything that was said is saved too, and you can read, copy and search it.
 - **Writes a summary after the call,** with the next steps and a draft of your follow-up email, when you ask for it.
@@ -56,6 +57,7 @@ The app looks for a new version when it starts and every hour. When there is one
 | `Ctrl` + `Shift` + `Enter`               | Answer now, without waiting for a pause |
 | `Ctrl` + `Shift` + `,`                   | Make the answer shorter                 |
 | `Ctrl` + `Shift` + `.`                   | Recap of the call so far                |
+| `Ctrl` + `Shift` + `/`                   | Type the code of the answer in VS Code  |
 | `Ctrl` + `[` and `Ctrl` + `]`            | Previous and next answer                |
 | `Ctrl` + `Shift` + `Up` or `Down`        | Scroll the answer                       |
 | `Ctrl` + `\`                             | Show or hide the window                 |
@@ -66,6 +68,17 @@ The app looks for a new version when it starts and every hour. When there is one
 Without a call, only three of them are active, so that the other keys work in your other programs: show or hide the window, erase, and `Ctrl` + `Enter` while the window is open. Hide or minimize the window to use `Ctrl` + `Enter` elsewhere.
 
 You can change all of them in Settings. The app tells you there and on Home when another program uses the same keys. Some Linux desktops do not let it find out.
+
+## Type in VS Code
+
+1. Install the extension in VS Code: build `earshot-vscode.vsix` as described under [Develop](#develop), and choose **Install from VSIX...** in the menu of the page **Extensions**.
+2. In Earshot, open **Settings**, then **VS Code**. For VS Code on another computer, switch on **VS Code on other computers** first. Press **Copy a code**.
+3. In VS Code press `Ctrl` + `Shift` + `P`, choose **Earshot: Connect to Earshot** and paste the code. You do this once for each computer.
+4. During a call, open the answer with the code, click in VS Code where it should go, and press `Ctrl` + `Shift` + `/`. `Esc` in VS Code stops the typing.
+
+Only this shortcut starts the typing, never something that is said in the call. With several windows of VS Code, it types in the one you used last. If an answer has several pieces of code, it types the longest one.
+
+VS Code calls Earshot, at port 27429 of its computer. A firewall there has to allow that port for other computers. If they are in different networks, connect these with a VPN such as [Tailscale](https://tailscale.com). When Earshot has another address later, write it in the settings of VS Code under **Earshot: Address**.
 
 ## Your data
 
@@ -81,6 +94,7 @@ You can change all of them in Settings. The app tells you there and on Home when
 - The copy buttons put text on the normal clipboard, where other programs can read it. **Delete everything** does not empty it.
 - To show on Home how much usage is left, the app asks Claude Code, Codex or Antigravity, at most every 5 minutes. With a fallback model it also asks at the start of a call whether your subscription is used up. It does not store the answers.
 - When the usage runs out during a call, the same notes, the last questions and answers, and the screenshot that is being answered also go to the AI of the fallback model. The past call then names both models.
+- The connection to VS Code is encrypted, and each side proves that it has the same secret key. Nobody else can read it or type. Earshot sends only the code to type, and gets back the name of the computer, when its window is used and whether the typing worked, never anything from your files. The code you copy works once, within 10 minutes. After that both use a new key: VS Code keeps it encrypted, and Earshot keeps it with the name of the computer in the file `editors.json`, not encrypted, like your other keys. Earshot listens for VS Code only once you have copied a code, and not when the list of computers is empty and no code is waiting. Other computers can reach it only while you allow them. **Remove** in Settings ends the connection of a computer for good. In VS Code, **Earshot: Disconnect from Earshot** deletes its key.
 - Codex and Antigravity run in a sandbox that cannot open your files. Claude runs without any tools.
 - To find out later why something was slow or went wrong, the app keeps a log in the folder `log`, of at most 2 MB. It says when the app and each call began and ended, which AI and speech service were used, how long each step took, and what kind of error came up. It never holds what was said, a question, an answer, your notes or a key. It also keeps the times of calls you have deleted, until newer entries take their place. The app never sends it. **Problem report** in Settings, **Your data**, shows what it says about the last 7 days, and you can copy that to pass it on.
 - **Delete everything** in Settings, or `Ctrl` + `Shift` + `E` twice within 5 seconds, removes everything the app has stored, also the speech model.

@@ -22,6 +22,7 @@ export const settings: Settings = {
     fullText: false,
     hideFromTaskbar: true,
     answerTo: 'everything',
+    otherComputers: false,
     theme: 'dark',
     keybinds: DEFAULT_KEYBINDS,
 };

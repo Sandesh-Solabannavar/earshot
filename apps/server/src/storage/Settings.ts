@@ -53,6 +53,7 @@ const DEFAULT_PREFERENCES = {
     fullText: false,
     hideFromTaskbar: true,
     answerTo: 'everything',
+    otherComputers: false,
     theme: 'dark',
 } as const satisfies Contracts.SettingsPatch;
 
@@ -122,6 +123,7 @@ function toSettings(config: FileContent, preferences: FileContent, credentials: 
         hideFromTaskbar: validOr(fields.hideFromTaskbar, preferences?.hideFromTaskbar, DEFAULT_PREFERENCES.hideFromTaskbar),
         // Versions before 0.0.12 saved a switch for it.
         answerTo: validOr(fields.answerTo, preferences?.answerTo, preferences?.onlyWhenAsked === true ? 'asked' : DEFAULT_PREFERENCES.answerTo),
+        otherComputers: validOr(fields.otherComputers, preferences?.otherComputers, DEFAULT_PREFERENCES.otherComputers),
         theme: validOr(fields.theme, preferences?.theme, DEFAULT_PREFERENCES.theme),
         keybinds: Record.map(Contracts.DEFAULT_KEYBINDS, (keys, action) => validOr(Schema.String, keybinds?.[action], keys)),
     };

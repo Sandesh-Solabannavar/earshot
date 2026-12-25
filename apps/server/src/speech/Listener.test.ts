@@ -12,7 +12,8 @@ import * as Scheduler from 'effect/Scheduler';
 import * as Stream from 'effect/Stream';
 import * as SubscriptionRef from 'effect/SubscriptionRef';
 import * as TestClock from 'effect/testing/TestClock';
-import { noSoundTest, noSummary, sentence, serve, silence, sound } from '../../test/speech.ts';
+import type { Editors } from '../editors/Editors.ts';
+import { noEditors, noSoundTest, noSummary, sentence, serve, silence, sound } from '../../test/speech.ts';
 import { settle, storage, until, withFolder } from '../../test/storage.ts';
 import { eraseAll } from '../handlers.ts';
 import * as Log from '../log.ts';
@@ -77,7 +78,7 @@ const setUp = Effect.fnUntraced(function* (
             test: Effect.Effect<
                 A,
                 E,
-                Listener.Listener | Session.Session | Providers.Providers | SoundTest | Summary | Layer.Success<ReturnType<typeof storage>>
+                Editors | Listener.Listener | Session.Session | Providers.Providers | SoundTest | Summary | Layer.Success<ReturnType<typeof storage>>
             >,
             localSpeech?: LocalSpeech.LocalSpeech['Service'],
             log: typeof Log.layer | Layer.Layer<never> = Layer.empty
@@ -92,7 +93,7 @@ const setUp = Effect.fnUntraced(function* (
                     Layer.effect(Listener.Listener, Listener.make({ transcriptionUrl: url })).pipe(
                         Layer.provide(Layer.succeed(SystemAudio, { chunks })),
                         localSpeech ? Layer.provide(Layer.succeed(LocalSpeech.LocalSpeech, localSpeech)) : layer => layer,
-                        Layer.merge(Layer.merge(noSoundTest, noSummary)),
+                        Layer.merge(Layer.mergeAll(noEditors, noSoundTest, noSummary)),
                         Layer.provideMerge(Session.layer),
                         Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
                         Layer.provideMerge(log),

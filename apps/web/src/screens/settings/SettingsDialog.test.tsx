@@ -67,11 +67,11 @@ it.each(['starting', 'listening'] satisfies SessionState['status'][])('the dialo
     expect(button('Start session')).toBeTruthy();
 });
 
-it('lists the six pages and marks the one that is shown', async () => {
+it('lists the seven pages and marks the one that is shown', async () => {
     render(<App />);
     await click('Settings');
     expect(page()).toBe('General');
-    for (const name of ['Providers', 'Listening', 'Context', 'Shortcuts', 'Your data', 'General']) {
+    for (const name of ['Providers', 'Listening', 'Context', 'Shortcuts', 'VS Code', 'Your data', 'General']) {
         await click(name);
         expect(page()).toBe(name);
         expect(document.querySelectorAll('[role=dialog] [aria-current=page]')).toHaveLength(1);

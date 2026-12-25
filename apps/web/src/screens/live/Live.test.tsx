@@ -3,7 +3,7 @@ import type { Answer, HotkeyAction, SessionState } from '@earshot/contracts';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../../App.tsx';
-import { answerNow, ask, recap, shorten, stopAnswer } from '../../client.ts';
+import { answerNow, ask, recap, shorten, stopAnswer, typeInEditor } from '../../client.ts';
 import { NOT_SHARED, setState } from '../../store.ts';
 import { idle, provider, settings } from '../../../test/state.ts';
 
@@ -586,4 +586,46 @@ it('both work by shortcut with the card closed, but not while an answer is writt
     await click('Close the answer');
     await press('shorter');
     expect(vi.mocked(shorten).mock.calls).toEqual([['2']]);
+});
+
+it('types the code of the answer that is shown, and only on the press of its keys', async () => {
+    // Each press is a new one.
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += 1000));
+    const problem = () => screen.getByRole('alert').textContent;
+    const withCode = answer('1', { text: 'Install it:\n```sh\nnpm i\n```\nThen:\n```ts\nif (a) {\n    b(1);\n}\n```\nDone.' });
+    render(<App />);
+    await press('typeCode');
+    expect(problem()).toContain('Open the answer');
+
+    await change({ session: running({ ...withCode, done: false }), error: '' });
+    await press('typeCode');
+    expect(problem()).toContain('not finished');
+    await change({ session: { ...live, answers: [withCode] }, error: '' });
+    expect(typeInEditor).not.toHaveBeenCalled();
+    await press('typeCode');
+    // The longest one, as it is in the answer.
+    expect(vi.mocked(typeInEditor).mock.calls).toEqual([['if (a) {\n    b(1);\n}']]);
+
+    // The one that is shown counts, not the newest one.
+    await change({ session: { ...live, answers: [withCode, answer('2')] } });
+    await press('typeCode');
+    expect(problem()).toContain('no code');
+    await change({ error: '' });
+    await press('previousResponse');
+    await press('typeCode');
+    expect(typeInEditor).toHaveBeenCalledTimes(2);
+    await click('Close the answer');
+    await press('typeCode');
+    expect(problem()).toContain('Open the answer');
+    expect(typeInEditor).toHaveBeenCalledTimes(2);
+});
+
+it('a held key types the code only once', async () => {
+    vi.spyOn(performance, 'now').mockReturnValue(5000);
+    render(<App />);
+    await change({ session: { ...live, answers: [answer('1', { text: '```\na\n```' })] } });
+    await press('typeCode');
+    await press('typeCode');
+    expect(typeInEditor).toHaveBeenCalledOnce();
 });

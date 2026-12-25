@@ -2,6 +2,7 @@ import { createServer, type ServerResponse } from 'node:http';
 import * as Effect from 'effect/Effect';
 import * as Layer from 'effect/Layer';
 import * as Stream from 'effect/Stream';
+import { Editors } from '../src/editors/Editors.ts';
 import { Summary } from '../src/session/Summary.ts';
 import { SoundTest } from '../src/speech/SoundTest.ts';
 import { until } from './storage.ts';
@@ -62,5 +63,12 @@ export const serve = Effect.gen(function* () {
 });
 
 /** For the tests of an erase that have no sound test or no summary. */
+export const noEditors = Layer.succeed(Editors, {
+    state: Stream.empty,
+    pair: Effect.succeed(''),
+    remove: () => Effect.void,
+    type: () => Effect.void,
+    stop: Effect.void,
+});
 export const noSoundTest = Layer.succeed(SoundTest, { run: Stream.empty, micAudio: () => Effect.void, stop: Effect.void });
 export const noSummary = Layer.succeed(Summary, { write: () => Effect.succeed(''), stop: Effect.void });

@@ -18,6 +18,7 @@ import * as RpcGroup from 'effect/rpc/RpcGroup';
 import * as RpcSerialization from 'effect/rpc/RpcSerialization';
 import * as Socket from 'effect/socket/Socket';
 import * as ServerConfig from './config.ts';
+import * as Editors from './editors/Editors.ts';
 import * as Handlers from './handlers.ts';
 import * as Http from './http.ts';
 import type { Provider } from './provider/Provider.ts';
@@ -66,7 +67,7 @@ const provider = (id: Provider['id']): Provider => ({
 });
 
 const TestServer = Http.layer(TestHandlers).pipe(
-    Layer.provide(Layer.merge(Listener.layer, SoundTest.layer)),
+    Layer.provide(Layer.mergeAll(Listener.layer, SoundTest.layer, Editors.layer)),
     // Not started in these tests.
     Layer.provide(SystemAudio.layer),
     Layer.provide(Layer.merge(CallAudio.layer, LocalSpeech.layer)),

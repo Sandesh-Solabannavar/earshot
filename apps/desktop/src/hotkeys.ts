@@ -71,6 +71,7 @@ export function startHotkeys({ globalShortcut, onTaken, window, show, moveBy, mo
         answerNow: () => forward('answerNow'),
         shorter: () => forward('shorter'),
         recap: () => forward('recap'),
+        typeCode: () => forward('typeCode'),
     };
     const all = Object.keys(actions) as HotkeyAction[];
 
