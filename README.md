@@ -17,7 +17,7 @@ Earshot is a desktop app for Windows and Linux. During a call it turns the speec
 - **Answers every sentence, only questions, or only when you ask.** You choose it in Settings, under **Listening**. A question is what the speech service writes with a question mark, and in English also a request such as "Tell me about...". For the rest, one shortcut answers what was just said.
 - **Shorter and Recap.** Below each answer, one button makes it shorter and one gives you the main points of the call so far.
 - **Sees your screen when you ask.** One shortcut takes a screenshot and explains or solves what is on it. You can say how, such as only the code, in Python. You can also draw a frame around the part of the screen it may show.
-- **Stays out of the way.** The bar stays on top and lets clicks through. On Windows it is hidden from screen sharing. On Linux it is not.
+- **Stays out of the way.** The bar stays on top and lets clicks through. On Windows it is hidden from screen sharing, and also from Alt+Tab and the taskbar until you switch that off on Home. On Linux it is not.
 - **Knows your background.** Add your CV for every call, and notes of their own for each kind of call, such as the job post for an interview. You can load them from a PDF, text or Markdown file.
 - **Keeps past calls** on your computer, and finds them by the words in their questions and answers. **Copy call** copies a whole one as text. If you switch it on, everything that was said is saved too, and you can read, copy and search it.
 - **Writes a summary after the call,** with the next steps and a draft of your follow-up email, when you ask for it.

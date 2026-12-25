@@ -10,6 +10,7 @@ import { idle, provider, settings } from './state.ts';
 export const quit = vi.fn();
 export const minimize = vi.fn();
 export const update = vi.fn();
+export const setListed = vi.fn();
 /** Whether the hotkeys are off, in the order the page asked for it. */
 export const pauses: boolean[] = [];
 
@@ -45,6 +46,7 @@ export const open = async (page: string) => {
 export function setUp() {
     vi.stubGlobal('desktop', {
         setLive: vi.fn(),
+        setListed,
         setLiveHeight: vi.fn(),
         setKeybinds: vi.fn(),
         pauseHotkeys: (isPaused: boolean) => pauses.push(isPaused),

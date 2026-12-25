@@ -2,7 +2,8 @@ import { type ProviderInfo, type SearchHit, type SessionRecord, type Settings, S
 import { AudioLines, Check, CircleAlert, FileText, Plus } from 'lucide-react';
 import { type Dispatch, type ReactNode, type SetStateAction, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button.tsx';
-import { deleteSession, getSession, loadUsage, searchCalls } from '../../client.ts';
+import { Switch } from '@/components/ui/switch.tsx';
+import { deleteSession, getSession, loadUsage, searchCalls, updateSettings } from '../../client.ts';
 import { Keys } from '../../Keys.tsx';
 import { setState, useStore } from '../../store.ts';
 import { articleOf, canListen, describeUsage, PROFILES, SERVICES } from '../../view.ts';
@@ -164,6 +165,19 @@ function Readiness({ settings, onSettings }: { settings: Settings; onSettings: O
     );
 }
 
+/** Whether others can come across the app while the user shares the whole screen. */
+const HideFromTaskbar = ({ isOn }: { isOn: boolean }) => (
+    <div className="mt-4 border-t pt-4 text-soft">
+        <label className="flex items-center gap-3 font-medium text-foreground">
+            <Switch checked={isOn} onCheckedChange={hideFromTaskbar => updateSettings({ hideFromTaskbar })} />
+            Hide from Alt+Tab and the taskbar
+        </label>
+        <div role="status" className="mt-2 empty:hidden">
+            {!isOn && <Warning>If you share your whole screen, others can see Earshot’s name and icon.</Warning>}
+        </div>
+    </div>
+);
+
 const NOTHING: Found = { query: '', hits: new Map(), error: '' };
 
 /** Asks when no key was pressed for a moment, and again after a lost connection. */
@@ -294,6 +308,7 @@ export function Home({
                             </Button>
                         </div>
                         <Readiness settings={settings} onSettings={onSettings} />
+                        {window.desktop?.isWindows && <HideFromTaskbar isOn={settings.hideFromTaskbar} />}
                         {isTesting && (
                             <SoundTest
                                 onClose={() => setTesting(false)}

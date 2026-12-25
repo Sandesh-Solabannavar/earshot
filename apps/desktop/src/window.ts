@@ -39,7 +39,7 @@ export function createWindow({
         transparent: true,
         hasShadow: false,
         backgroundColor: '#00000000',
-        // On Windows the bar has no button on the task bar. Ctrl+\ shows and hides it. Linux keeps its place there.
+        // Until `setListed`. Linux keeps its place on the task bar.
         skipTaskbar: isWindows,
         webPreferences: {
             preload,
@@ -170,6 +170,13 @@ export function createWindow({
             window.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(GONE_PAGE)}`).catch(() => {});
         },
         setLive,
+        /** Ctrl+\ also finds the window when it is not listed. */
+        setListed(isListed: boolean) {
+            if (!isWindows) return;
+            // Takes it out of Alt+Tab as well.
+            window.setSkipTaskbar(!isListed);
+            window.setTitle(isListed ? 'Earshot' : '');
+        },
         setHeight: layout.setHeight,
         toggleClickThrough: () => setClickThrough(!isClickThrough),
         show() {

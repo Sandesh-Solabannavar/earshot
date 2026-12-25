@@ -68,6 +68,7 @@ class FakeResizeObserver {
 beforeEach(() => {
     vi.stubGlobal('desktop', {
         setLive,
+        setListed: vi.fn(),
         setLiveHeight,
         hide,
         setKeybinds: vi.fn(),
