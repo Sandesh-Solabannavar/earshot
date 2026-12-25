@@ -1,0 +1,76 @@
+{
+    "name": "earshot-vscode",
+    "displayName": "Earshot",
+    "version": "0.0.1",
+    "description": "Types code into the open file at a steady pace, so that others can follow it.",
+    "publisher": "earshot",
+    "license": "GPL-3.0",
+    "private": true,
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/Sandesh-Solabannavar/earshot.git",
+        "directory": "apps/vscode"
+    },
+    "type": "module",
+    "main": "dist/extension.cjs",
+    "files": [
+        "dist"
+    ],
+    "engines": {
+        "vscode": "^1.100.0"
+    },
+    "categories": [
+        "Other"
+    ],
+    "extensionKind": [
+        "ui"
+    ],
+    "capabilities": {
+        "untrustedWorkspaces": {
+            "supported": true
+        },
+        "virtualWorkspaces": true
+    },
+    "contributes": {
+        "commands": [
+            {
+                "command": "earshot.typeClipboard",
+                "title": "Type the Text from the Clipboard",
+                "category": "Earshot"
+            },
+            {
+                "command": "earshot.stopTyping",
+                "title": "Stop Typing",
+                "category": "Earshot",
+                "enablement": "earshot.isTyping"
+            }
+        ],
+        "keybindings": [
+            {
+                "command": "earshot.stopTyping",
+                "key": "escape",
+                "when": "earshot.isTyping"
+            }
+        ],
+        "configuration": {
+            "title": "Earshot",
+            "properties": {
+                "earshot.lettersPerSecond": {
+                    "type": "number",
+                    "default": 15,
+                    "minimum": 1,
+                    "maximum": 100,
+                    "description": "How fast the text is typed, in letters per second."
+                }
+            }
+        }
+    },
+    "scripts": {
+        "build": "vite build",
+        "make": "npm run build && npx --yes @vscode/vsce@4.1.1 package --no-dependencies --skip-license --out dist/earshot-vscode.vsix",
+        "typecheck": "tsc --noEmit"
+    },
+    "devDependencies": {
+        "@types/vscode": "1.100.0"
+    }
+}

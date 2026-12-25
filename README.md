@@ -97,6 +97,7 @@ npm test             # all tests
 npm run typecheck
 npm run log          # what the log of this computer says about the last 7 days
 npm run make -w @earshot/desktop    # the installer, or on Linux the AppImage and the .deb
+npm run make -w earshot-vscode      # the extension for VS Code, apps/vscode/dist/earshot-vscode.vsix
 ```
 
 | Folder               | What is in it                                    |
@@ -104,6 +105,7 @@ npm run make -w @earshot/desktop    # the installer, or on Linux the AppImage an
 | `apps/desktop`       | The window, the shortcuts and the installer      |
 | `apps/server`        | Speech to text, the AI programs, the stored data |
 | `apps/web`           | What you see                                     |
+| `apps/vscode`        | The extension for VS Code that types code        |
 | `packages/contracts` | The types they share                             |
 
 To release, merge to `master` and push a tag such as `v1.0.0`. GitHub then runs the tests and publishes the installer, the AppImage and the `.deb`. The `.yml` and `.blockmap` files in a release are for the updates.
