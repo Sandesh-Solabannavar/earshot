@@ -49,6 +49,25 @@ it('lists the calls with their delays and what went wrong', () => {
     `);
 });
 
+it('counts a freeze once, and gives the length of a short call in seconds', () => {
+    const content = [
+        line(0, { event: 'pageFrozen' }),
+        line(9, { event: 'pageBack' }),
+        line(40, { event: 'callEnd', ms: 30_977, answers: 5, isError: false }),
+        line(99, { event: 'callEnd', ms: 59_700, answers: 5, isError: false }),
+    ].join('');
+    expect(describeLog(content, START)).toBe(
+        [
+            '2026-12-25 15:00:00  ! the window stopped reacting',
+            '2026-12-25 15:00:09  the window reacts again',
+            '2026-12-25 15:00:40  Call ended after 31 s with 5 answers',
+            '2026-12-25 15:01:39  Call ended after 1 min with 5 answers',
+            '',
+            'All together: calls 0, problems (marked with !) 1',
+        ].join('\n')
+    );
+});
+
 it('says so when there is nothing', () => {
     expect(describeLog('', 0)).toBe('The log has nothing from this time.');
     expect(describeLog(line(0, { event: 'end' }), START + 1)).toBe('The log has nothing from this time.');

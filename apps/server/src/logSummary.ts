@@ -48,8 +48,6 @@ function describeProblem({ event, result = '', reason, isOk, isError, ...line }:
             return `the server did nothing for ${seconds}`;
         case 'pageFrozen':
             return 'the window stopped reacting';
-        case 'pageBack':
-            return 'the window reacts again';
         case 'pageGone':
             return `the window crashed: ${reason}`;
         case 'drawingGone':
@@ -133,10 +131,12 @@ export function describeLog(content: string, since: number): string {
         }
         call?.push(line);
         if (line.event === 'speechStart' && line.device !== 'none') say(`speech to text runs on: ${line.device}`);
+        if (line.event === 'pageBack') say('the window reacts again');
         const problem = describeProblem(line);
         if (problem) complain(problem);
         if (line.event === 'callEnd') {
-            say(`Call ended after ${Math.round((line.ms ?? 0) / 60_000)} min with ${line.answers} answers`);
+            const seconds = Math.round((line.ms ?? 0) / 1000);
+            say(`Call ended after ${seconds < 60 ? `${seconds} s` : `${Math.round(seconds / 60)} min`} with ${line.answers} answers`);
             endCall();
         }
     }
