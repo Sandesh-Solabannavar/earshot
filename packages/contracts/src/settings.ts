@@ -71,6 +71,8 @@ export const Settings = Schema.Struct({
     marker: Schema.Boolean,
     /** Sends names from what the user wrote for the call to the transcription service. */
     hearNames: Schema.Boolean,
+    /** For speech to text on this computer. Without one that works, the processor does it. */
+    useGraphicsCard: Schema.Boolean,
     /** Saves everything that is heard with the call, also what the others say. */
     fullText: Schema.Boolean,
     /** The window is not in Alt+Tab or on the task bar. Only on Windows. */

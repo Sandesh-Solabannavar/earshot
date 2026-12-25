@@ -893,16 +893,16 @@ it.effect(
         Effect.gen(function* () {
             const { run, start, play, asked, requests } = yield* setUp({
                 hasKey: false,
-                settings: { transcriptionProvider: 'local', language: 'de-DE' },
+                settings: { transcriptionProvider: 'local', language: 'de-DE', useGraphicsCard: false },
             });
             const used: string[] = [];
             const localSpeech = LocalSpeech.LocalSpeech.of({
                 ...(yield* LocalSpeech.LocalSpeech.pipe(Effect.provide(storage(folder)))),
                 check: language => Effect.sync(() => void used.push(`check ${language}`)),
-                open: language =>
+                open: (language, useGraphicsCard) =>
                     Effect.acquireRelease(
                         Effect.sync(() => {
-                            used.push(`open ${language}`);
+                            used.push(`open ${language}, graphics card ${useGraphicsCard}`);
                             return pcm => Effect.succeed(`Heard ${new Int16Array(pcm.buffer, pcm.byteOffset, pcm.length / 2).includes(5001)}`);
                         }),
                         () => Effect.sync(() => void used.push('closed'))
@@ -917,7 +917,7 @@ it.effect(
                     assert.deepStrictEqual(asked, ['Heard true']);
                     yield* stop;
                     yield* until(() => used.length === 3);
-                    assert.deepStrictEqual(used, ['check de-DE', 'open de-DE', 'closed']);
+                    assert.deepStrictEqual(used, ['check de-DE', 'open de-DE, graphics card false', 'closed']);
                     assert.lengthOf(requests, 0);
                 }),
                 localSpeech
@@ -1248,6 +1248,7 @@ const makeQuick = Effect.fnUntraced(function* (steps: number) {
                 answerTo: 'everything',
                 language: 'en',
                 transcriptionProvider: 'openai',
+                useGraphicsCard: true,
                 names: [],
             } as Session.SessionConfig)
         ),

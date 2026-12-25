@@ -7,6 +7,8 @@ import { parentPort, type Port } from '../parentPort.ts';
 /** With more, a video call beside it makes each answer slower. */
 const THREADS = 2;
 const LIMIT_MS = 10_000;
+/** Seconds of silence. Each length makes the driver of a graphics card compile other programs, and together they are all that speech needs. */
+const WARM_UP = [2, 4, 8, 18];
 
 /** The path of the model first, then one sentence at a time. */
 type Work = { readonly model: string } | { readonly pcm16k: Uint8Array; readonly language: string };
@@ -16,7 +18,7 @@ export interface SpeechRequest {
 }
 export interface SpeechReply {
     readonly id: number;
-    /** Null when it failed. Without the reason, which could hold what was said. */
+    /** For the model, what it runs on: `cpu`, or a kind of graphics card. Null when it failed. Without the reason, which could hold what was said. */
     readonly text: string | null;
 }
 
@@ -29,8 +31,15 @@ async function run(work: Work) {
         // The system can only load a real file.
         process.env.TRANSCRIBE_LIBRARY = join(folder, file).replace('app.asar', 'app.asar.unpacked');
         const { TranscribeModel } = await import('transcribe-cpp');
-        session = (await TranscribeModel.load(work.model, { backend: 'cpu' })).createSession({ nThreads: THREADS });
-        return '';
+        // A graphics card when there is one that works with it, otherwise the processor.
+        const model = await TranscribeModel.load(work.model, { backend: 'auto' });
+        session = model.createSession({ nThreads: THREADS });
+        const { deviceType } = model.device;
+        // The first time on a computer this takes half a minute, later less than a second: the driver keeps what it compiled.
+        if (deviceType !== 'cpu') {
+            for (const seconds of WARM_UP) await session.run(new Float32Array(seconds * 16_000), { language: 'en' });
+        }
+        return deviceType;
     }
     if (!session) return null;
     const { buffer, byteOffset, byteLength } = work.pcm16k;

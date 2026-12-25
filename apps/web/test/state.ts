@@ -18,6 +18,7 @@ export const settings: Settings = {
     opacity: 1,
     marker: true,
     hearNames: false,
+    useGraphicsCard: true,
     fullText: false,
     hideFromTaskbar: true,
     answerTo: 'everything',

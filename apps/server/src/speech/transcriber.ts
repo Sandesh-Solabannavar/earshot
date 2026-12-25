@@ -27,11 +27,16 @@ export const checkTranscriber = (
 /** Gives a function that turns one sentence into text, until the scope ends. */
 export const openTranscriber = (
     { settings, localSpeech }: Services,
-    { transcriptionProvider: provider, language, names }: Pick<SessionConfig, 'transcriptionProvider' | 'language' | 'names'>,
+    {
+        transcriptionProvider: provider,
+        language,
+        names,
+        useGraphicsCard,
+    }: Pick<SessionConfig, 'transcriptionProvider' | 'language' | 'names' | 'useGraphicsCard'>,
     url?: string
 ) =>
     provider === 'local'
-        ? localSpeech.open(language)
+        ? localSpeech.open(language, useGraphicsCard)
         : Effect.map(
               keyOf(settings, provider),
               key => (pcm16k: Uint8Array) => transcribe(pcm16k, { provider, key, language, names, ...(url && { url }) })

@@ -210,6 +210,19 @@ it('the switch for names from the notes is off at first, and saves', async () =>
     expect(names().getAttribute('aria-checked')).toBe('true');
 });
 
+it('uses the graphics card until the user switches it off, only for speech to text on this computer', async () => {
+    await open('Listening');
+    const graphics = () => screen.queryByRole('switch', { name: 'Use the graphics card' });
+    expect(graphics()).toBeNull();
+    await select('Service', 'local');
+    expect(graphics()!.getAttribute('aria-checked')).toBe('true');
+    screen.getByText(/^Less work for the processor/);
+    await act(async () => void fireEvent.click(graphics()!));
+    expect(vi.mocked(updateSettings).mock.lastCall).toEqual([{ useGraphicsCard: false }]);
+    expect(graphics()!.getAttribute('aria-checked')).toBe('false');
+    screen.getByText(/the graphics card stays free$/);
+});
+
 it('answers every sentence at first, says what waits otherwise, and saves', async () => {
     await open('Listening');
     expect([...field('What to answer').querySelectorAll('option')].map(({ textContent }) => textContent)).toEqual([

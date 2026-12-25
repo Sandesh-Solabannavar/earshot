@@ -34,6 +34,7 @@ const DEFAULTS: SettingsContract = {
     opacity: 0.95,
     marker: true,
     hearNames: false,
+    useGraphicsCard: true,
     fullText: false,
     hideFromTaskbar: true,
     answerTo: 'everything',
@@ -512,6 +513,7 @@ it.effect(
                 opacity: 0.3,
                 marker: false,
                 hearNames: true,
+                useGraphicsCard: false,
                 fullText: true,
                 hideFromTaskbar: false,
                 answerTo: 'asked',
@@ -527,20 +529,19 @@ it.effect(
     )
 );
 
-it.effect(
-    'the window is not on the task bar until the user switches that off',
+it.effect.each(['hideFromTaskbar', 'useGraphicsCard'] as const)('%s is on until the user switches it off', name =>
     withSettings(folder =>
         Effect.gen(function* () {
             const settings = yield* Settings.Settings;
-            for (const preferences of ['{}', '{"hideFromTaskbar":"no"}']) {
+            for (const preferences of ['{}', `{"${name}":"no"}`]) {
                 save(folder, 'preferences.json', preferences);
-                assert.isTrue((yield* settings.get).hideFromTaskbar);
+                assert.isTrue((yield* settings.get)[name]);
             }
-            yield* settings.update({ hideFromTaskbar: false });
+            yield* settings.update({ [name]: false });
             const afterRestart = Effect.flatMap(Settings.Settings, ({ get }) => get).pipe(Effect.provide(layerFor(folder)));
-            assert.isFalse((yield* afterRestart).hideFromTaskbar);
+            assert.isFalse((yield* afterRestart)[name]);
         })
-    )
+    )()
 );
 
 it.effect(
