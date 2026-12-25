@@ -117,8 +117,7 @@ export function cardAfter(state: CardState, event: CardEvent, answers: ReadonlyA
         case 'aside':
             return ON_NEWEST;
         case 'next':
-            if (!isOpen || answerIndex(answers, viewed) === answers.length - 1) return CLOSED;
-            return { isOpen, viewed: stepAnswer(answers, viewed, 1) };
+            return isOpen ? { isOpen, viewed: stepAnswer(answers, viewed, 1) } : state;
         case 'previous':
             if (answers.length === 0) return state;
             return isOpen ? { isOpen, viewed: stepAnswer(answers, viewed, -1) } : ON_NEWEST;

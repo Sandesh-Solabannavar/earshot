@@ -66,7 +66,7 @@ it.each<[event: CardEvent, closed: string, onNewest: string, onOlder: string]>([
     ['arrived', 'newest', 'newest', 'b'],
     ['problem', 'newest', 'newest', 'b'],
     ['typing', 'newest', 'newest', 'b'],
-    ['next', 'closed', 'closed', 'c'],
+    ['next', 'closed', 'newest', 'c'],
     ['previous', 'newest', 'c', 'a'],
     ['close', 'closed', 'closed', 'closed'],
 ])('the card after "%s": closed gives %s, open on the newest %s, open on an older one %s', (event, ...expected) => {
@@ -91,7 +91,7 @@ it('the card at the ends of the list', () => {
     // Without any answer.
     expect(cardAfter({ isOpen: false, viewed: null }, 'previous', []).isOpen).toBe(false);
     expect(cardAfter(onNewest, 'previous', [])).toEqual(onNewest);
-    expect(cardAfter(onNewest, 'next', []).isOpen).toBe(false);
+    expect(cardAfter(onNewest, 'next', [])).toEqual(onNewest);
 });
 
 it('shows the time as minutes and seconds, with hours only when needed', () => {
