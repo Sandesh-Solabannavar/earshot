@@ -1,6 +1,9 @@
-import { expect, it } from 'vitest';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { expect, it, onTestFinished } from 'vitest';
 import type { LogEntry } from './log.ts';
-import { describeLog } from './logSummary.ts';
+import { describeLog, makeReport } from './logSummary.ts';
 
 const START = new Date(2026, 11, 25, 15, 0, 0).getTime();
 const line = (seconds: number, entry: LogEntry) => `${JSON.stringify({ time: new Date(START + seconds * 1000).toISOString(), ...entry })}\n`;
@@ -64,6 +67,30 @@ it('counts a freeze once, and gives the length of a short call in seconds', () =
             '2026-12-25 15:01:39  Call ended after 1 min with 5 answers',
             '',
             'All together: calls 0, problems (marked with !) 1',
+        ].join('\n')
+    );
+});
+
+it('makes the report of both files, and names the version and the system first', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'earshot-report-'));
+    onTestFinished(() => rmSync(folder, { recursive: true }));
+    expect(makeReport(folder, 1, START)).toBe('Earshot, the last day\n\nThe log has nothing from this time.');
+    mkdirSync(join(folder, 'log'));
+    const write = (name: string, seconds: number, version: string) =>
+        writeFileSync(
+            join(folder, 'log', name),
+            line(seconds, { event: 'start', version, platform: 'win32', arch: 'x64' }) + line(seconds + 1, { event: 'end' })
+        );
+    write('new.jsonl', 60, '0.0.21');
+    write('old.jsonl', 0, '0.0.20');
+    expect(makeReport(folder, 7, START + 100_000)).toBe(
+        [
+            'Earshot 0.0.21 on Windows (x64), the last 7 days',
+            '',
+            '2026-12-25 15:00:00  Earshot 0.0.20 started (win32 x64)',
+            '2026-12-25 15:01:00  Earshot 0.0.21 started (win32 x64)',
+            '',
+            'All together: calls 0, problems (marked with !) 0',
         ].join('\n')
     );
 });
