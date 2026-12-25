@@ -216,7 +216,7 @@ it('uses the graphics card until the user switches it off, only for speech to te
     expect(graphics()).toBeNull();
     await select('Service', 'local');
     expect(graphics()!.getAttribute('aria-checked')).toBe('true');
-    screen.getByText(/^Less work for the processor/);
+    screen.getByText(/^It takes over when it is faster/);
     await act(async () => void fireEvent.click(graphics()!));
     expect(vi.mocked(updateSettings).mock.lastCall).toEqual([{ useGraphicsCard: false }]);
     expect(graphics()!.getAttribute('aria-checked')).toBe('false');

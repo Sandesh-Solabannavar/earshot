@@ -233,7 +233,7 @@ export function Listening({ settings }: { settings: Settings }) {
                         label="Use the graphics card"
                         hint={
                             settings.useGraphicsCard
-                                ? 'Less work for the processor. Without a suitable card, the processor is used.'
+                                ? 'It takes over when it is faster than the processor'
                                 : 'The processor does all the work, and the graphics card stays free'
                         }
                         controlId={graphicsId}
