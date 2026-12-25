@@ -102,7 +102,7 @@ async function start() {
             },
             onErased: () => app.quit(),
         });
-    const { window, isOwnFrame, showPage, showGone, setLive, setHeight, toggleClickThrough, show, moveBy } = createWindow({
+    const { window, isOwnFrame, showPage, showGone, setLive, setHeight, toggleClickThrough, show, minimize, moveBy } = createWindow({
         preload: join(dist, 'preload.cjs'),
         token,
         hyprland,
@@ -170,7 +170,7 @@ async function start() {
             if (isOwnFrame(event.senderFrame)) handler(value);
         });
     }
-    on('minimize', () => window.minimize());
+    on('minimize', minimize);
     on('hide', () => window.hide());
     on('quit', () => app.quit());
     on('setLive', value => {
