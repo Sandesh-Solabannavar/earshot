@@ -178,6 +178,10 @@ export function createWindow({
             window.showInactive();
             layout.onShow();
         },
+        minimize() {
+            // Hyprland leaves the window where it is, but Electron would take it for minimized until it gets the focus again.
+            if (!hyprland) window.minimize();
+        },
         moveBy(x: number, y: number) {
             if (hyprland) return hyprland.moveBy(x, y);
             const [currentX, currentY] = window.getPosition();

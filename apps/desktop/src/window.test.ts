@@ -55,6 +55,7 @@ vi.mock('electron', () => ({
             if (event === 'page-title-updated') onTitle = listener;
         }
         isMinimized = () => isMinimized;
+        minimize = () => void (isMinimized = true);
         isMaximized = () => isMaximized;
         isDestroyed = () => false;
         unmaximize = () => void (isMaximized = false);
@@ -140,6 +141,11 @@ it.each([true, false])('the error page gets the normal window back, Hyprland: %s
               ]
     );
     expect(options).toMatchObject(isHyprland ? { minWidth: 566, minHeight: 50 } : { minWidth: 760, minHeight: 560 });
+});
+
+it.each([true, false])('is minimized only where that takes the window away, Hyprland: %s', isHyprland => {
+    setUp(isHyprland).minimize();
+    expect(isMinimized).toBe(!isHyprland);
 });
 
 it('a session that begins while the window is minimized makes it a bar once it is back', async () => {
