@@ -20,6 +20,8 @@ const place = {
 let onRestore = () => {};
 let onTitle: ((event: { preventDefault(): void }) => void) | undefined;
 let options: object;
+let onGone: (event: null, details: { reason: string }) => void;
+let isCrashed = false;
 type Request = (contents: null, permission: string, callback: (isAllowed: boolean) => void, details: { requestingUrl: string }) => void;
 type Check = (contents: null, permission: string, origin: string) => boolean;
 let request: Request;
@@ -41,7 +43,11 @@ vi.mock('electron', () => ({
         }
         webContents = {
             setWindowOpenHandler() {},
-            on() {},
+            on(event: string, listener: typeof onGone) {
+                if (event === 'render-process-gone') onGone = listener;
+            },
+            isCrashed: () => isCrashed,
+            reload: () => ((isCrashed = false), log.push('reload')),
             mainFrame: FRAME,
             send: (...message: unknown[]) => log.push(message),
             session: {
@@ -68,6 +74,7 @@ vi.mock('electron', () => ({
         }
         setMinimumSize = (...size: number[]) => log.push(['at least', ...size]);
         setContentProtection() {}
+        showInactive() {}
         loadURL = () => Promise.resolve();
         setAlwaysOnTop = (isOn: boolean, level: string) => log.push(['on top', isOn, level]);
         setSkipTaskbar = (isOff: boolean) => log.push(['off the task bar', isOff]);
@@ -85,6 +92,7 @@ beforeEach(() => {
     isMinimized = false;
     isMaximized = false;
     isSlow = false;
+    isCrashed = false;
     onRestore = () => {};
     onTitle = undefined;
 });
@@ -277,4 +285,31 @@ it.each([true, false])('keeps the screen on during a session, and not after it o
     window.setLive(true);
     window.showGone();
     expect(awake).toEqual(['prevent-display-sleep', 7, 'prevent-display-sleep', 7]);
+});
+
+it('a page that crashes is loaded again, and one that crashes at once again only when the window is shown', () => {
+    vi.useFakeTimers();
+    try {
+        const window = setUp(false);
+        const reloads = () => log.splice(0).filter(entry => entry === 'reload').length;
+        const crash = (reason: string) => {
+            isCrashed = true;
+            onGone(null, { reason });
+            return reloads();
+        };
+        window.show();
+        expect(reloads()).toBe(0);
+        expect(crash('crashed')).toBe(1);
+        vi.advanceTimersByTime(9_000);
+        // Otherwise it could go on for ever.
+        expect(crash('oom')).toBe(0);
+        window.show();
+        expect(reloads()).toBe(1);
+        vi.advanceTimersByTime(11_000);
+        expect(crash('killed')).toBe(1);
+        vi.advanceTimersByTime(11_000);
+        expect(crash('clean-exit')).toBe(0);
+    } finally {
+        vi.useRealTimers();
+    }
 });

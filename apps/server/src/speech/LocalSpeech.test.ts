@@ -526,6 +526,23 @@ it.effect('the log says what speech to text runs on, and when the graphics card 
     })
 );
 
+const notStarted = { event: 'speechStart', device: 'none', isCpuOnly: false, ms: 0 } as const;
+it.effect.each<[string, (gpu: ReturnType<typeof makeProcess>) => Effect.Effect<void, unknown, LocalSpeech.LocalSpeech>, boolean]>([
+    ['the call ends', () => Effect.void, false],
+    ['the model is removed', () => Effect.flatMap(LocalSpeech.LocalSpeech, ({ remove }) => remove), false],
+    ['it refuses the model', gpu => gpu.reply(1, null), true],
+    ['it crashes', gpu => gpu.crash, true],
+    ['it hangs', () => TestClock.adjust('3 minutes'), true],
+])('when %s before the graphics card is ready, the log calls that a problem only if it is one', ([, happen, isProblem]) =>
+    Effect.gen(function* () {
+        const entries = yield* logged(withGpu(({ gpu }) => Effect.andThen(happen(gpu), settle))());
+        assert.deepStrictEqual(
+            entries.map(entry => ({ ...entry, ms: 0 })),
+            [{ event: 'speechStart', device: 'cpu', isCpuOnly: true, ms: 0 }, ...(isProblem ? [notStarted] : [])]
+        );
+    })
+);
+
 it.effect.each(NOT_READY)('the call stays on the processor when %s', ([, fail]) =>
     withGpu(({ cpu, gpu, hear }) =>
         Effect.gen(function* () {

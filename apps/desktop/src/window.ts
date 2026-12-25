@@ -85,6 +85,15 @@ export function createWindow({
     webContents.on('will-redirect', event => {
         if (!isOwnPage(event.url)) event.preventDefault();
     });
+    /** When the page was loaded again after a crash. */
+    let reloadedAt = -Infinity;
+    // A call goes on without its page, so the user could neither see nor end it.
+    webContents.on('render-process-gone', (_event, { reason }) => {
+        // One that crashes at once again could do that for ever. Then `show` loads it.
+        if (reason === 'clean-exit' || window.isDestroyed() || Date.now() - reloadedAt < 10_000) return;
+        reloadedAt = Date.now();
+        webContents.reload();
+    });
     webContents.session.setPermissionRequestHandler((_contents, permission, callback, details) =>
         callback(isAllowed(permission, details.requestingUrl))
     );
@@ -182,6 +191,7 @@ export function createWindow({
         show() {
             // Hyprland tells every window that it is maximized. Electron would ask for that again and then never appear.
             if (hyprland) window.unmaximize();
+            if (webContents.isCrashed()) webContents.reload();
             window.showInactive();
             layout.onShow();
         },

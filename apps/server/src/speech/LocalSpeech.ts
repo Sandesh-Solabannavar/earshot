@@ -199,11 +199,14 @@ export const make = ({
             yield* FiberHandle.run(downloading, load);
         }).pipe(Effect.uninterruptible);
 
+        /** Those that did not end by themselves. */
+        const ended = new WeakSet<SpeechProcess>();
         /** Waits until the process is gone: before that Windows does not delete the model. */
         const end = (speech: SpeechProcess) =>
             Effect.suspend(() => {
                 const isGone = running.get(speech);
                 if (!isGone) return Effect.void;
+                ended.add(speech);
                 speech.kill();
                 return Effect.asVoid(Effect.timeoutOption(Deferred.await(isGone), STOP_LIMIT));
             });
@@ -267,7 +270,9 @@ export const make = ({
                     Effect.as(Deferred.await(isGone), null)
                 );
             const device = Option.getOrNull(yield* Effect.timeoutOption(request({ model: path }), isCpuOnly ? START_LIMIT : GPU_START_LIMIT));
-            log({ event: 'speechStart', device: device ?? 'none', isCpuOnly, ms: (yield* Clock.currentTimeMillis) - begun });
+            // A call can end before a graphics card is ready, and that is no failure.
+            if (device !== null || !ended.has(speech))
+                log({ event: 'speechStart', device: device ?? 'none', isCpuOnly, ms: (yield* Clock.currentTimeMillis) - begun });
             if (device === null) {
                 yield* end(speech);
                 return yield* NOT_STARTED;
