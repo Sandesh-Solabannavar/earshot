@@ -49,6 +49,7 @@ const DEFAULT_PREFERENCES = {
     opacity: 0.95,
     marker: true,
     hearNames: false,
+    useGraphicsCard: true,
     fullText: false,
     hideFromTaskbar: true,
     answerTo: 'everything',
@@ -116,6 +117,7 @@ function toSettings(config: FileContent, preferences: FileContent, credentials: 
         opacity: validOr(fields.opacity, preferences?.backgroundTransparency, DEFAULT_PREFERENCES.opacity),
         marker: validOr(fields.marker, preferences?.marker, DEFAULT_PREFERENCES.marker),
         hearNames: validOr(fields.hearNames, preferences?.hearNames, DEFAULT_PREFERENCES.hearNames),
+        useGraphicsCard: validOr(fields.useGraphicsCard, preferences?.useGraphicsCard, DEFAULT_PREFERENCES.useGraphicsCard),
         fullText: validOr(fields.fullText, preferences?.fullText, DEFAULT_PREFERENCES.fullText),
         hideFromTaskbar: validOr(fields.hideFromTaskbar, preferences?.hideFromTaskbar, DEFAULT_PREFERENCES.hideFromTaskbar),
         // Versions before 0.0.12 saved a switch for it.

@@ -166,6 +166,7 @@ export function Listening({ settings }: { settings: Settings }) {
     const { speechModel } = useStore();
     const isLocal = service === 'local';
     const namesId = useId();
+    const graphicsId = useId();
     return (
         <Page title="Listening">
             <Section title="Sound">
@@ -227,6 +228,19 @@ export function Listening({ settings }: { settings: Settings }) {
                 />
                 {!isLocal && <KeyRow key={service} service={service} hasKey={settings.hasKey[service]} />}
                 {isLocal && speechModel && <ModelRow model={speechModel} />}
+                {isLocal && (
+                    <Row
+                        label="Use the graphics card"
+                        hint={
+                            settings.useGraphicsCard
+                                ? 'Less work for the processor. Without a suitable card, the processor is used.'
+                                : 'The processor does all the work, and the graphics card stays free'
+                        }
+                        controlId={graphicsId}
+                    >
+                        <Switch id={graphicsId} checked={settings.useGraphicsCard} onCheckedChange={useGraphicsCard => save({ useGraphicsCard })} />
+                    </Row>
+                )}
                 <Row
                     label="Listen for names from your notes"
                     hint={

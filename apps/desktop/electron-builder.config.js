@@ -19,8 +19,8 @@ export default {
     extraMetadata: { name: 'earshot' },
     directories: { output: 'out' },
     npmRebuild: false,
-    // Everything is bundled into dist, except the library of the speech model. Its part for graphics cards is not used, and is most of its size.
-    files: ['dist', 'package.json', '!**/node_modules/@transcribe-cpp/*/*ggml-vulkan*'],
+    // Everything is bundled into dist, except the library of the speech model.
+    files: ['dist', 'package.json'],
     // The system can only start a program and load a library that is a real file.
     asarUnpack: ['**/sandbox.exe', '**/node_modules/@transcribe-cpp/**'],
     // The licences of the fonts have to come with them.

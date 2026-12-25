@@ -113,7 +113,14 @@ const followRunning = Effect.gen(function* () {
     yield* settle;
     return configs;
 });
-const CONFIG = { audioMode: 'speaker_only', language: 'en-US', transcriptionProvider: 'local', answerTo: 'everything', names: [] };
+const CONFIG = {
+    audioMode: 'speaker_only',
+    language: 'en-US',
+    transcriptionProvider: 'local',
+    useGraphicsCard: true,
+    answerTo: 'everything',
+    names: [],
+};
 const statusOf = ({ status, message, isError }: SessionState) => [status, message, isError];
 
 /** Lets the other fibers run after every step. Effect does the same by itself after 2048 steps, at any place. */

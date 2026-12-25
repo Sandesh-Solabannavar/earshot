@@ -45,8 +45,8 @@ const fork: ForkFunction = (port, onMessage, onExit) => {
         },
     });
     child.on('message', (message: unknown) => {
-        const { type, id } = (message ?? {}) as { type?: unknown; id?: unknown };
-        if (type === 'speech') startSpeech(child, join(dist, 'speech.cjs'), id);
+        const { type, id, isCpuOnly } = (message ?? {}) as { type?: unknown; id?: unknown; isCpuOnly?: unknown };
+        if (type === 'speech') startSpeech(child, join(dist, 'speech.cjs'), id, isCpuOnly === true);
         else onMessage(message);
     });
     child.on('exit', onExit);

@@ -10,7 +10,7 @@ import * as FiberHandle from 'effect/FiberHandle';
 import * as Layer from 'effect/Layer';
 import * as Option from 'effect/Option';
 import * as Schema from 'effect/Schema';
-import type * as Scope from 'effect/Scope';
+import * as Scope from 'effect/Scope';
 import * as Semaphore from 'effect/Semaphore';
 import type * as Stream from 'effect/Stream';
 import * as SubscriptionRef from 'effect/SubscriptionRef';
@@ -32,8 +32,12 @@ const STOPPED = 'The download stopped. Check your internet connection and try ag
 const NOT_SAVED = 'The speech model could not be saved. Check the free disk space and try again.';
 /** A slow disk needs a while for the model. */
 const START_LIMIT = '30 seconds';
+/** The first time, its driver has to compile a lot. Nobody waits for it. */
+const GPU_START_LIMIT = '3 minutes';
 /** For a process that no longer reacts. It has a shorter limit of its own for each sentence. */
 const ANSWER_LIMIT = '30 seconds';
+/** A graphics card needs less than a second. One that takes this long hangs, or is slower than the processor. */
+const GPU_ANSWER_LIMIT = '5 seconds';
 const NOT_STARTED = new AppError({
     message: 'Speech recognition on this computer did not start. Remove the speech model in Settings and download it again.',
 });
@@ -54,7 +58,7 @@ export class LocalSpeech extends Context.Service<
         /** Fails when a call in this language cannot be heard. */
         readonly check: (language: string) => Effect.Effect<void, AppError>;
         /** Starts the model, which stays in memory until the scope ends. */
-        readonly open: (language: string) => Effect.Effect<Transcribe, AppError, Scope.Scope>;
+        readonly open: (language: string, useGraphicsCard: boolean) => Effect.Effect<Transcribe, AppError, Scope.Scope>;
         /** For an erase: ends the download and lets go of the model. */
         readonly stop: Effect.Effect<void>;
     }
@@ -91,23 +95,24 @@ function listen() {
     });
 }
 
-/** Asks the desktop for it, because only that can start one. */
-export const startProcess = Effect.callback<SpeechProcess, AppError>(resume => {
-    if (!parentPort) return resume(Effect.fail(NOT_STARTED));
-    // Not earlier: the first listener lets the messages in, and an erase could come before `main.ts` listens for it.
-    listen();
-    const id = ++lastRequest;
-    waiting.set(id, speech => (waiting.delete(id), resume(Effect.succeed(speech))));
-    parentPort.postMessage({ type: 'speech', id });
-    return Effect.sync(() => void waiting.delete(id));
-});
+/** Asks the desktop for it, because only that can start one. With `isCpuOnly` it leaves the graphics card alone. */
+export const startProcess = (isCpuOnly: boolean) =>
+    Effect.callback<SpeechProcess, AppError>(resume => {
+        if (!parentPort) return resume(Effect.fail(NOT_STARTED));
+        // Not earlier: the first listener lets the messages in, and an erase could come before `main.ts` listens for it.
+        listen();
+        const id = ++lastRequest;
+        waiting.set(id, speech => (waiting.delete(id), resume(Effect.succeed(speech))));
+        parentPort.postMessage({ type: 'speech', id, isCpuOnly });
+        return Effect.sync(() => void waiting.delete(id));
+    });
 
 export const make = ({
     model = MODEL,
     startProcess,
 }: {
     readonly model?: typeof MODEL;
-    readonly startProcess: Effect.Effect<SpeechProcess, AppError>;
+    readonly startProcess: (isCpuOnly: boolean) => Effect.Effect<SpeechProcess, AppError>;
 }) =>
     Effect.gen(function* () {
         const { configDir } = yield* ServerConfig;
@@ -117,6 +122,8 @@ export const make = ({
         const downloading = yield* FiberHandle.make<void>();
         /** The processes that run now, and when each is gone. */
         const running = new Map<SpeechProcess, Deferred.Deferred<void>>();
+        /** How often all of them were ended on purpose. */
+        let letGos = 0;
 
         const missing = (error = ''): SpeechModel => ({ status: 'missing', megabytes: 0, error });
         const megabytes = (bytes: number) => Math.round(bytes / 1e6);
@@ -197,7 +204,10 @@ export const make = ({
                 speech.kill();
                 return Effect.asVoid(Effect.timeoutOption(Deferred.await(isGone), STOP_LIMIT));
             });
-        const letGo = Effect.suspend(() => Effect.forEach([...running.keys()], end, { concurrency: 'unbounded', discard: true }));
+        const letGo = Effect.suspend(() => {
+            letGos++;
+            return Effect.forEach([...running.keys()], end, { concurrency: 'unbounded', discard: true });
+        });
 
         const remove = Effect.gen(function* () {
             yield* FiberHandle.clear(downloading);
@@ -217,15 +227,12 @@ export const make = ({
             }
         });
 
-        const start = Effect.fn('LocalSpeech.open')(function* (language: string) {
-            yield* check(language);
-            const refused = refusal();
-            if (refused) return yield* refused;
-            const code = languageCode(language);
+        /** Starts a process and loads the model in it. */
+        const launch = Effect.fn('LocalSpeech.launch')(function* (isCpuOnly: boolean) {
             const isGone = Deferred.makeUnsafe<void>();
             const waiting = new Map<number, (text: string | null) => void>();
             const speech = yield* Effect.acquireRelease(
-                startProcess.pipe(
+                startProcess(isCpuOnly).pipe(
                     Effect.timeoutOrElse({ duration: START_LIMIT, orElse: () => NOT_STARTED }),
                     Effect.interruptible,
                     Effect.tap(speech =>
@@ -255,24 +262,66 @@ export const make = ({
                     }),
                     Effect.as(Deferred.await(isGone), null)
                 );
-            const started = yield* Effect.timeoutOption(request({ model: path }), START_LIMIT);
-            if (Option.getOrNull(started) === null) return yield* NOT_STARTED;
+            const device = Option.getOrNull(yield* Effect.timeoutOption(request({ model: path }), isCpuOnly ? START_LIMIT : GPU_START_LIMIT));
+            if (device === null) {
+                yield* end(speech);
+                return yield* NOT_STARTED;
+            }
+            return { speech, request, isGone, isOnCpu: device === 'cpu' };
+        });
+
+        const start = Effect.fn('LocalSpeech.open')(function* (language: string, useGraphicsCard: boolean) {
+            yield* check(language);
+            const refused = refusal();
+            if (refused) return yield* refused;
+            const code = languageCode(language);
+            const scope = yield* Effect.scope;
+            const before = letGos;
+            // The processor is ready at once, and a graphics card is not.
+            let current = yield* launch(true);
 
             // It does one at a time, and the limit is for one.
             const turn = Semaphore.makeUnsafe(1);
-            const transcribe: Transcribe = Effect.fnUntraced(function* (pcm16k) {
-                // A copy: a part of a larger buffer would be sent with all of it.
-                const reply = yield* turn.withPermit(
-                    Effect.timeoutOption(request({ pcm16k: new Uint8Array(pcm16k), language: code }), ANSWER_LIMIT).pipe(
+            const switchToGpu = Effect.gen(function* () {
+                const gpu = yield* launch(false);
+                // There is none, or the model is being removed.
+                if (gpu.isOnCpu || letGos !== before) return yield* end(gpu.speech);
+                const cpu = current;
+                // Not in the middle of a sentence.
+                yield* turn.withPermit(Effect.sync(() => (current = gpu)));
+                yield* end(cpu.speech);
+            });
+            // Without a graphics card that works, the processor simply goes on.
+            if (useGraphicsCard) yield* Effect.forkIn(Effect.ignore(switchToGpu), scope);
+            const hear = (pcm16k: Uint8Array) =>
+                Effect.suspend(() => {
+                    const { request, speech, isOnCpu } = current;
+                    // A copy: a part of a larger buffer would be sent with all of it.
+                    return Effect.timeoutOption(
+                        request({ pcm16k: new Uint8Array(pcm16k), language: code }),
+                        isOnCpu ? ANSWER_LIMIT : GPU_ANSWER_LIMIT
+                    ).pipe(
                         // Those that wait would only wait as long.
                         Effect.tap(reply => Effect.sync(() => Option.isNone(reply) && speech.kill()))
-                    )
-                );
+                    );
+                });
+            /** When the graphics card fails, the processor hears the same sentence again, and all that follow. */
+            const hearSafely = Effect.fnUntraced(function* (pcm16k: Uint8Array) {
+                const reply = yield* hear(pcm16k);
+                if (Option.getOrNull(reply) !== null || current.isOnCpu || letGos !== before) return reply;
+                yield* end(current.speech);
+                const cpu = yield* Effect.option(Scope.provide(launch(true), scope));
+                if (Option.isNone(cpu)) return reply;
+                current = cpu.value;
+                return yield* hear(pcm16k);
+            });
+            const transcribe: Transcribe = Effect.fnUntraced(function* (pcm16k) {
+                const reply = yield* turn.withPermit(hearSafely(pcm16k));
                 const text = Option.getOrNull(reply);
                 if (text !== null) return text;
                 return yield* new TranscriptionError({
                     message:
-                        Option.isSome(reply) && (yield* Deferred.isDone(isGone))
+                        Option.isSome(reply) && (yield* Deferred.isDone(current.isGone))
                             ? 'Speech recognition stopped unexpectedly. Start a new session.'
                             : 'This computer took too long to turn speech into text',
                 });

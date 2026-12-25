@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
-import type { SpeechModel } from '@earshot/contracts';
+import { AppError, type SpeechModel } from '@earshot/contracts';
 import { assert, it } from '@effect/vitest';
 import * as Effect from 'effect/Effect';
 import * as Exit from 'effect/Exit';
@@ -79,14 +79,19 @@ type Model = Effect.Success<typeof serve>['model'];
 const withSpeech = <A, E>(
     folder: string,
     test: Effect.Effect<A, E, LocalSpeech.LocalSpeech | JsonFiles | Scope.Scope>,
-    { model, speech = makeProcess().speech }: { model: Model; speech?: LocalSpeech.SpeechProcess }
+    { model, speech = makeProcess().speech, gpu }: { model: Model; speech?: LocalSpeech.SpeechProcess; gpu?: LocalSpeech.SpeechProcess }
 ) =>
     test.pipe(
         Effect.scoped,
         Effect.provide(
-            Layer.effect(LocalSpeech.LocalSpeech, LocalSpeech.make({ model, startProcess: Effect.succeed(speech) })).pipe(
-                Layer.provideMerge(storage(folder))
-            )
+            Layer.effect(
+                LocalSpeech.LocalSpeech,
+                LocalSpeech.make({
+                    model,
+                    startProcess: isCpuOnly =>
+                        isCpuOnly ? Effect.succeed(speech) : gpu ? Effect.succeed(gpu) : Effect.fail(new AppError({ message: 'No graphics card' })),
+                })
+            ).pipe(Layer.provideMerge(storage(folder)))
         )
     );
 
@@ -259,10 +264,10 @@ it.effect(
                 Effect.gen(function* () {
                     const { open } = yield* LocalSpeech.LocalSpeech;
                     const scope = yield* Scope.make();
-                    const opening = yield* Effect.forkChild(Scope.provide(open('cmn-CN'), scope));
+                    const opening = yield* Effect.forkChild(Scope.provide(open('cmn-CN', true), scope));
                     yield* until(() => sent.length === 1);
                     assert.deepStrictEqual(sent, [{ id: 1, work: { model: join(folder, 'speech', NAME) } }]);
-                    yield* reply(1, '');
+                    yield* reply(1, 'cpu');
                     const transcribe = yield* Fiber.join(opening);
 
                     // A part of a larger buffer, as the sound comes.
@@ -306,7 +311,7 @@ it.effect(
             yield* withSpeech(
                 folder,
                 Effect.gen(function* () {
-                    const opening = yield* Effect.forkChild((yield* LocalSpeech.LocalSpeech).open('en'));
+                    const opening = yield* Effect.forkChild((yield* LocalSpeech.LocalSpeech).open('en', true));
                     yield* until(() => atStart.sent.length === 1);
                     yield* atStart.crash;
                     assert.include((yield* Effect.flip(Fiber.join(opening))).message, 'did not start');
@@ -317,9 +322,9 @@ it.effect(
             yield* withSpeech(
                 folder,
                 Effect.gen(function* () {
-                    const opening = yield* Effect.forkChild((yield* LocalSpeech.LocalSpeech).open('en'));
+                    const opening = yield* Effect.forkChild((yield* LocalSpeech.LocalSpeech).open('en', true));
                     yield* until(() => later.sent.length === 1);
-                    yield* later.reply(1, '');
+                    yield* later.reply(1, 'cpu');
                     const transcribe = yield* Fiber.join(opening);
                     const waiting = yield* Effect.forkChild(transcribe(new Uint8Array(2)));
                     yield* settle;
@@ -347,15 +352,15 @@ it.effect(
                 folder,
                 Effect.gen(function* () {
                     const { open } = yield* LocalSpeech.LocalSpeech;
-                    const opening = yield* Effect.forkChild(Effect.scoped(open('en')));
+                    const opening = yield* Effect.forkChild(Effect.scoped(open('en', true)));
                     yield* until(() => sent.length === 1);
                     yield* TestClock.adjust('30 seconds');
                     assert.include((yield* Effect.flip(Fiber.join(opening))).message, 'did not start');
                     assert.strictEqual(kills(), 1);
 
-                    const again = yield* Effect.forkChild(open('en'));
+                    const again = yield* Effect.forkChild(open('en', true));
                     yield* until(() => sent.length === 2);
-                    yield* reply(1, '');
+                    yield* reply(1, 'cpu');
                     const transcribe = yield* Fiber.join(again);
                     // The limit is for one sentence, not for those before it.
                     const slow = yield* Effect.forkChild(
@@ -387,6 +392,172 @@ it.effect(
     )
 );
 
+/** A call that has begun on the processor, while a graphics card gets ready. */
+const withGpu = (
+    test: (call: {
+        readonly folder: string;
+        readonly cpu: ReturnType<typeof makeProcess>;
+        readonly gpu: ReturnType<typeof makeProcess>;
+        /** Ends when `by` has answered. */
+        readonly hear: (sound: number, by: 'cpu' | 'gpu') => Effect.Effect<void>;
+        readonly transcribe: Effect.Success<ReturnType<LocalSpeech.LocalSpeech['Service']['open']>>;
+    }) => Effect.Effect<void, unknown, LocalSpeech.LocalSpeech | Scope.Scope>
+) =>
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { model } = yield* serve;
+            saveModel(folder);
+            const [cpu, gpu] = [makeProcess(), makeProcess()];
+            // As the system does it.
+            const killable = ({ speech, crash }: typeof cpu) => ({ ...speech, kill: () => (speech.kill(), void Effect.runFork(crash)) });
+            yield* withSpeech(
+                folder,
+                Effect.gen(function* () {
+                    const opening = yield* Effect.forkChild((yield* LocalSpeech.LocalSpeech).open('de', true));
+                    yield* until(() => cpu.sent.length === 1);
+                    // One after the other: together they would make the start slower.
+                    assert.lengthOf(gpu.sent, 0);
+                    yield* cpu.reply(1, 'cpu');
+                    const transcribe = yield* Fiber.join(opening);
+                    yield* until(() => gpu.sent.length === 1);
+                    assert.deepStrictEqual(gpu.sent[0]!.work, { model: join(folder, 'speech', NAME) });
+                    const hear = Effect.fnUntraced(function* (sound: number, by: 'cpu' | 'gpu') {
+                        const { sent, reply } = by === 'cpu' ? cpu : gpu;
+                        const before = sent.length;
+                        const hearing = yield* Effect.forkChild(transcribe(new Uint8Array([sound, sound])));
+                        yield* until(() => sent.length > before);
+                        const { id, work } = sent.at(-1)!;
+                        assert.deepStrictEqual('pcm16k' in work && [work.language, ...work.pcm16k], ['de', sound, sound]);
+                        yield* reply(id, `${sound}`);
+                        assert.strictEqual(yield* Effect.orDie(Fiber.join(hearing)), `${sound}`);
+                    });
+                    yield* test({ folder, cpu, gpu, hear, transcribe });
+                }),
+                { model, speech: killable(cpu), gpu: killable(gpu) }
+            );
+        }).pipe(Effect.scoped)
+    );
+
+it.effect(
+    'without the graphics card nothing is started for it',
+    withFolder(folder =>
+        Effect.gen(function* () {
+            const { model } = yield* serve;
+            saveModel(folder);
+            const [cpu, gpu] = [makeProcess(), makeProcess()];
+            yield* withSpeech(
+                folder,
+                Effect.gen(function* () {
+                    const opening = yield* Effect.forkChild((yield* LocalSpeech.LocalSpeech).open('en', false));
+                    yield* until(() => cpu.sent.length === 1);
+                    yield* cpu.reply(1, 'cpu');
+                    yield* Fiber.join(opening);
+                    yield* settle;
+                    assert.lengthOf(gpu.sent, 0);
+                    yield* cpu.crash;
+                }),
+                { model, speech: cpu.speech, gpu: gpu.speech }
+            );
+        }).pipe(Effect.scoped)
+    )
+);
+
+it.effect(
+    'a call begins on the processor, and the graphics card takes over between two sentences',
+    withGpu(({ cpu, gpu, hear, transcribe }) =>
+        Effect.gen(function* () {
+            yield* hear(1, 'cpu');
+            const during = yield* Effect.forkChild(transcribe(new Uint8Array(2)));
+            yield* until(() => cpu.sent.length === 3);
+            // The first time it takes long.
+            yield* TestClock.adjust('9 seconds');
+            yield* gpu.reply(1, 'gpu');
+            assert.strictEqual(cpu.kills(), 0);
+            yield* cpu.reply(3, 'Whole.');
+            assert.strictEqual(yield* Effect.orDie(Fiber.join(during)), 'Whole.');
+            yield* until(() => cpu.kills() === 1);
+            yield* hear(2, 'gpu');
+            yield* hear(3, 'gpu');
+            assert.strictEqual(gpu.kills(), 0);
+        })
+    )
+);
+
+const NOT_READY: [string, (gpu: ReturnType<typeof makeProcess>) => Effect.Effect<void>][] = [
+    ['there is no graphics card', gpu => gpu.reply(1, 'cpu')],
+    ['it refuses the model', gpu => gpu.reply(1, null)],
+    ['it crashes', gpu => gpu.crash],
+    ['it hangs', () => TestClock.adjust('3 minutes')],
+];
+it.effect.each(NOT_READY)('the call stays on the processor when %s', ([, fail]) =>
+    withGpu(({ cpu, gpu, hear }) =>
+        Effect.gen(function* () {
+            yield* fail(gpu);
+            yield* settle;
+            yield* hear(1, 'cpu');
+            yield* hear(2, 'cpu');
+            assert.strictEqual(cpu.kills(), 0);
+            assert.lengthOf(gpu.sent, 1);
+        })
+    )()
+);
+
+const FAILS: [string, (gpu: ReturnType<typeof makeProcess>) => Effect.Effect<void>][] = [
+    ['fails', gpu => gpu.reply(3, null)],
+    ['crashes', gpu => gpu.crash],
+    ['hangs', () => TestClock.adjust('5 seconds')],
+];
+it.effect.each(FAILS)('the processor hears the same sentence again when the graphics card %s in a call, and those after it', ([, fail]) =>
+    withGpu(({ cpu, gpu, hear, transcribe }) =>
+        Effect.gen(function* () {
+            yield* gpu.reply(1, 'gpu');
+            yield* until(() => cpu.kills() === 1);
+            yield* hear(1, 'gpu');
+            const [lost, behind] = [
+                yield* Effect.forkChild(transcribe(new Uint8Array([2, 2]))),
+                yield* Effect.forkChild(transcribe(new Uint8Array([3, 3]))),
+            ];
+            yield* until(() => gpu.sent.length === 3);
+            yield* fail(gpu);
+            // A new one, which gets the model first.
+            yield* until(() => cpu.sent.length === 2);
+            yield* cpu.reply(1, 'cpu');
+            yield* until(() => cpu.sent.length === 3);
+            // The processor may be slower than a graphics card.
+            yield* TestClock.adjust('9 seconds');
+            yield* cpu.reply(2, 'Two.');
+            yield* until(() => cpu.sent.length === 4);
+            yield* cpu.reply(3, 'Three.');
+            assert.deepStrictEqual(yield* Effect.orDie(Effect.all([Fiber.join(lost), Fiber.join(behind)])), ['Two.', 'Three.']);
+            assert.deepStrictEqual(
+                cpu.sent.slice(2).map(({ work }) => 'pcm16k' in work && [...work.pcm16k]),
+                [
+                    [2, 2],
+                    [3, 3],
+                ]
+            );
+            yield* hear(4, 'cpu');
+            assert.lengthOf(gpu.sent, 3);
+        })
+    )()
+);
+
+it.effect(
+    'the processor does not start again when the model is removed during a call',
+    withGpu(({ folder, cpu, gpu, transcribe }) =>
+        Effect.gen(function* () {
+            yield* gpu.reply(1, 'gpu');
+            yield* until(() => cpu.kills() === 1);
+            const hearing = yield* Effect.forkChild(transcribe(new Uint8Array(2)));
+            yield* until(() => gpu.sent.length === 2);
+            yield* (yield* LocalSpeech.LocalSpeech).remove;
+            assert.include((yield* Effect.flip(Fiber.join(hearing))).message, 'stopped unexpectedly');
+            assert.lengthOf(cpu.sent, 1);
+            assert.deepStrictEqual(listOf(folder), []);
+        })
+    )
+);
+
 it.effect('a process that never comes, or comes too late, does not take the place of the next one', () =>
     Effect.gen(function* () {
         const killed = vi.spyOn(process, 'kill').mockReturnValue(true);
@@ -395,7 +566,7 @@ it.effect('a process that never comes, or comes too late, does not take the plac
         const arrive = (id: number) =>
             desktop.listeners.forEach(listener => listener({ data: { type: 'speech', id, pid: 1000 + id }, ports: [port] }));
 
-        const [never, late, next] = yield* Effect.all(Array.from({ length: 3 }, () => Effect.forkChild(LocalSpeech.startProcess)));
+        const [never, late, next] = yield* Effect.all(Array.from({ length: 3 }, () => Effect.forkChild(LocalSpeech.startProcess(false))));
         yield* until(() => desktop.asked.length === 3);
         assert.deepStrictEqual(desktop.asked, [1, 2, 3]);
         yield* Fiber.interrupt(never!);
