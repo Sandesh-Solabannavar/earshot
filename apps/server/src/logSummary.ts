@@ -134,7 +134,12 @@ export function describeLog(content: string, since: number): string {
             say(`Call with ${line.provider} (${line.model}${line.isFallback ? ', the fallback' : ''}), speech to text by ${service}`);
         }
         call?.push(line);
-        if (line.event === 'speechStart' && line.device !== 'none') say(`speech to text runs on: ${line.device}`);
+        if (line.event === 'speechStart' && line.device !== 'none') {
+            const isCard = !line.isCpuOnly && line.device !== 'cpu';
+            say(isCard ? `the graphics card is ready: ${line.device}` : `speech to text runs on: ${line.device}`);
+        }
+        if (line.event === 'speechFaster')
+            say(line.device === 'cpu' ? 'the processor was faster than the graphics card and goes on' : `speech to text runs on: ${line.device}`);
         if (line.event === 'pageBack') say('the window reacts again');
         const problem = describeProblem(line);
         if (problem) complain(problem);

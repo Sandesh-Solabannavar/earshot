@@ -38,7 +38,7 @@ const START_LIMIT = '30 seconds';
 const GPU_START_LIMIT = '3 minutes';
 /** For a process that no longer reacts. It has a shorter limit of its own for each sentence. */
 const ANSWER_LIMIT = '30 seconds';
-/** A graphics card needs less than a second. One that takes this long hangs, or is slower than the processor. */
+/** One that was faster than the processor needs about a second. One that takes this long most likely hangs. */
 const GPU_ANSWER_LIMIT = '5 seconds';
 const NOT_STARTED = new AppError({
     message: 'Speech recognition on this computer did not start. Remove the speech model in Settings and download it again.',
@@ -272,7 +272,7 @@ export const make = ({
                 yield* end(speech);
                 return yield* NOT_STARTED;
             }
-            return { speech, request, isGone, isOnCpu: device === 'cpu' };
+            return { speech, request, isGone, device, isOnCpu: device === 'cpu' };
         });
 
         const start = Effect.fn('LocalSpeech.open')(function* (language: string, useGraphicsCard: boolean) {
@@ -284,23 +284,21 @@ export const make = ({
             const before = letGos;
             // The processor is ready at once, and a graphics card is not.
             let current = yield* launch(true);
+            /** A graphics card that is ready, until it was compared with the processor. */
+            let rival: typeof current | undefined;
 
             // It does one at a time, and the limit is for one.
             const turn = Semaphore.makeUnsafe(1);
-            const switchToGpu = Effect.gen(function* () {
+            const startGpu = Effect.gen(function* () {
                 const gpu = yield* launch(false);
                 // There is none, or the model is being removed.
                 if (gpu.isOnCpu || letGos !== before) return yield* end(gpu.speech);
-                const cpu = current;
-                // Not in the middle of a sentence.
-                yield* turn.withPermit(Effect.sync(() => (current = gpu)));
-                yield* end(cpu.speech);
+                rival = gpu;
             });
             // Without a graphics card that works, the processor simply goes on.
-            if (useGraphicsCard) yield* Effect.forkIn(Effect.ignore(switchToGpu), scope);
-            const hear = (pcm16k: Uint8Array) =>
+            if (useGraphicsCard) yield* Effect.forkIn(Effect.ignore(startGpu), scope);
+            const hear = ({ request, speech, isOnCpu }: typeof current, pcm16k: Uint8Array) =>
                 Effect.suspend(() => {
-                    const { request, speech, isOnCpu } = current;
                     // A copy: a part of a larger buffer would be sent with all of it.
                     return Effect.timeoutOption(
                         request({ pcm16k: new Uint8Array(pcm16k), language: code }),
@@ -310,16 +308,40 @@ export const make = ({
                         Effect.tap(reply => Effect.sync(() => Option.isNone(reply) && speech.kill()))
                     );
                 });
+            const cardFailed = (reply: Option.Option<string | null>) =>
+                log({ event: 'speechCardFailed', reason: Option.isNone(reply) ? 'timeout' : 'failed' });
+            /** Both hear the same sentence, and the one that is done first goes on with the call. A card that is part of the processor can be the slower one. */
+            const compare = Effect.fnUntraced(function* (gpu: typeof current, pcm16k: Uint8Array) {
+                const cpu = current;
+                rival = undefined;
+                let hasFailed = false;
+                const hearBy = (by: typeof current) =>
+                    Effect.flatMap(hear(by, pcm16k), reply => {
+                        if (Option.getOrNull(reply) !== null) return Effect.succeed({ by, reply });
+                        if (by === gpu && letGos === before) {
+                            hasFailed = true;
+                            cardFailed(reply);
+                        }
+                        return Effect.fail(reply);
+                    });
+                const { by, reply } = yield* Effect.race(hearBy(cpu), hearBy(gpu)).pipe(Effect.catch(reply => Effect.succeed({ by: cpu, reply })));
+                current = by;
+                if (letGos === before && !hasFailed) log({ event: 'speechFaster', device: by.device });
+                // Nobody waits for it.
+                yield* Effect.forkIn(end((by === cpu ? gpu : cpu).speech), scope);
+                return reply;
+            });
             /** When the graphics card fails, the processor hears the same sentence again, and all that follow. */
             const hearSafely = Effect.fnUntraced(function* (pcm16k: Uint8Array) {
-                const reply = yield* hear(pcm16k);
+                if (rival) return yield* compare(rival, pcm16k);
+                const reply = yield* hear(current, pcm16k);
                 if (Option.getOrNull(reply) !== null || current.isOnCpu || letGos !== before) return reply;
-                log({ event: 'speechCardFailed', reason: Option.isNone(reply) ? 'timeout' : 'failed' });
+                cardFailed(reply);
                 yield* end(current.speech);
                 const cpu = yield* Effect.option(Scope.provide(launch(true), scope));
                 if (Option.isNone(cpu)) return reply;
                 current = cpu.value;
-                return yield* hear(pcm16k);
+                return yield* hear(current, pcm16k);
             });
             const transcribe: Transcribe = Effect.fnUntraced(function* (pcm16k) {
                 const reply = yield* turn.withPermit(hearSafely(pcm16k));

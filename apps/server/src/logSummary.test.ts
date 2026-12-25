@@ -99,3 +99,19 @@ it('says so when there is nothing', () => {
     expect(describeLog('', 0)).toBe('The log has nothing from this time.');
     expect(describeLog(line(0, { event: 'end' }), START + 1)).toBe('The log has nothing from this time.');
 });
+
+it('says when the graphics card is ready, and which of the two goes on', () => {
+    const start = { event: 'speechStart', ms: 800 } as const;
+    const content = [
+        line(0, { ...start, device: 'cpu', isCpuOnly: true }),
+        line(7, { ...start, device: 'igpu', isCpuOnly: false }),
+        line(9, { event: 'speechFaster', device: 'cpu' }),
+        line(20, { event: 'speechFaster', device: 'gpu' }),
+    ].join('');
+    expect(describeLog(content, START).split('\n').slice(0, 4)).toEqual([
+        '2026-12-25 15:00:00  speech to text runs on: cpu',
+        '2026-12-25 15:00:07  the graphics card is ready: igpu',
+        '2026-12-25 15:00:09  the processor was faster than the graphics card and goes on',
+        '2026-12-25 15:00:20  speech to text runs on: gpu',
+    ]);
+});

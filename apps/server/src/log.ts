@@ -70,6 +70,8 @@ export type LogEntry =
     | ({ readonly event: 'restart' | 'fallback'; readonly isOk: boolean } & Answerer)
     /** Speech to text on this computer. `device` is `cpu` or a kind of graphics card, and `none` when it did not start. */
     | { readonly event: 'speechStart'; readonly device: string; readonly isCpuOnly: boolean; readonly ms: number }
+    /** Both had the same sentence, and this one was done first, so it goes on alone. */
+    | { readonly event: 'speechFaster'; readonly device: string }
     /** The graphics card failed, and the processor goes on. */
     | { readonly event: 'speechCardFailed'; readonly reason: 'timeout' | 'failed' }
     /** An exception nobody expected: its kind, and the place in the code. */

@@ -402,6 +402,8 @@ const withGpu = (
         /** Ends when `by` has answered. */
         readonly hear: (sound: number, by: 'cpu' | 'gpu') => Effect.Effect<void>;
         readonly transcribe: Effect.Success<ReturnType<LocalSpeech.LocalSpeech['Service']['open']>>;
+        /** The graphics card gets ready, and is the first one to be done with the next sentence. */
+        readonly takeOver: Effect.Effect<void>;
     }) => Effect.Effect<void, unknown, LocalSpeech.LocalSpeech | Scope.Scope>
 ) =>
     withFolder(folder =>
@@ -432,7 +434,12 @@ const withGpu = (
                         yield* reply(id, `${sound}`);
                         assert.strictEqual(yield* Effect.orDie(Fiber.join(hearing)), `${sound}`);
                     });
-                    yield* test({ folder, cpu, gpu, hear, transcribe });
+                    const takeOver = Effect.gen(function* () {
+                        yield* gpu.reply(1, 'gpu');
+                        yield* hear(0, 'gpu');
+                        yield* until(() => cpu.kills() === 1);
+                    });
+                    yield* test({ folder, cpu, gpu, hear, transcribe, takeOver });
                 }),
                 { model, speech: killable(cpu), gpu: killable(gpu) }
             );
@@ -464,7 +471,7 @@ it.effect(
 );
 
 it.effect(
-    'a call begins on the processor, and the graphics card takes over between two sentences',
+    'a call begins on the processor, and a graphics card that is done first with a sentence takes over',
     withGpu(({ cpu, gpu, hear, transcribe }) =>
         Effect.gen(function* () {
             yield* hear(1, 'cpu');
@@ -476,10 +483,44 @@ it.effect(
             assert.strictEqual(cpu.kills(), 0);
             yield* cpu.reply(3, 'Whole.');
             assert.strictEqual(yield* Effect.orDie(Fiber.join(during)), 'Whole.');
-            yield* until(() => cpu.kills() === 1);
+            assert.strictEqual(cpu.kills(), 0);
             yield* hear(2, 'gpu');
+            // Both had it.
+            assert.deepStrictEqual(cpu.sent.at(-1)!.work, gpu.sent.at(-1)!.work);
+            yield* until(() => cpu.kills() === 1);
             yield* hear(3, 'gpu');
             assert.strictEqual(gpu.kills(), 0);
+            assert.lengthOf(cpu.sent, 4);
+        })
+    )
+);
+
+it.effect(
+    'the call stays on the processor when that is done first, and the graphics card is given back',
+    withGpu(({ cpu, gpu, hear }) =>
+        Effect.gen(function* () {
+            yield* gpu.reply(1, 'igpu');
+            yield* hear(1, 'cpu');
+            assert.lengthOf(gpu.sent, 2);
+            yield* until(() => gpu.kills() === 1);
+            yield* hear(2, 'cpu');
+            assert.lengthOf(gpu.sent, 2);
+            assert.strictEqual(cpu.kills(), 0);
+        })
+    )
+);
+
+it.effect(
+    'the graphics card takes over when the processor fails while they are compared',
+    withGpu(({ cpu, gpu, hear, transcribe }) =>
+        Effect.gen(function* () {
+            yield* gpu.reply(1, 'gpu');
+            const hearing = yield* Effect.forkChild(transcribe(new Uint8Array(2)));
+            yield* until(() => gpu.sent.length === 2);
+            yield* cpu.crash;
+            yield* gpu.reply(2, 'Heard.');
+            assert.strictEqual(yield* Effect.orDie(Fiber.join(hearing)), 'Heard.');
+            yield* hear(1, 'gpu');
         })
     )
 );
@@ -498,20 +539,19 @@ const logged = <A, E, R>(test: Effect.Effect<A, E, R>) =>
         return entries;
     });
 
-it.effect('the log says what speech to text runs on, and when the graphics card fails', () =>
+it.effect('the log says what speech to text runs on, which one was faster, and when the graphics card fails', () =>
     Effect.gen(function* () {
         const entries = yield* logged(
-            withGpu(({ cpu, gpu, transcribe }) =>
+            withGpu(({ cpu, gpu, transcribe, takeOver }) =>
                 Effect.gen(function* () {
                     yield* TestClock.adjust('9 seconds');
-                    yield* gpu.reply(1, 'gpu');
-                    yield* until(() => cpu.kills() === 1);
+                    yield* takeOver;
                     const hearing = yield* Effect.forkChild(transcribe(new Uint8Array(2)));
-                    yield* until(() => gpu.sent.length === 2);
+                    yield* until(() => gpu.sent.length === 3);
                     yield* TestClock.adjust('5 seconds');
-                    yield* until(() => cpu.sent.length === 2);
-                    yield* cpu.reply(1, 'cpu');
                     yield* until(() => cpu.sent.length === 3);
+                    yield* cpu.reply(1, 'cpu');
+                    yield* until(() => cpu.sent.length === 4);
                     yield* cpu.reply(2, 'A secret.');
                     yield* Fiber.join(hearing);
                 })
@@ -520,6 +560,7 @@ it.effect('the log says what speech to text runs on, and when the graphics card 
         assert.deepStrictEqual(entries, [
             { event: 'speechStart', device: 'cpu', isCpuOnly: true, ms: 0 },
             { event: 'speechStart', device: 'gpu', isCpuOnly: false, ms: 9000 },
+            { event: 'speechFaster', device: 'gpu' },
             { event: 'speechCardFailed', reason: 'timeout' },
             { event: 'speechStart', device: 'cpu', isCpuOnly: true, ms: 0 },
         ]);
@@ -545,11 +586,9 @@ const FAILS: [string, (gpu: ReturnType<typeof makeProcess>) => Effect.Effect<voi
     ['hangs', () => TestClock.adjust('5 seconds')],
 ];
 it.effect.each(FAILS)('the processor hears the same sentence again when the graphics card %s in a call, and those after it', ([, fail]) =>
-    withGpu(({ cpu, gpu, hear, transcribe }) =>
+    withGpu(({ cpu, gpu, hear, transcribe, takeOver }) =>
         Effect.gen(function* () {
-            yield* gpu.reply(1, 'gpu');
-            yield* until(() => cpu.kills() === 1);
-            yield* hear(1, 'gpu');
+            yield* takeOver;
             const [lost, behind] = [
                 yield* Effect.forkChild(transcribe(new Uint8Array([2, 2]))),
                 yield* Effect.forkChild(transcribe(new Uint8Array([3, 3]))),
@@ -557,17 +596,17 @@ it.effect.each(FAILS)('the processor hears the same sentence again when the grap
             yield* until(() => gpu.sent.length === 3);
             yield* fail(gpu);
             // A new one, which gets the model first.
-            yield* until(() => cpu.sent.length === 2);
-            yield* cpu.reply(1, 'cpu');
             yield* until(() => cpu.sent.length === 3);
+            yield* cpu.reply(1, 'cpu');
+            yield* until(() => cpu.sent.length === 4);
             // The processor may be slower than a graphics card.
             yield* TestClock.adjust('9 seconds');
             yield* cpu.reply(2, 'Two.');
-            yield* until(() => cpu.sent.length === 4);
+            yield* until(() => cpu.sent.length === 5);
             yield* cpu.reply(3, 'Three.');
             assert.deepStrictEqual(yield* Effect.orDie(Effect.all([Fiber.join(lost), Fiber.join(behind)])), ['Two.', 'Three.']);
             assert.deepStrictEqual(
-                cpu.sent.slice(2).map(({ work }) => 'pcm16k' in work && [...work.pcm16k]),
+                cpu.sent.slice(3).map(({ work }) => 'pcm16k' in work && [...work.pcm16k]),
                 [
                     [2, 2],
                     [3, 3],
@@ -579,17 +618,57 @@ it.effect.each(FAILS)('the processor hears the same sentence again when the grap
     )()
 );
 
+it.effect.each<[string, (gpu: ReturnType<typeof makeProcess>) => Effect.Effect<void>, string]>([
+    ['fails', gpu => gpu.reply(2, null), 'failed'],
+    ['crashes', gpu => gpu.crash, 'failed'],
+    ['hangs', () => TestClock.adjust('5 seconds'), 'timeout'],
+])('the call stays on the processor when the graphics card %s while they are compared', ([, fail, reason]) =>
+    Effect.gen(function* () {
+        const entries = yield* logged(
+            withGpu(({ cpu, gpu, hear, transcribe }) =>
+                Effect.gen(function* () {
+                    yield* gpu.reply(1, 'gpu');
+                    const hearing = yield* Effect.forkChild(transcribe(new Uint8Array(2)));
+                    yield* until(() => gpu.sent.length === 2);
+                    yield* fail(gpu);
+                    yield* cpu.reply(2, 'Heard.');
+                    assert.strictEqual(yield* Effect.orDie(Fiber.join(hearing)), 'Heard.');
+                    yield* hear(1, 'cpu');
+                    assert.lengthOf(gpu.sent, 2);
+                    assert.strictEqual(cpu.kills(), 0);
+                })
+            )()
+        );
+        // Not that the processor was faster.
+        assert.deepStrictEqual(entries.slice(2), [{ event: 'speechCardFailed', reason }] as LogEntry[]);
+    })
+);
+
 it.effect(
-    'the processor does not start again when the model is removed during a call',
+    'a model that is removed while they are compared is reported once, and nothing starts again',
     withGpu(({ folder, cpu, gpu, transcribe }) =>
         Effect.gen(function* () {
             yield* gpu.reply(1, 'gpu');
-            yield* until(() => cpu.kills() === 1);
             const hearing = yield* Effect.forkChild(transcribe(new Uint8Array(2)));
             yield* until(() => gpu.sent.length === 2);
             yield* (yield* LocalSpeech.LocalSpeech).remove;
             assert.include((yield* Effect.flip(Fiber.join(hearing))).message, 'stopped unexpectedly');
-            assert.lengthOf(cpu.sent, 1);
+            assert.lengthOf(cpu.sent, 2);
+            assert.deepStrictEqual(listOf(folder), []);
+        })
+    )
+);
+
+it.effect(
+    'the processor does not start again when the model is removed during a call',
+    withGpu(({ folder, cpu, gpu, transcribe, takeOver }) =>
+        Effect.gen(function* () {
+            yield* takeOver;
+            const hearing = yield* Effect.forkChild(transcribe(new Uint8Array(2)));
+            yield* until(() => gpu.sent.length === 3);
+            yield* (yield* LocalSpeech.LocalSpeech).remove;
+            assert.include((yield* Effect.flip(Fiber.join(hearing))).message, 'stopped unexpectedly');
+            assert.lengthOf(cpu.sent, 2);
             assert.deepStrictEqual(listOf(folder), []);
         })
     )
