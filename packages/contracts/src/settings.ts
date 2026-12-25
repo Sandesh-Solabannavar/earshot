@@ -73,6 +73,8 @@ export const Settings = Schema.Struct({
     hearNames: Schema.Boolean,
     /** Saves everything that is heard with the call, also what the others say. */
     fullText: Schema.Boolean,
+    /** The window is not in Alt+Tab or on the task bar. Only on Windows. */
+    hideFromTaskbar: Schema.Boolean,
     /** Which sentences are answered. What else is heard waits for the next question, or until the user wants an answer. */
     answerTo: Schema.Literals(['everything', 'questions', 'asked']),
     theme: Schema.String,

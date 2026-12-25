@@ -102,7 +102,7 @@ async function start() {
             },
             onErased: () => app.quit(),
         });
-    const { window, isOwnFrame, showPage, showGone, setLive, setHeight, toggleClickThrough, show, minimize, moveBy } = createWindow({
+    const { window, isOwnFrame, showPage, showGone, setLive, setListed, setHeight, toggleClickThrough, show, minimize, moveBy } = createWindow({
         preload: join(dist, 'preload.cjs'),
         token,
         hyprland,
@@ -178,6 +178,7 @@ async function start() {
         setLive(isLive);
         hotkeys.setLive(isLive);
     });
+    on('setListed', isListed => setListed(isListed === true));
     on('setLiveHeight', height => {
         if (typeof height === 'number') setHeight(height);
     });

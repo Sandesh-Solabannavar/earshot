@@ -14,6 +14,7 @@ const bridge: DesktopBridge = {
     hide: () => ipcRenderer.send('hide'),
     quit: () => ipcRenderer.send('quit'),
     setLive: isLive => ipcRenderer.send('setLive', isLive),
+    setListed: isListed => ipcRenderer.send('setListed', isListed),
     setLiveHeight: height => ipcRenderer.send('setLiveHeight', height),
     setKeybinds: keybinds => ipcRenderer.send('setKeybinds', keybinds),
     pauseHotkeys: isPaused => ipcRenderer.send('pauseHotkeys', isPaused),

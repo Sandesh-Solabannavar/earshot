@@ -76,6 +76,10 @@ export function App() {
     }, [desktop, isConnected, isLive]);
 
     useEffect(() => {
+        if (settings) desktop?.setListed(!settings.hideFromTaskbar);
+    }, [desktop, settings?.hideFromTaskbar]);
+
+    useEffect(() => {
         if (settings) desktop?.setKeybinds(settings.keybinds);
     }, [desktop, settings?.keybinds]);
 

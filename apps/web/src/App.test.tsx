@@ -97,6 +97,7 @@ beforeEach(() => {
     speakers = 'Loudspeakers';
     vi.stubGlobal('desktop', {
         setLive: vi.fn(),
+        setListed: vi.fn(),
         setLiveHeight: vi.fn(),
         hide: vi.fn(),
         setKeybinds,

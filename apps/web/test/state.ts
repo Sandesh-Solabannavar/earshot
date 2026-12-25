@@ -19,6 +19,7 @@ export const settings: Settings = {
     marker: true,
     hearNames: false,
     fullText: false,
+    hideFromTaskbar: true,
     answerTo: 'everything',
     theme: 'dark',
     keybinds: DEFAULT_KEYBINDS,

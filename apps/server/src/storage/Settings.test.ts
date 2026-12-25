@@ -35,6 +35,7 @@ const DEFAULTS: SettingsContract = {
     marker: true,
     hearNames: false,
     fullText: false,
+    hideFromTaskbar: true,
     answerTo: 'everything',
     theme: 'dark',
     keybinds: DEFAULT_KEYBINDS,
@@ -512,6 +513,7 @@ it.effect(
                 marker: false,
                 hearNames: true,
                 fullText: true,
+                hideFromTaskbar: false,
                 answerTo: 'asked',
                 theme: 'nord',
                 keybinds: { ...DEFAULT_KEYBINDS, moveUp: 'Alt+Up' },
@@ -521,6 +523,22 @@ it.effect(
             assert.deepStrictEqual(yield* settings.restoreDefaults, expected);
             assert.deepStrictEqual(yield* settings.get, expected);
             assert.isTrue(existsSync(join(folder, 'history', '1700000000000.json')));
+        })
+    )
+);
+
+it.effect(
+    'the window is not on the task bar until the user switches that off',
+    withSettings(folder =>
+        Effect.gen(function* () {
+            const settings = yield* Settings.Settings;
+            for (const preferences of ['{}', '{"hideFromTaskbar":"no"}']) {
+                save(folder, 'preferences.json', preferences);
+                assert.isTrue((yield* settings.get).hideFromTaskbar);
+            }
+            yield* settings.update({ hideFromTaskbar: false });
+            const afterRestart = Effect.flatMap(Settings.Settings, ({ get }) => get).pipe(Effect.provide(layerFor(folder)));
+            assert.isFalse((yield* afterRestart).hideFromTaskbar);
         })
     )
 );

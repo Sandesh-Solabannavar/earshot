@@ -70,6 +70,7 @@ vi.mock('electron', () => ({
         setContentProtection() {}
         loadURL = () => Promise.resolve();
         setAlwaysOnTop = (isOn: boolean, level: string) => log.push(['on top', isOn, level]);
+        setSkipTaskbar = (isOff: boolean) => log.push(['off the task bar', isOff]);
         setTitle = (title: string) => log.push(['title', title]);
         setVisibleOnAllWorkspaces() {}
         setMaximizable = (isOn: boolean) => log.push(['can be maximized', isOn]);
@@ -205,19 +206,24 @@ it('stays on top when a full-screen window takes the Windows task bar off the to
     expect(log).toContainEqual(['on top', true, 'pop-up-menu']);
 });
 
-it('has no button on the task bar on Windows', () => {
+it('is on the task bar on Windows, and offered by calls for sharing, only while it is told to be', () => {
     const isWindows = process.platform === 'win32';
-    setUp(false);
+    const listed = () => log.splice(0).filter(entry => Array.isArray(entry) && ['title', 'off the task bar'].includes(entry[0]));
+    const window = setUp(false);
     expect((options as { skipTaskbar?: boolean }).skipTaskbar).toBe(isWindows);
-});
-
-it('has no title on Windows, so that calls do not offer it for sharing', () => {
-    const isWindows = process.platform === 'win32';
-    setUp(false);
-    expect(log.filter(entry => Array.isArray(entry) && entry[0] === 'title')).toEqual(isWindows ? [['title', '']] : []);
+    // Without a title, calls do not offer it.
+    expect(listed()).toEqual(isWindows ? [['title', '']] : []);
     const preventDefault = vi.fn();
     onTitle?.({ preventDefault });
     expect(preventDefault).toHaveBeenCalledTimes(isWindows ? 1 : 0);
+    for (const isListed of [true, false]) {
+        window.setListed(isListed);
+        const expected = [
+            ['off the task bar', !isListed],
+            ['title', isListed ? 'Earshot' : ''],
+        ];
+        expect(listed()).toEqual(isWindows ? expected : []);
+    }
 });
 
 it('a double click on the bar cannot maximize it over the call, and the normal window can be maximized again', () => {

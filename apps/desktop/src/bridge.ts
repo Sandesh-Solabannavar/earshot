@@ -24,6 +24,8 @@ export interface DesktopBridge {
     quit(): void;
     /** While live, the window is a bar, always on top and on all workspaces. */
     setLive(isLive: boolean): void;
+    /** Whether the window is in Alt+Tab and on the task bar, and calls offer it for sharing. Ignored outside Windows. */
+    setListed(isListed: boolean): void;
     /** How high the page is during a session, in CSS pixels. Ignored otherwise. */
     setLiveHeight(height: number): void;
     setKeybinds(keybinds: Record<HotkeyAction, string>): void;

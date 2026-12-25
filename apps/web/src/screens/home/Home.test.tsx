@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 import { DEFAULT_KEYBINDS, DEFAULT_MODELS, NO_NOTES, type ProviderInfo, type Settings } from '@earshot/contracts';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { button, click, field, minimize, quit, setUp, tearDown } from '../../../test/settings.tsx';
+import { button, click, field, minimize, quit, setListed, setUp, tearDown } from '../../../test/settings.tsx';
 import { idle, provider, settings } from '../../../test/state.ts';
 import { App } from '../../App.tsx';
-import { loadUsage } from '../../client.ts';
+import { loadUsage, updateSettings } from '../../client.ts';
 import { setState } from '../../store.ts';
 
 vi.mock('../../client.ts');
@@ -79,6 +79,32 @@ it('says that the full text will be saved only while that is on, and leads to th
     await change({ settings: { ...settings, fullText: true }, error: 'Something else.' });
     await click('The full text of the call will be saved');
     expect(page()).toBe('Your data');
+});
+
+it('on Windows a switch takes the app off the taskbar at once, in a call or not, and Home warns while it is off', async () => {
+    const { rerender } = render(<App />);
+    expect(screen.queryByRole('switch')).toBe(null);
+    vi.stubGlobal('desktop', { ...window.desktop, isWindows: true });
+    rerender(<App />);
+    const hide = () => screen.getByRole('switch', { name: 'Hide from Alt+Tab and the taskbar' });
+    const flip = () => act(async () => void fireEvent.click(hide()));
+    const warning = () => screen.queryByText('If you share your whole screen, others can see Earshot’s name and icon.');
+    expect(hide().getAttribute('aria-checked')).toBe('true');
+    expect(warning()).toBe(null);
+    expect(setListed).toHaveBeenLastCalledWith(false);
+
+    await flip();
+    expect(updateSettings).toHaveBeenLastCalledWith({ hideFromTaskbar: false });
+    expect(warning()).toBeTruthy();
+    expect(setListed).toHaveBeenLastCalledWith(true);
+    setListed.mockClear();
+    await change({ session: { ...idle, status: 'starting' } });
+    await change({ session: idle });
+    expect(setListed).not.toHaveBeenCalledWith(false);
+
+    await flip();
+    expect(warning()).toBe(null);
+    expect(setListed).toHaveBeenLastCalledWith(false);
 });
 
 it('a provider that is still checked can start already', async () => {
