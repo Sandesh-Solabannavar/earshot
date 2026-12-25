@@ -1,12 +1,23 @@
 import { Profile } from '@earshot/contracts';
 import { expect, it } from 'vitest';
-import { ASKED_RULE, BOLD_RULE, FACT_RULE, MISHEARD_RULE, QUESTIONS_RULE, SCREENSHOT_PROMPT, screenshotQuestion, systemPrompt } from './prompts.ts';
+import {
+    ASKED_RULE,
+    BOLD_RULE,
+    EXAMPLES_RULE,
+    FACT_RULE,
+    MISHEARD_RULE,
+    QUESTIONS_RULE,
+    SCREENSHOT_PROMPT,
+    screenshotQuestion,
+    systemPrompt,
+} from './prompts.ts';
 
 it.each(Profile.literals)('the %s prompt is the stored one, with the context as it was typed', profile => {
     const context = 'I am a nurse.\n$& `code`';
     const prompt = systemPrompt(profile, context, 'everything');
     expect(prompt).toMatchSnapshot();
     expect(prompt).toContain(`\n\n${BOLD_RULE}\n\n`);
+    expect(prompt).toContain(`\n\n${EXAMPLES_RULE}\n\n`);
     expect(prompt).toContain(`\n-----\n${context}\n-----\n\n${FACT_RULE}\n\n${MISHEARD_RULE}\n\n`);
 });
 

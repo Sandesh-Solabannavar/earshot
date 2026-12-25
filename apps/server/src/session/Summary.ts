@@ -13,7 +13,7 @@ import { History } from '../storage/History.ts';
 import { JsonFiles } from '../storage/jsonFile.ts';
 import { Settings } from '../storage/Settings.ts';
 import { describeLines } from './Session.ts';
-import { summaryPrompt } from './prompts.ts';
+import { SUMMARY_REQUEST, summaryPrompt } from './prompts.ts';
 
 export class Summary extends Context.Service<
     Summary,
@@ -71,7 +71,7 @@ const make = Effect.gen(function* () {
         const { defaultModel, fallbackModel } = yield* settings.get;
         const call = yield* history.get(id);
         const prompt = summaryPrompt(call.profile);
-        const text = describeCall(call);
+        const text = `${describeCall(call)}\n\n-----\n\n${SUMMARY_REQUEST}`;
         const answer = yield* ask(defaultModel, prompt, text).pipe(
             Effect.catchIf(
                 ({ kind }) => kind === 'usageLimit' && fallbackModel !== null,

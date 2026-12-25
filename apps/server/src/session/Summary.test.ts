@@ -11,6 +11,7 @@ import { type Provider, ProviderError } from '../provider/Provider.ts';
 import * as Providers from '../provider/Providers.ts';
 import * as History from '../storage/History.ts';
 import * as Settings from '../storage/Settings.ts';
+import { SUMMARY_REQUEST } from './prompts.ts';
 import * as Summary from './Summary.ts';
 
 const FALLBACK = { provider: 'codex', model: 'gpt-x', effort: 'low' } as const;
@@ -82,6 +83,8 @@ it.effect(
             );
             for (const part of parts) assert.include(text, part);
             assert.notInclude(text, 'The long prompt');
+            // Without a request at the end, a model took a long call for a message without a task.
+            assert.isTrue(text.endsWith(`\n\n-----\n\n${SUMMARY_REQUEST}`));
             assert.include(systemPrompt, '## Follow-up email');
             assert.strictEqual(model, 'claude-sonnet-5-6');
             assert.strictEqual(claude.counts.closed, 1);
