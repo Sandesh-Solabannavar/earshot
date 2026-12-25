@@ -71,7 +71,7 @@ You can change all of them in Settings. The app tells you there and on Home when
 
 ## Type in VS Code
 
-1. Install the extension in VS Code: build `earshot-vscode.vsix` as described under [Develop](#develop), and choose **Install from VSIX...** in the menu of the page **Extensions**.
+1. Download `earshot-vscode.vsix` from the [latest release](../../releases/latest). In VS Code, open the page **Extensions**, choose **Install from VSIX...** in its menu (**...**) and pick the file. It does not update itself, so do this again when a new version of Earshot no longer works with it.
 2. In Earshot, open **Settings**, then **VS Code**. For VS Code on another computer, switch on **VS Code on other computers** first. Press **Copy a code**.
 3. In VS Code press `Ctrl` + `Shift` + `P`, choose **Earshot: Connect to Earshot** and paste the code. You do this once for each computer.
 4. During a call, open the answer with the code, click in VS Code where it should go, and press `Ctrl` + `Shift` + `/`. `Esc` in VS Code stops the typing.
@@ -122,7 +122,7 @@ npm run make -w earshot-vscode      # the extension for VS Code, apps/vscode/dis
 | `apps/vscode`        | The extension for VS Code that types code        |
 | `packages/contracts` | The types they share                             |
 
-To release, merge to `master` and push a tag such as `v1.0.0`. GitHub then runs the tests and publishes the installer, the AppImage and the `.deb`. The `.yml` and `.blockmap` files in a release are for the updates.
+To release, merge to `master` and push a tag such as `v1.0.0`. GitHub then runs the tests and publishes the installer, the AppImage, the `.deb` and the extension for VS Code. The `.yml` and `.blockmap` files in a release are for the updates.
 
 ## License
 
