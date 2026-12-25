@@ -174,12 +174,25 @@ it('an older answer stays while a new one arrives, and the count changes', async
     expect(screen.getByText('1 of 3')).toBeTruthy();
 });
 
-it('next after the newest closes the card and previous brings it back', async () => {
+it('the shortcuts stop at both ends, like the arrows', async () => {
     render(<App />);
     await change({ session: { ...live, answers: [answer('1'), answer('2')] } });
     await press('nextResponse');
-    expect(region()).toBe(null);
+    expect(region()!.textContent).toBe('Q2A2');
+    expect(button('Next answer').disabled).toBe(true);
+    await press('previousResponse');
+    await press('previousResponse');
+    expect(region()!.textContent).toBe('Q1A1');
+    expect(button('Previous answer').disabled).toBe(true);
+});
+
+it('previous brings a closed card back, and next does not', async () => {
+    render(<App />);
+    await change({ session: { ...live, answers: [answer('1'), answer('2')] } });
+    await click('Close the answer');
     await press('scrollDown');
+    await press('nextResponse');
+    expect(region()).toBe(null);
     await press('previousResponse');
     expect(region()!.textContent).toBe('Q2A2');
 });
@@ -233,7 +246,7 @@ it('sends the typed question, and keeps it when it was refused', async () => {
 it('a problem opens the card and leaves the answer readable', async () => {
     render(<App />);
     await change({ session: { ...live, answers: [answer('1')] } });
-    await press('nextResponse');
+    await click('Close the answer');
     const message = 'Claude did not answer.';
     await change({ session: { ...live, answers: [answer('1')], message, isError: true } });
     expect(screen.getByRole('alert').textContent).toBe(message);
@@ -408,7 +421,7 @@ it('the height does not shrink while an answer runs', async () => {
     expect(height()).toBe(BAR + CARD + 4);
     // So does the card after it was closed.
     await change({ session: running(answer('2', { text: 'x'.repeat(90), done: false })) });
-    await press('nextResponse');
+    await click('Close the answer');
     expect(height()).toBe(BAR);
     await change({ session: running(answer('2', { done: false })) });
     await press('previousResponse');
