@@ -114,7 +114,7 @@ export function Card({
                                 <p className="whitespace-pre-wrap">{answer.question}</p>
                             )}
                         </div>
-                        <Markdown key={answer.id} text={answer.text} hasMarker={hasMarker} />
+                        <Markdown key={answer.id} text={answer.text} hasMarker={hasMarker} isGrowing={!answer.done} />
                     </div>
                 </section>
             )}

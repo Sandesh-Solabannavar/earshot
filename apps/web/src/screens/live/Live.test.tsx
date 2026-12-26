@@ -677,3 +677,13 @@ it('a held key types the code only once', async () => {
     await press('typeCode');
     expect(typeInEditor).toHaveBeenCalledOnce();
 });
+
+it('code gets its colours when the answer is finished, also one that was cut off', async () => {
+    render(<App />);
+    const text = '```js\nconst a = 1;';
+    await change({ session: running(answer('1', { text, done: false })) });
+    expect(region()!.querySelector('pre')?.textContent).toBe('const a = 1;\n');
+    expect(region()!.querySelector('.hljs-keyword')).toBe(null);
+    await change({ session: running(answer('1', { text })) });
+    expect(region()!.querySelector('.hljs-keyword')?.textContent).toBe('const');
+});

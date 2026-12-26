@@ -9,6 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { Markdown } from './Markdown.tsx';
 
 vi.mock('react-markdown', async original => ({ default: vi.fn((await original<{ default: typeof ReactMarkdown }>()).default) }));
+vi.mock('rehype-highlight', async original => ({ default: vi.fn((await original<{ default: typeof rehypeHighlight }>()).default) }));
 
 const openExternal = vi.fn();
 vi.stubGlobal('desktop', { openExternal });
@@ -227,4 +228,26 @@ it('marks bold words with the marker, and leaves them just bold without it', () 
     rerender(<Markdown text={text} hasMarker={false} />);
     expect(screen.getByText('this first').matches('.markdown strong')).toBe(true);
     expect(container.querySelector('.marked')).toBe(null);
+});
+
+it('sets the colours of code up only once, and not for each piece of text', () => {
+    vi.mocked(rehypeHighlight).mockClear();
+    const { container, rerender } = render(<Markdown text={'```js\nconst a = 1;\n```'} hasMarker={false} />);
+    rerender(<Markdown text={'```js\nconst a = 12;\n```'} hasMarker={false} />);
+    expect(container.querySelector('.hljs-number')?.textContent).toBe('12');
+    expect(rehypeHighlight).not.toHaveBeenCalled();
+});
+
+it('gives the end of a growing answer no colours until something follows it or it is finished', () => {
+    const code = '```js\nconst a = 1;\n```';
+    const colours = () => Array.from(container.querySelectorAll('pre'), pre => pre.querySelector('.hljs-keyword') !== null);
+    const { container, rerender } = render(<Markdown text={'```js\nconst a'} hasMarker={false} isGrowing />);
+    expect(colours()).toEqual([false]);
+    expect(container.querySelector('pre')?.textContent).toBe('const a\n');
+
+    rerender(<Markdown text={`${code}\n\n${code}`} hasMarker={false} isGrowing />);
+    expect(colours()).toEqual([true, false]);
+
+    rerender(<Markdown text={`${code}\n\n${code}`} hasMarker={false} />);
+    expect(colours()).toEqual([true, true]);
 });
