@@ -82,8 +82,9 @@ const setUp = Effect.fnUntraced(function* (settings: SettingsPatch = { audioMode
                 Effect.provide(
                     Layer.effect(SoundTest.SoundTest, SoundTest.make({ transcriptionUrl: url })).pipe(
                         Layer.provide(Layer.succeed(SystemAudio, { chunks })),
-                        Layer.merge(Layer.merge(noEditors, noSummary)),
+                        Layer.merge(noSummary),
                         Layer.provideMerge(Session.layer),
+                        Layer.provideMerge(noEditors),
                         Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
                         Layer.provideMerge(storage(folder))
                     )

@@ -1,6 +1,7 @@
 import * as Schema from 'effect/Schema';
 import * as Rpc from 'effect/rpc/Rpc';
 import * as RpcGroup from 'effect/rpc/RpcGroup';
+import { MAX_FILE } from './editorLink.ts';
 import { EditorState } from './editors.ts';
 import { SearchHit, SessionRecord, SessionSummary } from './history.ts';
 import { ModelChoice, ProviderId, ProviderInfo, Usage } from './provider.ts';
@@ -54,8 +55,11 @@ export const Api = RpcGroup.make(
     /** Gives a code with which one VS Code can connect, once. Whoever has it can connect. */
     Rpc.make('editors.pair', { success: Schema.String, error }),
     Rpc.make('editors.remove', { payload: { id: Schema.String }, error }),
-    /** Types into the open file of VS Code, and ends when that is done or was stopped there. */
-    Rpc.make('editors.type', { payload: { code: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(20_000)) }, error }),
+    /** Types into the open file of VS Code, and ends when that is done or was stopped there. With a version, the code is what that file should become. */
+    Rpc.make('editors.type', {
+        payload: { code: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(2 * MAX_FILE)), version: Schema.optionalKey(Schema.String) },
+        error,
+    }),
     /** Of the speech model on this computer. Begins with the current state. */
     Rpc.make('speech.model', { success: SpeechModel, error, stream: true }),
     /** Only begins it. */

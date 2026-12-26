@@ -15,9 +15,25 @@ export const SILENCE_MS = 30_000;
 /** In characters. */
 export const MAX_LINE = 1_000_000;
 
-export type ToEditor = { readonly type: 'paired' } | { readonly type: 'type'; readonly id: number; readonly text: string };
+/** In characters. For a change the AI writes the whole file again, so a longer one would take minutes. */
+export const MAX_FILE = 20_000;
 
-const RESULTS = ['done', 'stopped', 'busy', 'noFile', 'failed'] as const;
+export interface OpenFile {
+    readonly name: string;
+    readonly text: string;
+    /** Stands for this text in this file. After any change it is another one. */
+    readonly version: string;
+}
+export const isVersion = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{64}$/.test(value);
+
+export type ToEditor =
+    | { readonly type: 'paired' }
+    /** Without a version, the text goes where the cursor is. With one, it is what the file of this version should become. */
+    | { readonly type: 'type'; readonly id: number; readonly text: string; readonly version?: string | undefined }
+    /** Asks for the open file. */
+    | { readonly type: 'read'; readonly id: number };
+
+const RESULTS = ['done', 'stopped', 'busy', 'noFile', 'failed', 'tooLong', 'changed'] as const;
 export type TypeResult = (typeof RESULTS)[number];
 export const isTypeResult = (value: unknown): value is TypeResult => RESULTS.some(result => result === value);
 
@@ -26,6 +42,9 @@ export type FromEditor =
     | { readonly type: 'pair'; readonly name: string; readonly key: string }
     /** The user is in this window now. */
     | { readonly type: 'focus' }
+    /** Older extensions do not say it. They know neither `read` nor a version. */
+    | { readonly type: 'canRead' }
+    | ({ readonly type: 'file'; readonly id: number } & OpenFile)
     | { readonly type: 'result'; readonly id: number; readonly result: TypeResult };
 
 export const writeMessage = (message: ToEditor | FromEditor) => `${JSON.stringify(message)}\n`;

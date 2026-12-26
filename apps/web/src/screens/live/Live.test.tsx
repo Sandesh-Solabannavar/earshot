@@ -621,6 +621,54 @@ it('types the code of the answer that is shown, and only on the press of its key
     expect(typeInEditor).toHaveBeenCalledTimes(2);
 });
 
+it('changes the open file when the answer has a new version of it, but never without knowing which one the AI has read', async () => {
+    // Each press is a new one.
+    let now = 0;
+    vi.spyOn(performance, 'now').mockImplementation(() => (now += 1000));
+    const text = 'Run it:\n```sh\nnode demo.ts --with a very long command\n```\nThe new one:\n```ts new-version\nb();\n```';
+    render(<App />);
+    await change({ session: { ...live, answers: [answer('1', { text, fileVersion: 'v1' })] } });
+    expect(document.body.textContent).not.toContain('new-version');
+    await press('typeCode');
+    expect(vi.mocked(typeInEditor).mock.calls).toEqual([['b();', 'v1']]);
+
+    await change({ session: { ...live, answers: [answer('2', { text })] } });
+    await press('typeCode');
+    expect(screen.getByRole('alert').textContent).toContain('cannot change the open file');
+    expect(typeInEditor).toHaveBeenCalledOnce();
+});
+
+it.each([
+    ['without a language', '```new-version\nall:\n\tmake\n```'],
+    ['without a language, after a space', 'Changed.\n``` new-version\nall:\n\tmake\n```\nDone.'],
+    ['with four backticks', '````md new-version\nall:\n\tmake\n````'],
+    ['with the same last line behind it', '```md new-version\nall:\n\tmake\n```\n\nmake'],
+    ['in a list', '1. New:\n    ```ts new-version\n    all:\n    \tmake\n    ```\n2. Done.'],
+])('knows a new version of the file %s', async (_what, text) => {
+    render(<App />);
+    await change({ session: { ...live, answers: [answer('1', { text, fileVersion: 'v1' })] } });
+    await press('typeCode');
+    expect(vi.mocked(typeInEditor).mock.calls).toEqual([['all:\n\tmake', 'v1']]);
+});
+
+it.each([
+    ['cut off', '```ts new-version\na();\nb();'],
+    ['cut off in its last line', '```ts new-version\na();\n``'],
+    ['cut off after nothing but blanks', 'New:\n```ts new-version\n    \n'],
+    ['cut off after a line break', '```ts new-version\na();\n\n'],
+    ['cut off in a quote', '> ```ts new-version\n> a();\n>     b();'],
+    ['cut off in a quote after a line break', '> ```ts new-version\n> a();\n> '],
+    ['cut off by the text behind a list', '- ```ts new-version\n  a();\n\nDone.'],
+    ['ended by code in the file', '```md new-version\n# Use\n```sh\nmake\n```\nThe end.\n```'],
+    ['cut off in a list', '1. New:\n    ```ts new-version\n    a();\n    b();\n'],
+])('never makes a file of a new version that is %s', async (_what, text) => {
+    render(<App />);
+    await change({ session: { ...live, answers: [answer('1', { text, fileVersion: 'v1' })] } });
+    await press('typeCode');
+    expect(screen.getByRole('alert').textContent).toContain('cannot change the open file');
+    expect(typeInEditor).not.toHaveBeenCalled();
+});
+
 it('a held key types the code only once', async () => {
     vi.spyOn(performance, 'now').mockReturnValue(5000);
     render(<App />);

@@ -8,9 +8,11 @@ import * as Queue from 'effect/Queue';
 import * as Scope from 'effect/Scope';
 import * as Stream from 'effect/Stream';
 import * as TestClock from 'effect/testing/TestClock';
+import type { OpenFile } from '@earshot/contracts/editorLink';
 import { Log, type LogEntry } from '../log.ts';
 import { type Provider, ProviderError } from '../provider/Provider.ts';
 import { type ConversationEvent, makeConversation, type Question } from './conversation.ts';
+import { openFilePrompt } from './prompts.ts';
 
 const oldScreen = new Uint8Array([1]);
 const newScreen = new Uint8Array([2]);
@@ -39,6 +41,7 @@ const start = Effect.fnUntraced(function* (
         /** An unexpected exception in the answer with this number, from 1: at once, or after its first text. */
         defect?: { readonly answer: number; readonly isLate: boolean };
         hasFallback?: boolean;
+        readFile?: Effect.Effect<OpenFile | undefined>;
     } = {}
 ) {
     const events: string[] = [];
@@ -46,6 +49,8 @@ const start = Effect.fnUntraced(function* (
     const calls: string[] = [];
     const prompts: string[] = [];
     const screens: (Uint8Array | undefined)[] = [];
+    /** Of the file, for each answer. */
+    const versions: (string | undefined)[] = [];
     const answers: Queue.Queue<string, ProviderError | Cause.Done>[] = [];
     const latest = () => answers[answers.length - 1]!;
 
@@ -93,7 +98,12 @@ const start = Effect.fnUntraced(function* (
         effort: 'low',
         fallback: options.hasFallback ? { provider: { ...provider, id: 'codex', name: 'Other' }, model: 'other', effort: null } : undefined,
         systemPrompt: options.systemPrompt ?? 'prompt',
-        onEvent: event => Effect.sync(() => void events.push(describeEvent(event))),
+        ...(options.readFile && { readFile: options.readFile }),
+        onEvent: event =>
+            Effect.sync(() => {
+                events.push(describeEvent(event));
+                if (event.type === 'answered') versions.push(event.fileVersion);
+            }),
     }).pipe(Scope.provide(scope));
 
     return {
@@ -101,6 +111,7 @@ const start = Effect.fnUntraced(function* (
         calls,
         prompts,
         screens,
+        versions,
         answers,
         close: Scope.close(scope, Exit.void),
         ask: (text: string, more: Partial<Question> = {}) => Effect.tap(conversation.ask({ text, manual: false, ...more }), settle),
@@ -1098,5 +1109,123 @@ it.effect('a recap never cuts into an answer, and is not mixed with a question a
         yield* clear;
         yield* fail('stopped');
         assert.deepStrictEqual(calls, ['close', 'open model', 'ask next']);
+    })
+);
+
+/** An editor in which the test opens files. */
+function makeEditor() {
+    const editor: { file: OpenFile | undefined; reads: number } = { file: undefined, reads: 0 };
+    const readFile = Effect.sync(() => (editor.reads++, editor.file));
+    return { editor, readFile };
+}
+const FIRST = { name: 'demo.ts', text: 'first', version: '1' };
+const SECOND = { name: 'demo.ts', text: 'second', version: '2' };
+
+it.effect('the open file goes with a question, whole only when it is new, and is never a part of what is shown and saved', () =>
+    Effect.gen(function* () {
+        const { editor, readFile } = makeEditor();
+        const { ask, say, end, events, calls, versions } = yield* start({ readFile });
+        const answer = Effect.andThen(say('A'), end);
+        yield* ask('none');
+        yield* answer;
+        editor.file = FIRST;
+        yield* ask('new');
+        yield* answer;
+        yield* ask('same');
+        yield* answer;
+        editor.file = SECOND;
+        yield* ask('changed');
+        yield* answer;
+        editor.file = undefined;
+        yield* ask('closed');
+        yield* answer;
+        assert.deepStrictEqual(calls.slice(1), [
+            'ask none',
+            `ask ${openFilePrompt(FIRST, false)}\n\nnew`,
+            `ask ${openFilePrompt(FIRST, true)}\n\nsame`,
+            `ask ${openFilePrompt(SECOND, false)}\n\nchanged`,
+            'ask closed',
+        ]);
+        assert.deepStrictEqual(versions, [undefined, '1', '1', '2', undefined]);
+        assert.deepStrictEqual(
+            events.filter(event => event.startsWith('answered')),
+            ['none', 'new', 'same', 'changed', 'closed'].map(question => `answered ${question} -> A`)
+        );
+
+        // A recap has nothing to do with it.
+        yield* ask('The long prompt', { aside: 'Recap', manual: true });
+        assert.strictEqual(calls.at(-1), 'ask The long prompt');
+        assert.strictEqual(editor.reads, 5);
+    })
+);
+
+it.effect.each([true, false])('after an interrupt the file goes along again only when the session forgot it: %s', remembersInterrupted =>
+    Effect.gen(function* () {
+        const { editor, readFile } = makeEditor();
+        editor.file = FIRST;
+        const { ask, say, end, calls, versions } = yield* start({ remembersInterrupted, readFile });
+        yield* ask('one');
+        yield* say('A');
+        yield* ask('two');
+        const question = remembersInterrupted ? 'two' : 'one\ntwo';
+        assert.strictEqual(calls.at(-1), `ask ${openFilePrompt(FIRST, remembersInterrupted)}\n\n${question}`);
+        yield* say('B');
+        yield* end;
+        assert.deepStrictEqual(versions, ['1']);
+    })
+);
+
+it.effect('a session that takes over gets the whole file', () =>
+    Effect.gen(function* () {
+        const { editor, readFile } = makeEditor();
+        editor.file = FIRST;
+        const { ask, say, end, fail, calls } = yield* start({ readFile });
+        yield* ask('one');
+        yield* say('A');
+        yield* end;
+        yield* ask('two');
+        yield* fail('stopped');
+        assert.strictEqual(calls.at(-1), `ask ${openFilePrompt(FIRST, false)}\n\ntwo`);
+    })
+);
+
+it.effect('a stopped answer cannot change the file: not the one it is about, and not the one that was opened since', () =>
+    Effect.gen(function* () {
+        const { editor, readFile } = makeEditor();
+        editor.file = FIRST;
+        const { ask, say, stopAnswer, events, versions } = yield* start({ readFile });
+        yield* ask('one');
+        yield* say('part');
+        yield* stopAnswer;
+        assert.deepStrictEqual(versions, [undefined]);
+
+        yield* ask('two');
+        yield* say('part of the first file');
+        editor.file = SECOND;
+        yield* ask('three');
+        yield* stopAnswer;
+        assert.include(events, 'answered two\nthree -> part of the first file');
+        assert.deepStrictEqual(versions, [undefined, undefined]);
+    })
+);
+
+it.effect('the fallback gets the whole file', () =>
+    Effect.gen(function* () {
+        const { editor, readFile } = makeEditor();
+        editor.file = FIRST;
+        const { ask, say, end, fail, calls, versions } = yield* start({ hasFallback: true, readFile });
+        yield* ask('one');
+        yield* say('A');
+        yield* end;
+        yield* ask('two');
+        yield* fail('usageLimit');
+        assert.include(calls, 'open other');
+        assert.strictEqual(
+            calls.findLast(call => call.startsWith('ask')),
+            `ask ${openFilePrompt(FIRST, false)}\n\ntwo`
+        );
+        yield* say('B');
+        yield* end;
+        assert.deepStrictEqual(versions, ['1', '1']);
     })
 );

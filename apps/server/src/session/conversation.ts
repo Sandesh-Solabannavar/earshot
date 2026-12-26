@@ -6,8 +6,10 @@ import * as Queue from 'effect/Queue';
 import * as Result from 'effect/Result';
 import * as Scope from 'effect/Scope';
 import * as Stream from 'effect/Stream';
+import type { OpenFile } from '@earshot/contracts/editorLink';
 import { describeUnexpected, Log } from '../log.ts';
 import { type Provider, ProviderError, type ProviderSession } from '../provider/Provider.ts';
+import { openFilePrompt } from './prompts.ts';
 
 const TEXT_LIMIT_MS = 30_000;
 const OPEN_LIMIT = '30 seconds';
@@ -39,7 +41,14 @@ export type ConversationEvent =
     | { readonly type: 'switched' }
     /** `text` is the full text so far. `replaces` is true once, when it takes the place of an unfinished answer. */
     | { readonly type: 'text'; readonly text: string; readonly replaces: boolean }
-    | { readonly type: 'answered'; readonly question: string; readonly answer: string; readonly isScreen: boolean }
+    | {
+          readonly type: 'answered';
+          readonly question: string;
+          readonly answer: string;
+          readonly isScreen: boolean;
+          /** Of the open file that went with the question. Never for a stopped answer: a part of the file must not take its place. */
+          readonly fileVersion: string | undefined;
+      }
     /** Unless it is final, the conversation goes on listening. */
     | { readonly type: 'error'; readonly message: string; readonly isFinal: boolean };
 
@@ -58,6 +67,8 @@ interface Turn {
     readonly jpeg: Uint8Array | undefined;
     readonly manual: boolean;
     readonly isAside: boolean;
+    /** What was open in the editor when it was sent. */
+    file: OpenFile | undefined;
     /** The unfinished answer that is on the screen, or empty. */
     readonly before: string;
     answer: string;
@@ -114,10 +125,12 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
     options: Answerer & {
         readonly fallback?: Answerer | undefined;
         readonly systemPrompt: string;
+        /** What is open in the editor, when the AI may read it. */
+        readonly readFile?: Effect.Effect<OpenFile | undefined>;
         readonly onEvent: (event: ConversationEvent) => Effect.Effect<void>;
     }
 ) {
-    const { systemPrompt, onEvent } = options;
+    const { systemPrompt, readFile = Effect.succeed(undefined), onEvent } = options;
     const log = yield* Log;
     let answerer: Answerer = options;
     /** Undefined without one, and after it was tried. */
@@ -149,6 +162,8 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
     let finished: ReadonlyArray<FinishedTurn> = [];
     /** Stopped answers that the session does not know. They go with the next question. */
     let forgotten: ReadonlyArray<FinishedTurn> = [];
+    /** The version of the file that the session knows. */
+    let knownFile: string | undefined;
     let hasRestarted = false;
 
     const stopped = (turn: Turn) =>
@@ -197,6 +212,7 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
             jpeg: jpeg ?? unfinished?.jpeg,
             manual: Boolean(unfinished?.manual) || questions.some(question => question.manual),
             isAside: unfinished?.isAside ?? real.length === 0,
+            file: undefined,
             before: unfinished ? textOf(unfinished) : '',
             answer: '',
             textDeadline: 0,
@@ -208,8 +224,11 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
         };
         active = turn;
         yield* onEvent({ type: 'answering', question: turn.question, isScreen: turn.jpeg !== undefined, isAside: turn.isAside });
+        // Only now, so that it is the one the user sees. It never goes into the question, which is saved with the call.
+        turn.file = turn.isAside ? undefined : yield* readFile;
+        const file = turn.file ? `${openFilePrompt(turn.file, turn.file.version === knownFile)}\n\n` : '';
         const known = forgotten.length === 0 ? '' : `This was said before:\n\n${forgotten.map(describeTurn).join('\n\n')}\n\nNow answer this:\n\n`;
-        const input = isUnknown ? { text: known + turn.text, jpeg: turn.jpeg } : { text: known + texts.join('\n'), jpeg };
+        const input = isUnknown ? { text: file + known + turn.text, jpeg: turn.jpeg } : { text: file + known + texts.join('\n'), jpeg };
         // Started at once, so that the provider gets the question before an interrupt.
         answering = yield* Effect.forkIn(run(turn, input), scope, { startImmediately: true });
     });
@@ -236,9 +255,9 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
         yield* Scope.close(scope, Exit.void);
     });
 
-    const keep = (turn: Turn, answer: string) => {
+    const keep = (turn: Turn, answer: string, fileVersion?: string) => {
         finished = [...finished, { question: turn.question, answer }].slice(-MAX_TURNS);
-        return onEvent({ type: 'answered', question: turn.question, answer, isScreen: turn.jpeg !== undefined });
+        return onEvent({ type: 'answered', question: turn.question, answer, isScreen: turn.jpeg !== undefined, fileVersion });
     };
     const keepStopped = (turn: Turn, isForgotten: boolean) => {
         const answer = textOf(turn);
@@ -258,6 +277,7 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
     const resume = Effect.fnUntraced(function* (opened: ProviderSession, turn: Turn | undefined) {
         session = opened;
         forgotten = [];
+        knownFile = undefined;
         // Everything else in the queue came from the old session.
         const isStopped = yield* catchUp;
         if (!turn) return yield* goOn;
@@ -324,7 +344,10 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
         logAnswer(turn, error, wasCutShort, yield* Clock.currentTimeMillis);
         active = undefined;
         // The provider knows this turn, and with it what was said before.
-        if (!error && (!wasCutShort || answerer.provider.remembersInterrupted)) forgotten = [];
+        if (!error && (!wasCutShort || answerer.provider.remembersInterrupted)) {
+            forgotten = [];
+            knownFile = turn.file?.version ?? knownFile;
+        }
         if (turn.isStopped) {
             yield* keepStopped(turn, wasCutShort && !answerer.provider.remembersInterrupted);
             if (error?.kind === 'stopped') return yield* restart();
@@ -345,7 +368,7 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
             return yield* send();
         }
         hasRestarted = false;
-        yield* keep(turn, turn.answer);
+        yield* keep(turn, turn.answer, turn.file?.version);
         yield* goOn;
     });
 

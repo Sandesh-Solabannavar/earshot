@@ -74,7 +74,8 @@ const withServer = <A, E>(
 ) =>
     test.pipe(
         Effect.provide(
-            Layer.mergeAll(Session.layer, Summary.layer, noSoundTest, Layer.effect(Editors.Editors, Editors.make({ port: 0 }))).pipe(
+            Layer.mergeAll(Session.layer, Summary.layer, noSoundTest).pipe(
+                Layer.provideMerge(Layer.effect(Editors.Editors, Editors.make({ port: 0 }))),
                 Layer.provideMerge(Layer.effect(Providers.Providers, Providers.make([provider]))),
                 // It writes in the same folder.
                 Layer.provideMerge(Log.layer),

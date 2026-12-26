@@ -59,12 +59,20 @@ export function Live({ settings, isClickThrough, isEraseAsked }: { settings: Set
     /** Types only what the user sees. An answer can also have a command to install something, or an example, which are shorter. */
     function typeCode() {
         // As with the button that copies the code.
-        const codes = Array.from(content.current?.querySelectorAll('pre') ?? [], ({ textContent }) => textContent.replace(/\n$/, ''));
-        const [code] = codes.toSorted((a, b) => b.length - a.length);
+        const codes = Array.from(content.current?.querySelectorAll('pre') ?? [], ({ textContent, dataset }) => ({
+            code: textContent.replace(/\n$/, ''),
+            isNewVersion: dataset.newVersion !== undefined,
+            isWhole: dataset.newVersion === 'true',
+        }));
+        const [longest] = codes.toSorted((a, b) => Number(b.isNewVersion) - Number(a.isNewVersion) || b.code.length - a.code.length);
         if (!isCardShown || !answer) setState({ error: 'Open the answer with the code, then press the keys again.' });
         else if (!answer.done) setState({ error: 'The answer is not finished yet. Press the keys again when it is.' });
-        else if (!code) setState({ error: 'This answer has no code to type.' });
-        else void typeInEditor(code);
+        else if (!longest?.code) setState({ error: 'This answer has no code to type.' });
+        else if (!longest.isNewVersion) void typeInEditor(longest.code);
+        // It would type the whole file into the file, or take away what is missing.
+        else if (!answer.fileVersion || !longest.isWhole)
+            setState({ error: 'This answer cannot change the open file: it is not complete, or the AI did not see the file. Ask again.' });
+        else void typeInEditor(longest.code, answer.fileVersion);
     }
 
     const onChange = useEffectEvent(change);

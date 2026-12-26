@@ -54,6 +54,7 @@ const DEFAULT_PREFERENCES = {
     hideFromTaskbar: true,
     answerTo: 'everything',
     otherComputers: false,
+    readOpenFile: false,
     theme: 'dark',
 } as const satisfies Contracts.SettingsPatch;
 
@@ -124,6 +125,7 @@ function toSettings(config: FileContent, preferences: FileContent, credentials: 
         // Versions before 0.0.12 saved a switch for it.
         answerTo: validOr(fields.answerTo, preferences?.answerTo, preferences?.onlyWhenAsked === true ? 'asked' : DEFAULT_PREFERENCES.answerTo),
         otherComputers: validOr(fields.otherComputers, preferences?.otherComputers, DEFAULT_PREFERENCES.otherComputers),
+        readOpenFile: validOr(fields.readOpenFile, preferences?.readOpenFile, DEFAULT_PREFERENCES.readOpenFile),
         theme: validOr(fields.theme, preferences?.theme, DEFAULT_PREFERENCES.theme),
         keybinds: Record.map(Contracts.DEFAULT_KEYBINDS, (keys, action) => validOr(Schema.String, keybinds?.[action], keys)),
     };

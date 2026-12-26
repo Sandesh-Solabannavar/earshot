@@ -64,11 +64,11 @@ const HttpServerLive = Layer.unwrap(
 const SystemAudioLive: Layer.Layer<SystemAudio.SystemAudio, never, CallAudio.CallAudio> =
     process.platform === 'win32' ? CallAudio.systemAudio : SystemAudio.layer;
 
-const ServicesLive = Layer.mergeAll(Listener.layer, SoundTest.layer, Editors.layer).pipe(
+const ServicesLive = Layer.mergeAll(Listener.layer, SoundTest.layer).pipe(
     Layer.provide(SystemAudioLive),
     Layer.provideMerge(Layer.merge(CallAudio.layer, LocalSpeech.layer)),
     Layer.provideMerge(Layer.merge(Session.layer, Summary.layer)),
-    Layer.provideMerge(Providers.layer),
+    Layer.provideMerge(Layer.merge(Providers.layer, Editors.layer)),
     Layer.provideMerge(Layer.mergeAll(Settings.layer, History.layer)),
     Layer.provideMerge(Log.layer),
     Layer.provideMerge(JsonFile.layer),

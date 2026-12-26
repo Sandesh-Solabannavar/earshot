@@ -10,11 +10,15 @@ import {
     isAddress,
     isKey,
     isTypeResult,
+    isVersion,
     LINK_TLS,
     makeLineReader,
+    MAX_FILE,
+    type OpenFile,
     PING_MS,
     readMessage,
     SILENCE_MS,
+    type ToEditor,
     type TypeResult,
     writeCode,
     writeMessage,
@@ -32,16 +36,27 @@ import { ServerConfig } from '../config.ts';
 import { JsonFiles, toAppError } from '../storage/jsonFile.ts';
 import * as Settings from '../storage/Settings.ts';
 
-/** VS Code only sends a few words. */
-const MAX_RECEIVED = 10_000;
+/** VS Code only sends a few words, and the open file. In JSON a letter can take six. */
+const MAX_RECEIVED = 6 * MAX_FILE + 10_000;
 const MAX_NAME = 60;
+/** The question waits for the file. */
+const READ_LIMIT = '2 seconds';
 const CODE_MS = 10 * 60_000;
 
+type Reply = TypeResult | OpenFile | 'lost';
+const OLD_EXTENSION = 'The Earshot extension in VS Code is too old for this. Install the one from the newest version of Earshot.';
 const PROBLEMS: Partial<Record<TypeResult | 'lost', string>> = {
     busy: 'VS Code is still typing. Press Esc there to stop it.',
     noFile: 'No file is open in VS Code. Open the one the code belongs in, click where it should go, and try again.',
     failed: 'VS Code could not change the open file. It may be read-only.',
+    changed: 'The open file is not the one the AI has read: it was changed since, or another one is open. Ask again, and press the keys then.',
     lost: 'The connection to VS Code broke. Look there how far it came.',
+};
+/** Why there is no file for the AI. That none is open is no problem. */
+const READ_PROBLEMS: Partial<Record<TypeResult | 'lost', string>> = {
+    busy: 'VS Code is still typing, so the AI did not get the open file.',
+    lost: 'The connection to VS Code broke, so the AI did not get the open file.',
+    tooLong: `The open file is too long for the AI. It can have up to ${MAX_FILE.toLocaleString('en-US')} characters.`,
 };
 
 const Computer = Schema.Struct({ id: Schema.String, name: Schema.String, key: Schema.String.check(Schema.makeFilter(isKey)) });
@@ -52,8 +67,10 @@ const Saved = Schema.Struct({ computers: Schema.Array(Computer) });
 interface Connection {
     readonly computer: string;
     readonly socket: TLSSocket;
-    /** Who waits for a text that is being typed, by its number. */
-    readonly waiting: Map<number, (result: TypeResult | 'lost') => void>;
+    /** Who waits for what came of a request, by its number. */
+    readonly waiting: Map<number, (reply: Reply) => void>;
+    /** False for an older extension. Unknown until it says so, or does not answer. */
+    canRead?: boolean;
 }
 
 export class Editors extends Context.Service<
@@ -65,8 +82,10 @@ export class Editors extends Context.Service<
         readonly pair: Effect.Effect<string, AppError>;
         /** Ends its connections too. */
         readonly remove: (id: string) => Effect.Effect<void, AppError>;
-        /** Types in the window of VS Code that the user was in last. Ends with the typing. */
-        readonly type: (text: string) => Effect.Effect<void, AppError>;
+        /** Types in the window of VS Code that the user was in last. Ends with the typing. With a version, it turns that file into the text. */
+        readonly type: (text: string, version?: string) => Effect.Effect<void, AppError>;
+        /** What is open in the same window, or undefined without one. */
+        readonly read: Effect.Effect<OpenFile | undefined, AppError>;
         /** For an erase: ends all connections. */
         readonly stop: Effect.Effect<void>;
     }
@@ -158,9 +177,13 @@ export const make = ({ port = EDITOR_PORT, codeMs = CODE_MS, pingMs = PING_MS, s
                     return;
                 }
                 if (message.type === 'focus') connections = [...connections.filter(other => other !== connection), connection];
-                if (message.type === 'result' && typeof message.id === 'number' && isTypeResult(message.result)) {
-                    connection.waiting.get(message.id)?.(message.result);
-                }
+                if (message.type === 'canRead') connection.canRead = true;
+                if (typeof message.id !== 'number') return;
+                const { name, text, version } = message;
+                const tell = connection.waiting.get(message.id);
+                if (message.type === 'result' && isTypeResult(message.result)) tell?.(message.result);
+                if (message.type === 'file' && typeof name === 'string' && typeof text === 'string' && text.length <= MAX_FILE && isVersion(version))
+                    tell?.({ name, text, version });
             };
             socket.setEncoding('utf8').on(
                 'data',
@@ -277,20 +300,42 @@ export const make = ({ port = EDITOR_PORT, codeMs = CODE_MS, pingMs = PING_MS, s
             Effect.andThen(refresh)
         );
 
-        const type = Effect.fn('Editors.type')(function* (text: string) {
+        const request = ({ waiting, socket }: Connection, describe: (id: number) => ToEditor) =>
+            Effect.callback<Reply>(resume => {
+                const id = ++lastId;
+                waiting.set(id, reply => (waiting.delete(id), resume(Effect.succeed(reply))));
+                socket.write(writeMessage(describe(id)));
+                return Effect.sync(() => void waiting.delete(id));
+            });
+
+        const read = Effect.gen(function* () {
+            const connection = connections.at(-1);
+            if (!connection) return;
+            if (connection.canRead === false) return yield* new AppError({ message: OLD_EXTENSION });
+            const reply = yield* Effect.timeoutOption(
+                request(connection, id => ({ type: 'read', id })),
+                READ_LIMIT
+            );
+            if (Option.isNone(reply)) {
+                connection.canRead ??= false;
+                return yield* new AppError({ message: connection.canRead ? 'VS Code did not give the open file in time.' : OLD_EXTENSION });
+            }
+            if (typeof reply.value !== 'string') return reply.value;
+            const message = READ_PROBLEMS[reply.value];
+            if (message) return yield* new AppError({ message });
+            return;
+        });
+
+        const type = Effect.fn('Editors.type')(function* (text: string, version?: string) {
             const connection = connections.at(-1);
             if (!connection) {
                 const message = 'VS Code is not connected. Open it, or connect it in Settings, under VS Code.';
                 return yield* new AppError({ message });
             }
-            const result = yield* Effect.callback<TypeResult | 'lost'>(resume => {
-                const id = ++lastId;
-                const { waiting, socket } = connection;
-                waiting.set(id, result => (waiting.delete(id), resume(Effect.succeed(result))));
-                socket.write(writeMessage({ type: 'type', id, text }));
-                return Effect.sync(() => void waiting.delete(id));
-            });
-            const message = PROBLEMS[result];
+            // It would type all of it at the cursor.
+            if (version !== undefined && !connection.canRead) return yield* new AppError({ message: OLD_EXTENSION });
+            const reply = yield* request(connection, id => ({ type: 'type', id, text, version }));
+            const message = typeof reply === 'string' ? PROBLEMS[reply] : PROBLEMS.failed;
             if (message) return yield* new AppError({ message });
         });
 
@@ -299,6 +344,7 @@ export const make = ({ port = EDITOR_PORT, codeMs = CODE_MS, pingMs = PING_MS, s
             pair,
             remove,
             type,
+            read,
             stop: close.pipe(Effect.andThen(Effect.sync(forgetCode)), turn.withPermit),
         });
     });
