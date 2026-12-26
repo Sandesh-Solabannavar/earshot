@@ -101,52 +101,88 @@ const make = Effect.gen(function* () {
 
     const failedTo = (operation: StorageError['operation']) => Effect.mapError(Database.toStorageError(operation, database.path));
 
+    /** How many answers and heard lines are already in the database for each session. */
+    const savedCounts = new Map<string, { readonly questions: number; readonly screens: number; readonly heard: number }>();
+
     /** A record only grows, so the answers and sentences that are there already stay as they are. */
     const write = (sql: SqlClient.SqlClient, record: SessionRecord) => {
         const { sessionId, createdAt, lastUpdated, profile, customPrompt, provider = null, model = null, fallback, fullText = [] } = record;
-        const questions = record.conversationHistory.map(({ timestamp, transcription, ai_response }, position) => {
-            return { kind: 'question', position, timestamp, question: transcription, answer: ai_response, model: null };
+        const loadCounts = Effect.suspend(() => {
+            const known = savedCounts.get(sessionId);
+            if (known) return Effect.succeed(known);
+            return sql<{ readonly questions: number; readonly screens: number; readonly heard: number }>`
+                SELECT
+                    (SELECT COUNT(*) FROM answers WHERE session_id = ${sessionId} AND kind = 'question') AS "questions",
+                    (SELECT COUNT(*) FROM answers WHERE session_id = ${sessionId} AND kind = 'screen') AS "screens",
+                    (SELECT COUNT(*) FROM heard WHERE session_id = ${sessionId}) AS "heard"
+            `.pipe(Effect.map(([row]) => row!));
         });
-        const screens = record.screenAnalysisHistory.map(({ timestamp, prompt, response, model }, position) => {
-            return { kind: 'screen', position, timestamp, question: prompt, answer: response, model };
-        });
-        return sql`
-            INSERT INTO sessions (
-                session_id, created_at, last_updated, profile, custom_prompt, provider, model, fallback_provider, fallback_model
-            )
-            VALUES (
-                ${sessionId}, ${createdAt}, ${lastUpdated}, ${profile}, ${customPrompt}, ${provider}, ${model},
-                ${fallback?.provider ?? null}, ${fallback?.model ?? null}
-            )
-            ON CONFLICT (session_id) DO UPDATE SET
-                last_updated = excluded.last_updated,
-                fallback_provider = excluded.fallback_provider,
-                fallback_model = excluded.fallback_model
-        `.pipe(
-            Effect.andThen(
-                Effect.forEach(
-                    [...questions, ...screens],
-                    ({ kind, position, timestamp, question, answer, model }) => sql`
-                        INSERT INTO answers (session_id, kind, position, timestamp, question, answer, model)
-                        VALUES (${sessionId}, ${kind}, ${position}, ${timestamp}, ${question}, ${answer}, ${model})
-                        ON CONFLICT DO NOTHING
-                    `,
-                    { discard: true }
-                )
-            ),
-            Effect.andThen(sql<{ readonly count: number }>`SELECT COUNT(*) AS "count" FROM heard WHERE session_id = ${sessionId}`),
-            // A call has hundreds of sentences, and each new one is saved at once.
-            Effect.flatMap(([saved]) =>
-                Effect.forEach(
-                    fullText.slice(saved!.count),
-                    ({ timestamp, isOwn, text }, index) => sql`
-                        INSERT INTO heard (session_id, position, timestamp, is_own, text)
-                        VALUES (${sessionId}, ${saved!.count + index}, ${timestamp}, ${isOwn ? 1 : 0}, ${text})
-                    `,
-                    { discard: true }
-                )
-            ),
-            sql.withTransaction
+        return loadCounts.pipe(
+            Effect.flatMap(saved => {
+                const questions = record.conversationHistory.slice(saved.questions).map(({ timestamp, transcription, ai_response }, index) => ({
+                    kind: 'question',
+                    position: saved.questions + index,
+                    timestamp,
+                    question: transcription,
+                    answer: ai_response,
+                    model: null,
+                }));
+                const screens = record.screenAnalysisHistory.slice(saved.screens).map(({ timestamp, prompt, response, model }, index) => ({
+                    kind: 'screen',
+                    position: saved.screens + index,
+                    timestamp,
+                    question: prompt,
+                    answer: response,
+                    model,
+                }));
+                const heard = fullText.slice(saved.heard);
+                return sql`
+                    INSERT INTO sessions (
+                        session_id, created_at, last_updated, profile, custom_prompt, provider, model, fallback_provider, fallback_model
+                    )
+                    VALUES (
+                        ${sessionId}, ${createdAt}, ${lastUpdated}, ${profile}, ${customPrompt}, ${provider}, ${model},
+                        ${fallback?.provider ?? null}, ${fallback?.model ?? null}
+                    )
+                    ON CONFLICT (session_id) DO UPDATE SET
+                        last_updated = excluded.last_updated,
+                        fallback_provider = excluded.fallback_provider,
+                        fallback_model = excluded.fallback_model
+                `.pipe(
+                    Effect.andThen(
+                        Effect.forEach(
+                            [...questions, ...screens],
+                            ({ kind, position, timestamp, question, answer, model }) => sql`
+                                INSERT INTO answers (session_id, kind, position, timestamp, question, answer, model)
+                                VALUES (${sessionId}, ${kind}, ${position}, ${timestamp}, ${question}, ${answer}, ${model})
+                                ON CONFLICT DO NOTHING
+                            `,
+                            { discard: true }
+                        )
+                    ),
+                    Effect.andThen(
+                        Effect.forEach(
+                            heard,
+                            ({ timestamp, isOwn, text }, index) => sql`
+                                INSERT INTO heard (session_id, position, timestamp, is_own, text)
+                                VALUES (${sessionId}, ${saved.heard + index}, ${timestamp}, ${isOwn ? 1 : 0}, ${text})
+                                ON CONFLICT DO NOTHING
+                            `,
+                            { discard: true }
+                        )
+                    ),
+                    sql.withTransaction,
+                    Effect.tap(() =>
+                        Effect.sync(() =>
+                            savedCounts.set(sessionId, {
+                                questions: Math.max(saved.questions, record.conversationHistory.length),
+                                screens: Math.max(saved.screens, record.screenAnalysisHistory.length),
+                                heard: Math.max(saved.heard, fullText.length),
+                            })
+                        )
+                    )
+                );
+            })
         );
     };
 
@@ -177,10 +213,14 @@ const make = Effect.gen(function* () {
         hasOldFiles = unread.length + left.length > 0;
     });
 
+    let hasConfigVersion = false;
     const open = Effect.gen(function* () {
         const refused = refusal();
         if (refused) return yield* refused;
-        yield* keepConfigVersion;
+        if (!hasConfigVersion) {
+            yield* keepConfigVersion;
+            hasConfigVersion = true;
+        }
         const ids = yield* oldIds;
         const sql = yield* database.open;
         if (ids.length > 0) yield* takeOldFiles(sql, ids);
@@ -333,6 +373,7 @@ const make = Effect.gen(function* () {
             if (!sql) return;
             // One that is still there would bring the session back.
             yield* failedTo('delete')(fileSystem.remove(oldPath(id), { force: true }));
+            savedCounts.delete(id);
             yield* failedTo('delete')(Effect.andThen(sql`DELETE FROM sessions WHERE session_id = ${id}`, settle(sql)));
         },
         exclusive,
@@ -378,6 +419,8 @@ const make = Effect.gen(function* () {
             });
         }
         yield* database.close;
+        hasConfigVersion = false;
+        savedCounts.clear();
         // Both, also when one of them fails.
         const emptied = yield* Effect.exit(empty(target));
         yield* deleteSandboxes;
@@ -389,7 +432,12 @@ const make = Effect.gen(function* () {
         search,
         get,
         delete: remove,
-        deleteAll: Effect.andThen(database.delete, empty(folder)).pipe(exclusive, Effect.mapError(toAppError)),
+        deleteAll: Effect.sync(() => savedCounts.clear()).pipe(
+            Effect.andThen(database.delete),
+            Effect.andThen(empty(folder)),
+            exclusive,
+            Effect.mapError(toAppError)
+        ),
         save,
         saveSummary,
         eraseAll: eraseAll.pipe(exclusive, Effect.mapError(toAppError)),

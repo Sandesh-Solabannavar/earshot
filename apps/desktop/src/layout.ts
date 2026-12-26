@@ -58,6 +58,8 @@ export function makeLayout(surface: Surface) {
     let told: Bounds | undefined;
     /** Where the window was before that. X11 still answers this until the change is done. */
     let left: Bounds | undefined;
+    /** The last height that `apply` finished using while live. Undefined until then. */
+    let appliedHeight: number | undefined;
 
     function put(bounds: Bounds, before: Bounds) {
         surface.setBounds(bounds);
@@ -66,11 +68,15 @@ export function makeLayout(surface: Surface) {
     }
 
     const topOf = (bar: Bounds) => (raised?.to === bar.y ? raised.from : bar.y);
+    const targetHeight = (value: number) => Math.max(Math.ceil(value), BAR_HEIGHT);
 
     async function apply() {
         next = undefined;
         const now = await surface.getBounds();
-        if (!now) return;
+        if (!now) {
+            appliedHeight = undefined;
+            return;
+        }
         // On a screen with 125% the window answers up to 1 px beside what it was told. With each new height it would creep on.
         const isThere = told !== undefined && isNear(now, told);
         if (isThere || !left || !isNear(now, left)) left = undefined;
@@ -78,6 +84,7 @@ export function makeLayout(surface: Surface) {
 
         // The state changes only after the last question to the surface: that can fail, and a session can begin or end meanwhile.
         if (!isLive) {
+            appliedHeight = undefined;
             if (!normal) return;
             const area = await surface.workArea(normal);
             // Its screen may be gone, and the window would be out of reach.
@@ -99,15 +106,20 @@ export function makeLayout(surface: Surface) {
             bar = atTopRight(area);
         }
         if (!isLive) return;
-        const wanted = Math.min(Math.max(Math.ceil(height), BAR_HEIGHT), Math.floor(area.height * MAX_PART));
+        const requested = targetHeight(height);
+        const wanted = Math.min(requested, Math.floor(area.height * MAX_PART));
         const isRightHeight = wanted === bar.height;
-        if (isRightHeight && !isStart) return;
+        if (isRightHeight && !isStart) {
+            appliedHeight = requested;
+            return;
+        }
         const from = topOf(bar);
         const y = isRightHeight ? from : Math.min(from, area.y + area.height - wanted);
         if (isStart) surface.setMinimumSize(LIVE_WIDTH, BAR_HEIGHT);
         put({ x: bar.x, y, width: LIVE_WIDTH, height: wanted }, now);
         raised = y === from ? undefined : { from, to: y };
         normal ??= bounds;
+        appliedHeight = requested;
     }
 
     let last = Promise.resolve();
@@ -120,14 +132,21 @@ export function makeLayout(surface: Surface) {
 
     return {
         setLive(value: boolean) {
-            if (value && !isLive) height = BAR_HEIGHT;
+            if (value && !isLive) {
+                height = BAR_HEIGHT;
+                appliedHeight = undefined;
+            }
+            if (!value) appliedHeight = undefined;
             isLive = value;
             return update();
         },
         /** How high the page is. Ignored without a session. */
         setHeight(value: number) {
             if (!isLive || !Number.isFinite(value) || value < 0) return;
+            const requested = targetHeight(value);
+            if (normal !== undefined && appliedHeight === requested && !next) return;
             height = value;
+            appliedHeight = undefined;
             void update();
         },
         /** After the window was hidden: what changed meanwhile counts now. */
