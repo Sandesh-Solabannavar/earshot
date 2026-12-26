@@ -1209,6 +1209,20 @@ it.effect('a stopped answer cannot change the file: not the one it is about, and
     })
 );
 
+it.effect('an answer whose block is ended by code in the file cannot change it', () =>
+    Effect.gen(function* () {
+        const { editor, readFile } = makeEditor();
+        editor.file = { ...FIRST, name: 'README.md' };
+        const { ask, say, end, versions } = yield* start({ readFile });
+        for (const fence of ['```', '````']) {
+            yield* ask('one');
+            yield* say(`${fence}md new-version\nfirst\n${fence}`);
+            yield* end;
+        }
+        assert.deepStrictEqual(versions, [undefined, '1']);
+    })
+);
+
 it.effect('the fallback gets the whole file', () =>
     Effect.gen(function* () {
         const { editor, readFile } = makeEditor();
