@@ -687,3 +687,21 @@ it('code gets its colours when the answer is finished, also one that was cut off
     await change({ session: running(answer('1', { text })) });
     expect(region()!.querySelector('.hljs-keyword')?.textContent).toBe('const');
 });
+
+it('does not send the same height again while a capped answer grows or the user types', async () => {
+    render(<App />);
+    room = 10;
+    await change({ session: running(answer('1', { text: 'x'.repeat(1000), done: false })) });
+    expect(height()).toBe(800);
+    setLiveHeight.mockClear();
+
+    for (let length = 1100; length <= 1500; length += 100) {
+        await change({ session: running(answer('1', { text: 'x'.repeat(length), done: false })) });
+    }
+    fireEvent.change(box()!, { target: { value: 'Follow-up question' } });
+    expect(setLiveHeight).not.toHaveBeenCalled();
+
+    await click('Close the answer');
+    expect(setLiveHeight).toHaveBeenCalledTimes(1);
+    expect(height()).toBe(BAR);
+});

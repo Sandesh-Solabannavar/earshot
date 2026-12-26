@@ -559,3 +559,47 @@ it.effect(
         })
     )
 );
+
+it.effect('checks config.json once across repeated saves, and writes everything again after delete, deleteAll or eraseAll', () => {
+    let configReads = 0;
+    const readFileString: FileSystem.FileSystem['readFileString'] = (path, encoding) => {
+        if (path.endsWith('config.json')) configReads++;
+        return Effect.flatMap(FileSystem.FileSystem, real => real.readFileString(path, encoding)).pipe(Effect.provide(NodeFileSystem.layer));
+    };
+    return withHistory(
+        folder =>
+            Effect.gen(function* () {
+                const history = yield* History.History;
+                const line = { timestamp: 1700000000500, isOwn: false, text: 'Hello?' };
+                const full: SessionRecord = { ...record('1700000000000'), fullText: [line] };
+                yield* history.save(full);
+                yield* history.save({
+                    ...full,
+                    lastUpdated: full.lastUpdated + 1000,
+                    fullText: [line, { timestamp: 1700000001500, isOwn: true, text: 'Hi!' }],
+                });
+                yield* history.save({
+                    ...full,
+                    lastUpdated: full.lastUpdated + 2000,
+                    conversationHistory: [...full.conversationHistory, { timestamp: 1700000002500, transcription: 'Next?', ai_response: 'Yes.' }],
+                    fullText: [line, { timestamp: 1700000001500, isOwn: true, text: 'Hi!' }],
+                });
+                assert.strictEqual(configReads, 1);
+
+                yield* history.delete(full.sessionId);
+                yield* history.save(full);
+                assert.deepStrictEqual(yield* history.get(full.sessionId), full);
+
+                yield* history.deleteAll;
+                yield* history.save(full);
+                assert.deepStrictEqual(yield* history.get(full.sessionId), full);
+
+                yield* history.eraseAll;
+                yield* history.save(full);
+                assert.deepStrictEqual(yield* history.get(full.sessionId), full);
+                assert.strictEqual(configReads, 2);
+                assert.strictEqual(readFileSync(join(folder, 'config.json'), 'utf8'), '{\n  "configVersion": 1\n}');
+            }),
+        { readFileString }
+    )();
+});

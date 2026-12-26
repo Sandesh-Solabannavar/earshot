@@ -9,9 +9,12 @@ const BAR: Bounds = { x: 1920 - 26 - LIVE_WIDTH, y: 30 + 22, width: LIVE_WIDTH, 
 const isInside = ({ x, y }: Bounds, area: Bounds) => x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height;
 
 function setUp({ screens = [FULL_HD], bounds = NORMAL }: { screens?: Bounds[]; bounds?: Bounds } = {}) {
-    const window = { bounds, isKnown: true, screens, calls: [] as unknown[], questions: 0, failures: 0 };
+    const window = { bounds, isKnown: true, screens, calls: [] as unknown[], reads: 0, questions: 0, failures: 0 };
     const layout = makeLayout({
-        getBounds: async () => (window.isKnown ? window.bounds : undefined),
+        getBounds: async () => {
+            window.reads++;
+            return window.isKnown ? window.bounds : undefined;
+        },
         setBounds(value) {
             window.bounds = value;
             window.calls.push(value);
@@ -242,4 +245,28 @@ it('a window that answers one pixel beside what it was told does not creep away'
         await settle();
     }
     expect(window.bounds).toEqual({ ...BAR, height: 300 });
+});
+
+it('an unchanged height asks the surface nothing', async () => {
+    const { layout, window } = setUp();
+    await layout.setLive(true);
+    layout.setHeight(300);
+    await settle();
+    window.reads = 0;
+    window.questions = 0;
+    window.calls.length = 0;
+
+    layout.setHeight(300);
+    await settle();
+    layout.setHeight(299.4);
+    await settle();
+    expect(window.reads).toBe(0);
+    expect(window.questions).toBe(0);
+    expect(window.calls).toEqual([]);
+
+    layout.setHeight(301);
+    await settle();
+    expect(window.reads).toBe(1);
+    expect(window.questions).toBe(1);
+    expect(window.bounds).toEqual({ ...BAR, height: 301 });
 });

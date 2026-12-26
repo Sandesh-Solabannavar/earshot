@@ -96,8 +96,13 @@ export function Live({ settings, isClickThrough, isEraseAsked }: { settings: Set
     useEffect(() => desktop?.onHotkey(action => onHotkey(action)), [desktop]);
 
     /** The last height, and the running answer that was shown then. */
-    const told = useRef<{ runningId: string | undefined; height: number }>({ runningId: undefined, height: 0 });
-    const tellHeight = useEffectEvent(() => {
+    const told = useRef<{ runningId: string | undefined; height: number; sent: number | undefined }>({
+        runningId: undefined,
+        height: 0,
+        sent: undefined,
+    });
+    const isFirstObserve = useRef(true);
+    const tellHeight = useEffectEvent((force = false) => {
         // The window can still be too small, or stay smaller than wanted. What is cut off or scrolled away counts too.
         const hidden = view.current && content.current ? Math.max(0, heightOf(content.current) - heightOf(view.current)) : 0;
         const shown = Math.max(heightOf(root.current!), root.current!.scrollHeight);
@@ -105,13 +110,17 @@ export function Live({ settings, isClickThrough, isEraseAsked }: { settings: Set
         const runningId = isCardShown && answer && !answer.done ? answer.id : undefined;
         const mustGrow = runningId !== undefined && runningId === told.current.runningId;
         const height = mustGrow ? Math.max(told.current.height, wanted) : wanted;
-        told.current = { runningId, height };
-        desktop?.setLiveHeight(height);
+        const isNew = force || height !== told.current.sent;
+        told.current = { runningId, height, sent: isNew ? height : told.current.sent };
+        if (isNew) desktop?.setLiveHeight(height);
     });
     const hasAnswer = isCardShown && newest !== undefined;
     // Calls back only after all effects, so after App has made the window a bar. Before that the height would be ignored.
     useEffect(() => {
-        const observer = new ResizeObserver(() => tellHeight());
+        const observer = new ResizeObserver(() => {
+            tellHeight(isFirstObserve.current);
+            isFirstObserve.current = false;
+        });
         observer.observe(root.current!);
         if (hasAnswer) observer.observe(content.current!);
         // Its picture has a height only once it is loaded.
