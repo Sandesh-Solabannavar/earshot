@@ -65,7 +65,9 @@ const components: Components = {
     pre: Code,
 };
 const remarkPlugins = [remarkGfm];
-const rehypePlugins = [rehypeHighlight];
+/** Made once: it registers all of its languages each time, and react-markdown would make it again for every render. */
+const highlight = rehypeHighlight();
+const rehypePlugins = [() => highlight];
 
 // What can stand before a block in quotes and lists.
 const INSIDE = String.raw`^(?:[ \t>]|[-*+][ \t]|\d{1,9}[.)][ \t])*`;
@@ -78,7 +80,6 @@ const DEFINITION = new RegExp(`${INSIDE}\\[(?:\\\\[^]|[^\\\\[\\]])+\\]:`, 'm');
 /**
  * Cuts an answer where a block surely ends. While it grows, all parts but the last stay the same and are not rendered again.
  * The whole of a long answer would take longer than a frame, 20 times a second.
- * shortcut: one code block of over 7 KB still takes longer than a frame, highlight only its new lines if that gets in the way
  */
 function split(text: string) {
     const parts: string[][] = [[]];
@@ -131,22 +132,26 @@ class PlainOnError extends Component<{ text: string; children: ReactNode }> {
     }
 }
 
-const Part = memo(function Part({ text }: { text: string }) {
+const Part = memo(function Part({ text, isGrowing }: { text: string; isGrowing: boolean }) {
     return (
         <PlainOnError text={text}>
-            <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={rehypePlugins} components={components}>
+            <ReactMarkdown remarkPlugins={remarkPlugins} rehypePlugins={isGrowing ? undefined : rehypePlugins} components={components}>
                 {text}
             </ReactMarkdown>
         </PlainOnError>
     );
 });
 
-/** Shows an answer, which is untrusted text. Raw HTML in it stays text. */
-export const Markdown = memo(function Markdown({ text, hasMarker }: { text: string; hasMarker: boolean }) {
+/**
+ * Shows an answer, which is untrusted text. Raw HTML in it stays text.
+ * The end of a growing one has no colours in its code yet: for a long block they would take longer than the time until the next text.
+ */
+export const Markdown = memo(function Markdown({ text, hasMarker, isGrowing = false }: { text: string; hasMarker: boolean; isGrowing?: boolean }) {
+    const parts = split(text);
     return (
         <div className={hasMarker ? 'markdown marked' : 'markdown'}>
-            {split(text).map((part, index) => (
-                <Part key={index} text={part} />
+            {parts.map((part, index) => (
+                <Part key={index} text={part} isGrowing={isGrowing && index === parts.length - 1} />
             ))}
         </div>
     );
