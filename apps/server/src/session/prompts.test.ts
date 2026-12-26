@@ -6,6 +6,7 @@ import {
     EXAMPLES_RULE,
     FACT_RULE,
     MISHEARD_RULE,
+    canHoldFile,
     openFilePrompt,
     QUESTIONS_RULE,
     SCREENSHOT_PROMPT,
@@ -43,6 +44,26 @@ it('the open file goes along as it is, and later only that it is the same', () =
     const file = { name: 'a "b".ts', text: 'const a = `$&`;\n' };
     const whole = openFilePrompt(file, false);
     expect(whole).toMatchSnapshot();
-    expect(whole).toContain(`\n-----\n${file.text}\n-----\n`);
+    expect(whole).toContain(`\n<open-file>\n${file.text}\n</open-file>\n`);
     expect(openFilePrompt(file, true)).toMatchSnapshot();
+});
+
+it.each([
+    ['demo.ts', 'const a = 1;', '```'],
+    // Such a line does not end a block.
+    ['demo.ts', '/**\n * ```ts\n * a();\n * ```\n */', '```'],
+    ['notes.txt', 'Run:\n```\nmake\n```', '````'],
+    ['notes.txt', '~~~~\nmake\n~~~~', '`````'],
+    // The AI can add the first code to it.
+    ['README.MD', '# Demo', '````'],
+])('the block for a new version of %s is longer than any in it, and a shorter one cannot hold it', (name, text, fence) => {
+    const file = { name, text };
+    // The same for all files that allow it, because an AI goes on with the one it began with. Told again with each question.
+    const asked = fence === '```' ? '````' : fence;
+    for (const isKnown of [false, true])
+        expect(openFilePrompt(file, isKnown)).toContain(`such as ${asked}ts new-version. Its last line is ${asked}.`);
+    expect(canHoldFile(`Changed.\n${fence}md new-version\n${text}\n${fence}`, file)).toBe(true);
+    expect(canHoldFile(`- ${fence}md new-version\n${text}`, file)).toBe(true);
+    expect(canHoldFile(`Changed.\n> ${fence.slice(1)}md new-version\n${text}`, file)).toBe(fence === '```');
+    expect(canHoldFile('```sh\nmake\n```', file)).toBe(true);
 });

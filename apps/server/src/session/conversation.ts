@@ -9,7 +9,7 @@ import * as Stream from 'effect/Stream';
 import type { OpenFile } from '@earshot/contracts/editorLink';
 import { describeUnexpected, Log } from '../log.ts';
 import { type Provider, ProviderError, type ProviderSession } from '../provider/Provider.ts';
-import { openFilePrompt } from './prompts.ts';
+import { canHoldFile, openFilePrompt } from './prompts.ts';
 
 const TEXT_LIMIT_MS = 30_000;
 const OPEN_LIMIT = '30 seconds';
@@ -368,7 +368,7 @@ export const makeConversation = Effect.fn('Conversation.make')(function* (
             return yield* send();
         }
         hasRestarted = false;
-        yield* keep(turn, turn.answer, turn.file?.version);
+        yield* keep(turn, turn.answer, turn.file && canHoldFile(turn.answer, turn.file) ? turn.file.version : undefined);
         yield* goOn;
     });
 
